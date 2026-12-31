@@ -12,12 +12,12 @@ use komrade_walkie_talkie::{
     CheckedMail, Delivery, DeliveryError, DeliveryPrinted, Ended, Filed, HandedMail, HearError,
     HearMail, HeardMail, Input, Kind, KnownMail, KnownProject, KnownWake, KnownWorkspace,
     KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
-    LoadedMessage, LooksAgain, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError,
-    MarkRead, MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
+    LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError, MarkRead,
+    MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
     ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Rests,
     Scope, SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Takes,
-    Then, Ticket, ToSend, Turn, WaitToWake, Wake, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
-    Writer,
+    Then, Ticket, ToSend, Turn, WaitToWake, Wake, WalkieTalkie, WalkieTalkieEvent, Wanted,
+    WhoLooks, Whose, Writer,
 };
 use komrade_walkie_talkie::{NotWoken, Silent};
 
@@ -254,7 +254,7 @@ impl Mail {
                     }),
                 },
                 Output::LookAgain { who } => {
-                    let LooksAgain::These(who) = who else {
+                    let WhoLooks::These(who) = who else {
                         panic!("not everybody has to look for one message");
                     };
                     self.look_again.push(who);

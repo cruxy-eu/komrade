@@ -41,10 +41,10 @@ use komrade_kernel::{MailMark, SessionAddress, SessionId};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
     DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, KnownWake, Loaded,
-    LoadedMailbox, LoadedMessage, LooksAgain, MailBook, MailConfig, MailOf, MailStore,
-    MailStoreError, MailStores, NotWoken, Output, Reference, Request, Resting, Rests, SendError,
-    SendMessage, Sent, Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake,
-    Wake, WalkieTalkie, WalkieTalkieEvent, Wanted, Writer,
+    LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
+    MailStores, NotWoken, Output, Reference, Request, Resting, Rests, SendError, SendMessage, Sent,
+    Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
+    WalkieTalkieEvent, Wanted, WhoLooks, Writer,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
@@ -91,7 +91,7 @@ pub struct WalkieTalkieServer<A> {
     listened_to: ListenedTo,
     addresses: Arc<A>,
     /// Who of those who wait for mail has to look again. It ends with the task.
-    news: broadcast::Receiver<LooksAgain>,
+    news: broadcast::Receiver<WhoLooks>,
     waits_within: Duration,
     run: RunId,
 }
@@ -120,7 +120,7 @@ enum Paused {
 }
 
 /// Pauses until there is `news` for `who`, or until the time is `over`.
-async fn pause(news: &mut broadcast::Receiver<LooksAgain>, who: &Writer, over: Instant) -> Paused {
+async fn pause(news: &mut broadcast::Receiver<WhoLooks>, who: &Writer, over: Instant) -> Paused {
     loop {
         match tokio::time::timeout_at(over, news.recv()).await {
             Ok(Ok(looks)) if !looks.holds(who) => {}
@@ -656,7 +656,7 @@ struct Task<C, A> {
     context: Arc<C>,
     addresses: Arc<A>,
     emitted: mpsc::UnboundedSender<WalkieTalkieEvent>,
-    tells: broadcast::Sender<LooksAgain>,
+    tells: broadcast::Sender<WhoLooks>,
     publisher: Arc<Publisher<MyMailChange>>,
     is_followed: Arc<AtomicBool>,
     heard: SubjectPublisher<Messages>,

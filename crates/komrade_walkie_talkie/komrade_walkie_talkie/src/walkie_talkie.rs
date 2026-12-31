@@ -41,7 +41,7 @@ use sending::{
     Replying, Sending, Unsent, Writes, begin_send, refused, reply_in, send_new, sent_before, writer,
 };
 use waiting::LookedAt;
-pub use waiting::LooksAgain;
+pub use waiting::WhoLooks;
 use waking::{Sleeps, Waking, Weighing, begin_waking, begin_who_is_not_woken, weighed};
 
 /// How much there may be of what. I am held by none of the counts.
@@ -173,7 +173,7 @@ pub enum Output {
     /// Those of `who` that wait look again, and nobody else has to: for mail, or to wake an agent. A message that they
     /// look for may be there although its save failed.
     LookAgain {
-        who: LooksAgain,
+        who: WhoLooks,
     },
     /// What [`Request::Mine`] is answered may be another one now.
     MyMailChanged,
@@ -481,7 +481,7 @@ impl WalkieTalkie {
                 outputs.push(Output::Answer { ticket, answer });
             }
             Input::AgentChanged { session } => outputs.push(Output::LookAgain {
-                who: LooksAgain::These(vec![Writer::Session { id: session }]),
+                who: WhoLooks::These(vec![Writer::Session { id: session }]),
             }),
             Input::SessionEnded { session } => {
                 self.given.remove(&session);
@@ -726,7 +726,7 @@ impl WalkieTalkie {
         let mine = stage.mine();
         let look_again = if let Stage::KeepSent { filed, .. } = &stage {
             let [_, to] = &filed.ends;
-            let who = LooksAgain::These(self.who_reads(to));
+            let who = WhoLooks::These(self.who_reads(to));
             Some(Output::LookAgain { who })
         } else {
             None

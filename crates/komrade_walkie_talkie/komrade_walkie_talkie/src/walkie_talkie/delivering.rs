@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SessionId};
 
 use super::checking::{Looks, Mailboxes, characters_of, looks, mailboxes_of};
-use super::waiting::LooksAgain;
+use super::waiting::WhoLooks;
 use super::{LoadedMailbox, LoadedMessage, Output, Stage, Step, WalkieTalkie, Wanted};
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
@@ -113,7 +113,7 @@ impl WalkieTalkie {
         self.addresses.0 += 1;
         self.nothing_for.clear();
         self.looked_at.clear();
-        let who = LooksAgain::Everybody;
+        let who = WhoLooks::Everybody;
         // The names in it are those of the addresses.
         [Output::LookAgain { who }, Output::MyMailChanged]
     }
