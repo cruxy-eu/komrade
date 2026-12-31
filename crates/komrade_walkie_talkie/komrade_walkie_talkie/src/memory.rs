@@ -1,7 +1,9 @@
 //! The mail of a daemon in memory, for tests and for `komrade-dev`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::poll_fn;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Poll, Waker};
 
 use komrade_kernel::{Address, MessageId, RequestId, SafehouseId};
 
@@ -28,6 +30,15 @@ struct Mail {
     unreadable_mailboxes: BTreeSet<Holder>,
     saves: Saves,
     mailboxes_read: MailboxesRead,
+    disk: Disk,
+}
+
+#[derive(Debug, Default)]
+enum Disk {
+    #[default]
+    Moves,
+    /// With who waits for it.
+    StandsStill(Vec<Waker>),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -67,6 +78,34 @@ impl MemoryMailStore {
     /// Reads mailboxes again.
     pub fn read_mailboxes(&self) {
         self.mail().mailboxes_read = MailboxesRead::Whole;
+    }
+
+    /// Has whoever reads or saves wait from now on.
+    pub fn stand_still(&self) {
+        self.mail().disk = Disk::StandsStill(Vec::new());
+    }
+
+    /// Reads and saves again, also for those who wait.
+    pub fn go_on(&self) {
+        if let Disk::StandsStill(waiting) = std::mem::take(&mut self.mail().disk) {
+            waiting.into_iter().for_each(Waker::wake);
+        }
+    }
+
+    /// Whether somebody waits because it [stands still](Self::stand_still).
+    pub fn is_waited_for(&self) -> bool {
+        matches!(&self.mail().disk, Disk::StandsStill(waiting) if !waiting.is_empty())
+    }
+
+    async fn moves(&self) {
+        poll_fn(|context| match &mut self.mail().disk {
+            Disk::Moves => Poll::Ready(()),
+            Disk::StandsStill(waiting) => {
+                waiting.push(context.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await;
     }
 
     /// Has `message` be nothing that this build reads from now on.
@@ -121,10 +160,12 @@ impl Mail {
 
 impl MailStore for MemoryMailStore {
     async fn book(&self) -> Result<Option<MailBook>, MailStoreError> {
+        self.moves().await;
         Ok(self.mail().book.clone())
     }
 
     async fn message(&self, id: &MessageId) -> Result<Option<Message>, MailStoreError> {
+        self.moves().await;
         let mail = self.mail();
         let message = mail.messages.iter().find(|it| it.id == *id);
         message.map(|it| mail.read(it)).transpose()
@@ -135,6 +176,7 @@ impl MailStore for MemoryMailStore {
         id: &MessageId,
         reader: &Reader,
     ) -> Result<Option<SafehouseId>, MailStoreError> {
+        self.moves().await;
         let mail = self.mail();
         let message = mail.messages.iter().find(|it| it.id == *id);
         let seen = message.filter(|it| reader.sees(it));
@@ -146,6 +188,7 @@ impl MailStore for MemoryMailStore {
         id: &SafehouseId,
         reader: &Reader,
     ) -> Result<Option<Safehouse>, MailStoreError> {
+        self.moves().await;
         let messages = {
             let mail = self.mail();
             let messages = mail.safehouse(id);
@@ -169,6 +212,7 @@ impl MailStore for MemoryMailStore {
         by: &Writer,
         request: &RequestId,
     ) -> Result<Option<Message>, MailStoreError> {
+        self.moves().await;
         let mail = self.mail();
         let mut messages = mail.messages.iter();
         let sent = messages.find(|it| it.by == *by && it.request == *request);
@@ -176,6 +220,7 @@ impl MailStore for MemoryMailStore {
     }
 
     async fn mailbox(&self, holder: &Holder) -> Result<Mailbox, MailStoreError> {
+        self.moves().await;
         if self.mail().mailboxes_read == MailboxesRead::NotNow {
             return Err(MailStoreError::Unavailable {
                 reason: "the disk is gone".to_owned(),
@@ -192,6 +237,7 @@ impl MailStore for MemoryMailStore {
     }
 
     async fn holders_at(&self, address: &Address) -> Result<BTreeSet<Holder>, MailStoreError> {
+        self.moves().await;
         let mail = self.mail();
         let mut holders = BTreeSet::new();
         for message in &mail.messages {
@@ -203,6 +249,7 @@ impl MailStore for MemoryMailStore {
     }
 
     async fn list(&self, filter: &ListFilter) -> Result<Vec<InList>, MailStoreError> {
+        self.moves().await;
         let mail = self.mail();
         let mut seen = BTreeSet::new();
         let newest_first = mail.messages.iter().rev();
@@ -252,6 +299,7 @@ impl MailStore for MemoryMailStore {
         since: Since,
         most: usize,
     ) -> Result<ScopePage, MailStoreError> {
+        self.moves().await;
         let mail = self.mail();
         let held = mail.messages.iter();
         let held: Vec<_> = held.filter(|it| scope.holds(&Filed::from(*it))).collect();
@@ -277,6 +325,7 @@ impl MailStore for MemoryMailStore {
     }
 
     async fn save(&self, changes: &MailChanges) -> Result<(), MailStoreError> {
+        self.moves().await;
         let mut mail = self.mail();
         let failed = |reason: &str| MailStoreError::Unavailable {
             reason: reason.to_owned(),

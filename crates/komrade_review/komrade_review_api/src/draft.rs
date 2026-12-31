@@ -22,7 +22,7 @@ pub struct Says {
 /// `add-comment`: say something on a place of a file, as the change has it at `head`: what is on the screen.
 ///
 /// `{ "operation": "add-comment", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…",
-/// "path": "src/lib.rs", "place": { "new": { "start": 47, "count": 1 } }, "says": { "stamp": "bad" } }`
+/// "path": "src/lib.rs", "place": { "new": { "start": 47, "count": 1 } }, "says": { "stamp": "bad" }, "saw": { "there": "nothing" } }`
 ///
 /// Where a comment of mine is that was not sent, it changes that one or takes its place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +33,8 @@ pub struct AddComment {
     pub path: String,
     pub place: Place,
     pub says: Says,
+    /// What the client saw there. When something else is there by now, that stays and nothing is added.
+    pub saw: OnThePlace,
 }
 
 /// A thread that an operation was about, and the one of its place as it was before.
@@ -57,10 +59,8 @@ pub struct ChangeComment {
     pub branch: String,
     pub comment: u32,
     pub says: Says,
-    /// What it said when the client saw it. One that says something else by now stays as it is. Without this, whatever it
-    /// says is changed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saw: Option<Says>,
+    /// What it said when the client saw it. One that says something else by now stays as it is.
+    pub saw: Says,
 }
 
 impl Operation for ChangeComment {
@@ -78,8 +78,7 @@ pub struct DeleteComment {
     pub branch: String,
     pub comment: u32,
     /// What it said when the client saw it, as in [`ChangeComment`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saw: Option<Says>,
+    pub saw: Says,
 }
 
 impl Operation for DeleteComment {
@@ -172,6 +171,9 @@ pub struct ReopenThread {
     pub repository: Repository,
     pub branch: String,
     pub thread: u32,
+    /// What the client saw of what was not sent on that place. When something else is there by now, that stays and nothing
+    /// is asked again.
+    pub saw: OnThePlace,
 }
 
 impl Operation for ReopenThread {

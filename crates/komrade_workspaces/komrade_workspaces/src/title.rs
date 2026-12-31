@@ -2,10 +2,11 @@
 
 use komrade_kernel::WorkspaceName;
 
-/// What a workspace is about, in a few words: one line that says something, of [`LONGEST`](Self::LONGEST) characters at
-/// most and without a control character.
+/// What a workspace is about, in a few words.
 ///
-/// Two titles need not keep to that: the [name](Self::of_name) of a workspace, and one that [was kept](Self::kept).
+/// One that [I type](Self::new) is a line that says something, of [`LONGEST`](Self::LONGEST) characters at most and
+/// without a control character. The [name](Self::of_name) of a workspace and a title that [was kept](Self::kept) need not
+/// keep to that.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceTitle(String);
 

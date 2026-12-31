@@ -22,6 +22,8 @@ pub struct TmuxSession {
     /// it for that directory's before.
     pub belongs_to: Option<PathBuf>,
     pub started_by: StartedBy,
+    /// Whom komrade renamed it for, the last time.
+    pub renamed_for: Option<String>,
     /// When something last happened in it, in seconds.
     pub activity: u64,
     /// In window order.
@@ -44,7 +46,10 @@ impl TmuxSession {
     /// by hand never gets it.
     pub(super) const STARTED: &str = "@komrade_started";
 
-    const FORMAT: &str = "#{session_id}\t#{session_name}\t#{session_attached}\t#{session_path}\t#{@komrade_worktree}\t#{session_activity}\t#{window_index}\t#{window_name}\t#{window_active}\t#{@komrade_started}";
+    /// The session option that says whom komrade renamed a session for.
+    pub(super) const RENAMED_FOR: &str = "@komrade_session";
+
+    const FORMAT: &str = "#{session_id}\t#{session_name}\t#{session_attached}\t#{session_path}\t#{@komrade_worktree}\t#{session_activity}\t#{window_index}\t#{window_name}\t#{window_active}\t#{@komrade_started}\t#{@komrade_session}";
 
     /// A tmux target for this session, whatever its name holds.
     pub(super) fn target(&self) -> String {
@@ -90,6 +95,7 @@ impl TmuxSession {
                 None | Some("") => StartedBy::NotKnown,
                 Some(_) => StartedBy::Komrade,
             };
+            let renamed_for = fields.next().filter(|whom| !whom.is_empty());
             let Ok(index) = index.parse() else {
                 continue;
             };
@@ -108,6 +114,7 @@ impl TmuxSession {
                     belongs_to: (!belongs_to.is_empty())
                         .then(|| Self::resolved(Path::new(belongs_to))),
                     started_by,
+                    renamed_for: renamed_for.map(str::to_owned),
                     activity: activity.parse().unwrap_or(0),
                     windows: vec![window],
                 }),
@@ -270,9 +277,9 @@ mod tests {
     #[test]
     fn windows_are_grouped_by_session() {
         let lines = [
-            "$1\twork\t1\t/git/work\t/git/work\t20\t0\teditor\t0\t1",
-            "$2\tnotes\t0\t/git/notes\t\t10\t0\tzsh\t1\t",
-            "$1\twork\t1\t/git/work\t/git/work\t20\t1\tserver\t1\t1",
+            "$1\twork\t1\t/git/work\t/git/work\t20\t0\teditor\t0\t1\ta1b2",
+            "$2\tnotes\t0\t/git/notes\t\t10\t0\tzsh\t1\t\t",
+            "$1\twork\t1\t/git/work\t/git/work\t20\t1\tserver\t1\t1\ta1b2",
             "garbage",
         ]
         .map(String::from);
@@ -287,6 +294,7 @@ mod tests {
                     path: PathBuf::from("/git/notes"),
                     belongs_to: None,
                     started_by: StartedBy::NotKnown,
+                    renamed_for: None,
                     activity: 10,
                     windows: vec![TmuxSessionWindow {
                         index: 0,
@@ -301,6 +309,7 @@ mod tests {
                     path: PathBuf::from("/git/work"),
                     belongs_to: Some(PathBuf::from("/git/work")),
                     started_by: StartedBy::Komrade,
+                    renamed_for: Some("a1b2".to_string()),
                     activity: 20,
                     windows: vec![
                         TmuxSessionWindow {

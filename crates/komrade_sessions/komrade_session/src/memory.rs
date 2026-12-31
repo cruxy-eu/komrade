@@ -407,6 +407,7 @@ impl Terminals for MemoryTerminals {
 
     async fn rename(
         &self,
+        of: &SessionId,
         from: &TerminalName,
         to: &TerminalName,
     ) -> Result<(), RenameTerminalError> {
@@ -423,10 +424,11 @@ impl Terminals for MemoryTerminals {
         if state.live.contains_key(to) {
             return Err(failed("a terminal of that name is alive"));
         }
-        let terminal = state
+        let mut terminal = state
             .live
             .remove(from)
             .ok_or_else(|| failed("no terminal has that name"))?;
+        terminal.renamed_for = Some(of.clone());
         state.live.insert(to.clone(), terminal);
         for attached in state.attached_to(from) {
             attached.to = to.clone();

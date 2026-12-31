@@ -421,6 +421,8 @@ The main area is the open workspace, as tabs.
 - **When the tab in front goes, the one that comes to its place is in front**, or the last one.
   When I closed it, that one has the keys too.
   When its session ended by itself, the keys go to the list, so that nothing I type reaches another session.
+  *Assumed*: the rest of the line that I was typing runs no command there: a key within a second of the one before it does nothing.
+  A chord with `⌘` works all the same, and after a pause every key is a command again.
   When it ends behind the Hotline, the Briefing or the Walkie Talkie, the keys are in the list once I leave that.
 
 ### The sign of an agent
@@ -1928,6 +1930,8 @@ Undo reverses what I set, and never what happened.
   When a step that has some goes because it was refused, its toast has their first line over "Copy my words", and nothing that is said later takes its place.
 - **An undo takes nothing away that another window wrote.**
   When my stamp has other words since, or another one stands where mine would come back, the undo or the redo is refused and changes nothing.
+  It is the same for a stamp that I set, take off or ask for again, and for my words: they are refused when I did not see what stands there.
+  The words of a field are measured by what was there when I opened it, and the toast has mine to copy.
 - **A gesture that changed nothing leaves no step.**
   Marking read what was read is one.
 - **Whatever new I set ends what could be redone**, also while a redo waits for its answer: without one it cannot be tried again then.

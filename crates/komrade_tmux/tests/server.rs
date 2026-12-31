@@ -430,6 +430,25 @@ fn a_stream_that_is_sent_to_another_session_ends_and_its_own_goes_on() {
 }
 
 #[test]
+fn a_renamed_session_says_whom_it_was_renamed_for() {
+    let server = Server::with(&["fix"]);
+
+    server
+        .session("fix")
+        .rename(&PtyName::new("komrade/fix/claude"), "a1b2")
+        .unwrap();
+
+    let alive = TmuxPtyBackend::new(Arc::clone(&server.tmux))
+        .alive()
+        .unwrap();
+    let found = alive
+        .iter()
+        .find(|pty| pty.name.as_str() == "komrade/fix/claude");
+    let whom = found.expect("it is there").renamed_for.as_deref();
+    assert_eq!(whom, Some("a1b2"));
+}
+
+#[test]
 fn dropping_a_stream_detaches_its_client_and_leaves_the_session_and_no_mark() {
     let server = Server::with(&["fix"]);
     let stream = server.stream("fix");
