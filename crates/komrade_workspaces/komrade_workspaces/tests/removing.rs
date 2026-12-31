@@ -75,13 +75,18 @@ fn keeps(workspaces: Vec<Workspace>) -> KeptWorkspaces {
 }
 
 fn stated() -> Input {
+    stated_at("/git/kp")
+}
+
+/// The project `kp` with its directory at `directory`.
+fn stated_at(directory: &str) -> Input {
     Input::ProjectsStated {
         elsewhere: BTreeMap::new(),
         projects: vec![HubProject {
             codes: BTreeMap::new(),
             name: kp(),
             aliases: BTreeSet::new(),
-            directory: Some("/git/kp".into()),
+            directory: Some(directory.into()),
             repositories: BTreeSet::new(),
             default_repositories: BTreeSet::new(),
         }],
@@ -1470,4 +1475,76 @@ fn whoever_begins_to_look_has_everything_searched_and_the_tree_says_so_meanwhile
         TreeSearch::Done,
         "that one is for nobody"
     );
+}
+
+#[test]
+fn a_project_whose_directory_is_gone_says_so_and_both_ways_out_and_each_of_them_is_one() {
+    let searched = |directory: &str, checkouts| Input::Found {
+        directory: directory.into(),
+        checkouts,
+    };
+    let gone = || FoundCheckouts {
+        unreadable: BTreeMap::from([("/git/kp".into(), "it is not there".into())]),
+        ..FoundCheckouts::default()
+    };
+    let with_a_clone = |path: &str| FoundCheckouts {
+        worktrees: vec![found(path, WorktreeKind::Clone)],
+        ..FoundCheckouts::default()
+    };
+    let without_directory = |workspaces| {
+        let hub = hub_that_finds(keeps(workspaces), searched("/git/kp", gone()));
+        let left = hub.left_in(&kp());
+        (hub, left)
+    };
+    let looks_at_its_work = |hub: &mut Workspaces| {
+        let ends = Request::End {
+            workspace: at("kp/authz"),
+            how: End::Remove,
+            consent: Consent::default(),
+            caller: None,
+        };
+        let outputs = hears(
+            hub,
+            Input::Asked {
+                id: ID,
+                asked_by: AskedBy::Me,
+                request: ends,
+            },
+        );
+        matches!(outputs[..], [Output::ReadWork { .. }])
+    };
+
+    let (mut back, refused) = without_directory(vec![workspace("kp/authz")]);
+    let ends_without = looks_at_its_work(&mut back);
+    hears(&mut back, Input::SearchNow);
+    hears(&mut back, searched("/git/kp", with_a_clone("/git/kp/main")));
+    let (mut elsewhere, _) = without_directory(vec![workspace("kp/authz")]);
+    hears(&mut elsewhere, stated_at("/mnt/kp"));
+    hears(
+        &mut elsewhere,
+        searched("/mnt/kp", with_a_clone("/mnt/kp/main")),
+    );
+    let (_, with_none) = without_directory(vec![]);
+
+    let refused = refused.expect_err("one is left");
+    assert_eq!(
+        refused,
+        LeftInError::NotSearched {
+            project: kp(),
+            path: "/git/kp".into(),
+            reason: "it is not there".into(),
+        }
+    );
+    let said = refused.to_string();
+    for says in [
+        "`/git/kp` cannot be read: it is not there",
+        "Bring its directory back",
+        "`komrade project set kp --dir <path>`",
+    ] {
+        assert!(said.contains(says), "{said}");
+    }
+    assert!(!ends_without);
+    assert!(looks_at_its_work(&mut back));
+    assert!(looks_at_its_work(&mut elsewhere));
+    assert_eq!(with_none, Ok(BTreeSet::new()));
 }
