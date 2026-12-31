@@ -36,10 +36,10 @@ use komrade_hq_shell::{
     Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, History, KeyLine,
     LayoutAnswer, LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page,
     PaletteCommand, PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy,
-    SessionMenuView, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput,
-    ShownToast, StartAnswer, Step, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView,
-    Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts, bound_to, command_for, is_a_first_key,
-    key_lines, offered, repeats,
+    SentBy, SessionMenuView, SessionName, SessionStart, Shell, ShellCommand, ShellEffect,
+    ShellInput, ShownToast, StartAnswer, Step, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent,
+    TabsView, Timestamp, Toast, ToastSubject, ToastTone, TypedIn, UnreadCounts, bound_to,
+    command_for, is_a_first_key, key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -135,6 +135,12 @@ pub enum Input {
     ChangeRefused { change: ChangeRef, refusal: Refusal },
     /// The stream of `change` ended after it was open.
     ChangeEnded { change: ChangeRef },
+    /// What the stream of the inbox or of a change brought, or how it stands, while it was followed with `unread` as the head
+    /// that counts. It may wait here while I have another one count: then it is about nothing that is followed now.
+    With {
+        unread: UnreadCounts,
+        said: Box<Input>,
+    },
     /// The stream of the files of the worktree at `worktree` brought a message.
     Files {
         worktree: String,
@@ -254,6 +260,22 @@ impl Command {
             Self::Start(command) => command.is_typing(),
             Self::Palette(command) => command.is_typing(),
             Self::Shell(_) | Self::Terminal(_) | Self::Factories(_) | Self::History(_) => false,
+        }
+    }
+
+    /// Who sends it. The views without an arm of their own send nothing by themselves.
+    fn sent_by(&self) -> SentBy {
+        match self {
+            Self::Shell(command) => command.sent_by(),
+            Self::Change(command) => command.sent_by(),
+            Self::Mail(command) => command.sent_by(),
+            Self::Inbox(_)
+            | Self::Terminal(_)
+            | Self::Questions(_)
+            | Self::Start(_)
+            | Self::Factories(_)
+            | Self::History(_)
+            | Self::Palette(_) => SentBy::Me,
         }
     }
 }
@@ -610,6 +632,9 @@ pub fn route(event: Event) -> Vec<Routed> {
             Routed::ForgetSteps(changes.clone()),
             Routed::Change(ChangeInput::Gone(changes)),
         ],
+        Event::Inbox(InboxEvent::ChangeNotListed(change)) => {
+            vec![Routed::Change(ChangeInput::NotListed(change))]
+        }
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }
@@ -1261,19 +1286,23 @@ impl Hq {
     }
 
     /// Who hears that I type with `input`, before what it does: nothing that I asked for before takes the keys from there.
+    /// The shell hears of anything else that I do too, and of nothing that a view says by itself.
     fn typed(&self, input: &Input) -> Vec<Routed> {
-        let is_typing = match input {
-            Input::Command(command) => command.is_typing(),
-            Input::Terminal(input) => input.is_typing(),
-            _ => false,
+        let typed_in = match input {
+            Input::Command(command) if command.is_typing() => TypedIn::AField,
+            Input::Command(command) => {
+                return match command.sent_by() {
+                    SentBy::Me => vec![Routed::Shell(ShellInput::DidSomethingElse)],
+                    SentBy::TheView => Vec::new(),
+                };
+            }
+            Input::Terminal(input) if input.is_typing() => TypedIn::TheSession,
+            _ => return Vec::new(),
         };
-        if !is_typing {
-            return Vec::new();
-        }
         // The inbox works its view out again for each input, so it only hears of a key that matters to it.
         let stays = self.inbox.is_to_select();
         let stays = stays.then_some(Routed::Inbox(InboxInput::Typed));
-        let typed = Routed::Shell(ShellInput::Typed);
+        let typed = Routed::Shell(ShellInput::Typed(typed_in));
         [typed].into_iter().chain(stays).collect()
     }
 
@@ -1340,6 +1369,10 @@ impl Hq {
             Input::Command(Command::Change(command)) => {
                 vec![Routed::Change(ChangeInput::Command(command))]
             }
+            Input::With { unread, said } => match unread == self.shell.unread_counts() {
+                true => self.routed(*said, now),
+                false => Vec::new(),
+            },
             Input::Review(message) => vec![
                 Routed::Shell(ShellInput::Heard(Stream::Inbox)),
                 Routed::Inbox(InboxInput::Review(message)),
@@ -2027,7 +2060,10 @@ impl Hq {
     /// What `key` does each time that it comes again because I hold it down. A command that goes one further goes on.
     /// Any other was done when I pressed the key, which does nothing more: it types nothing, and reaches nothing that
     /// its own command brought up. In the Briefing the next question comes in before a further one does.
-    pub fn held(&self, key: &str, now: Timestamp) -> Pressed {
+    pub fn held(&mut self, key: &str, now: Timestamp) -> Pressed {
+        if self.shell.types_on(key, now) {
+            return Pressed::Done;
+        }
         if self.last_key == LastKey::Left {
             return Pressed::Nothing;
         }
@@ -2039,6 +2075,9 @@ impl Hq {
     }
 
     fn pressed(&mut self, key: &str, now: Timestamp) -> Pressed {
+        if self.shell.types_on(key, now) {
+            return Pressed::Done;
+        }
         if key == "enter" && self.enter_rests_until.is_some_and(|it| now < it) {
             return Pressed::Done;
         }

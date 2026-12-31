@@ -13,15 +13,15 @@ use komrade_control_server::{
 };
 use komrade_kernel::{AskedBy, WorkspaceAddress};
 use komrade_sessions_client::{
-    Agent, AgentCli, AgentEvent, AgentState, Caller, ClientName, EndSession, EndSessionError,
-    Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError,
-    Pruned, ReadTerminal, ReadTerminalError, Received, RenameSession, RenameSessionError,
-    ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId, SessionList,
-    SessionListChange, SessionName, SessionRole, SessionsClient, SetMainSession,
-    SetMainSessionError, Sizing, Speaker, StartSession, StartSessionError, StartShell,
-    StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal,
-    StreamMessage, SubjectStreamError, Terminal, TerminalEnd, TerminalName, TerminalOf,
-    TerminalOutcome, TerminalSize, TerminalState, TerminalView, Timestamp, Window,
+    Agent, AgentCli, AgentEvent, AgentState, AgentToStart, Caller, ClientName, EndSession,
+    EndSessionError, Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
+    PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, Received, RenameSession,
+    RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
+    SessionList, SessionListChange, SessionName, SessionRole, SessionsClient, SetMainSession,
+    SetMainSessionError, Sizing, Speaker, StartSession, StartSessionError, StartSessionWithAgent,
+    StartShell, StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell,
+    StartedTerminal, StreamMessage, SubjectStreamError, Terminal, TerminalEnd, TerminalName,
+    TerminalOf, TerminalOutcome, TerminalSize, TerminalState, TerminalView, Timestamp, Window,
 };
 use komrade_sessions_server::{
     AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionAddresses,
@@ -502,6 +502,8 @@ impl Ticks for ByHand {
 struct Served {
     server: ControlServer,
     client: SessionsClient,
+    /// As the daemon has them, which asks without a client.
+    sessions: SessionsServer<Told, ByHand>,
     ticks: ByHand,
     handle: SessionsHandle,
     _dir: TempDir,
@@ -517,12 +519,13 @@ impl Served {
             SessionsServer::with_ticks(context, RunId::from_random_bits(7), ticks.clone());
         let handle = sessions.handle();
         plane.mount(sessions.clone()).unwrap();
-        plane.mount_byte_subject(sessions).unwrap();
+        plane.mount_byte_subject(sessions.clone()).unwrap();
         let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
         let control = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
         Self {
             server,
             client: SessionsClient::new(control),
+            sessions,
             ticks,
             handle,
             _dir: dir,
@@ -632,6 +635,58 @@ async fn a_follower_gets_the_list_and_then_what_an_operation_changes() {
         }
     );
     served.server.stop().await;
+}
+
+#[tokio::test]
+async fn the_daemon_starts_a_session_for_whoever_asked_and_who_follows_hears_of_it() {
+    let told = Told::default();
+    let served = Served::start(told.clone());
+    let mut stream = served.client.follow().await.unwrap();
+    let Ok(StreamMessage::Snapshot(_)) = stream.next().await else {
+        panic!("a stream starts with the whole state");
+    };
+    let asked_by = AskedBy::Session {
+        id: SessionId::from(SESSION),
+        address: None,
+    };
+    let start = StartSession {
+        directory: "/work".into(),
+        place: None,
+        name: Some(SessionName::new("notes").unwrap()),
+        prompt: None,
+        command: None,
+    };
+    let with_agent = StartSessionWithAgent {
+        directory: "/work".into(),
+        place: None,
+        name: None,
+        agent: AgentToStart {
+            cli: AgentCli::Claude,
+            model: None,
+            message: None,
+        },
+    };
+
+    let started = served.sessions.start_session(asked_by.clone(), start).await;
+    let Ok(StreamMessage::Change(change)) = soon(stream.next()).await else {
+        panic!("what the daemon starts comes next");
+    };
+    let refused = served
+        .sessions
+        .start_session_with_agent(asked_by.clone(), with_agent)
+        .await;
+
+    let notes = session(OTHER, "notes");
+    assert_eq!(started, Ok(notes.clone()));
+    assert_eq!(
+        change.change,
+        SessionListChange::SessionChanged {
+            session: Box::new(notes)
+        }
+    );
+    assert_eq!(*told.asked_by.lock().unwrap(), [asked_by]);
+    let reason = "no agent is started here".to_owned();
+    assert_eq!(refused, Err(StartSessionError::NotStarted { reason }));
 }
 
 #[tokio::test]

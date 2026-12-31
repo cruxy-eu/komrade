@@ -23,6 +23,42 @@ pub(crate) enum Asked {
     LayOut(ChangeLayout),
 }
 
+/// To start a workspace, whether a client asks or the daemon itself.
+pub(crate) fn start(start: StartWorkspace) -> Request {
+    let StartWorkspace {
+        project,
+        folders,
+        prompt,
+        name,
+        branch,
+        repositories,
+        base,
+        parent,
+        placement,
+        first_session,
+    } = start;
+    Request::Start(core::StartWorkspace {
+        project,
+        folders,
+        prompt,
+        name,
+        branch: branch.map(|branch| match branch {
+            api::StartOn::New(branch) => core::StartOn::New { branch },
+            api::StartOn::Existing(branch) => core::StartOn::Existing { branch },
+        }),
+        repositories,
+        base,
+        parent,
+        placement: match placement {
+            api::Placement::Anywhere => core::Placement::Anywhere,
+            api::Placement::Machine(machine) => core::Placement::Machine { machine },
+        },
+        first_session: first_session.map(|session| match session {
+            api::FirstSession::Shell => core::FirstSession::Shell,
+        }),
+    })
+}
+
 pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
     let request = match operation {
         WorkspacesOperation::CleanBuildDirectories(CleanBuildDirectories { path }) => {
@@ -57,37 +93,7 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             lose_work,
             end: end_sessions,
         },
-        WorkspacesOperation::StartWorkspace(StartWorkspace {
-            project,
-            folders,
-            prompt,
-            name,
-            branch,
-            repositories,
-            base,
-            parent,
-            placement,
-            first_session,
-        }) => Request::Start(core::StartWorkspace {
-            project,
-            folders,
-            prompt,
-            name,
-            branch: branch.map(|branch| match branch {
-                api::StartOn::New(branch) => core::StartOn::New { branch },
-                api::StartOn::Existing(branch) => core::StartOn::Existing { branch },
-            }),
-            repositories,
-            base,
-            parent,
-            placement: match placement {
-                api::Placement::Anywhere => core::Placement::Anywhere,
-                api::Placement::Machine(machine) => core::Placement::Machine { machine },
-            },
-            first_session: first_session.map(|session| match session {
-                api::FirstSession::Shell => core::FirstSession::Shell,
-            }),
-        }),
+        WorkspacesOperation::StartWorkspace(start) => self::start(start),
         WorkspacesOperation::ProposeWorkspace(ProposeWorkspace {
             project,
             folders,
@@ -740,7 +746,7 @@ pub(crate) fn rename_error(error: core::RenameWorkspaceError) -> api::RenameWork
             reason: error.reason,
         },
         Core::Unreadable { workspace, reason } => Wire::Unreadable { workspace, reason },
-        Core::NoTitle { error } => match error {
+        Core::InvalidTitle { error } => match error {
             WorkspaceTitleError::Empty => Wire::NoTitle,
             WorkspaceTitleError::TooLong { length, longest } => {
                 Wire::TitleTooLong { length, longest }

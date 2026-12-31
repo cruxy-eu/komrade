@@ -106,6 +106,8 @@ pub struct AlivePty {
     /// Whether it says itself that it belongs to that directory, as one does that komrade started.
     pub is_marked: bool,
     pub started_by: StartedBy,
+    /// What it was [renamed for](Pty::rename), as it says itself.
+    pub renamed_for: Option<String>,
     /// Whether a terminal client shows it, a [`PtyStream`] among them.
     pub attached: bool,
     /// When something last happened in it, in seconds.
@@ -175,8 +177,9 @@ pub trait Pty: Debug {
     /// Let the keys in again that were kept out.
     fn let_keys_in(&self) -> Result<(), TypeError>;
 
-    /// Call this session `to`. What runs in it and the clients that show it stay. This handle has the old name.
-    fn rename(&self, to: &PtyName) -> Result<(), RenameError>;
+    /// Call this session `to`, and have it say that this was for `whom`. It never has the new name without saying so.
+    /// What runs in it and the clients that show it stay. This handle has the old name.
+    fn rename(&self, to: &PtyName, whom: &str) -> Result<(), RenameError>;
 
     /// Check if the process is still alive.
     fn is_alive(&self) -> Result<bool, AliveError>;

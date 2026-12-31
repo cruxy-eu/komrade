@@ -121,6 +121,7 @@ enum Message {
     Request(Request, oneshot::Sender<Reply>),
     Snapshot(oneshot::Sender<Snapshot<Directory>>),
     Directory(oneshot::Sender<FleetDirectory>),
+    ClonesStated(BTreeSet<FoundClone>),
 }
 
 impl FleetServer {
@@ -170,6 +171,12 @@ impl FleetServer {
         let (answer, answered) = oneshot::channel();
         self.messages.send(Message::Directory(answer)).ok()?;
         answered.await.ok()
+    }
+
+    /// Tells the fleet every clone and worktree that is known on this machine now, in place of those told before.
+    pub fn clones_stated(&self, clones: BTreeSet<FoundClone>) {
+        // A fleet that could not be loaded is unavailable, and hears nothing.
+        let _ = self.messages.send(Message::ClonesStated(clones));
     }
 }
 
@@ -316,6 +323,9 @@ async fn run_fleet<C: FleetContext, W: ProjectWorkspaces>(
             }
             Some(Message::Directory(answer)) => {
                 let _ = answer.send(task.fleet.directory().clone());
+            }
+            Some(Message::ClonesStated(clones)) => {
+                task.take(Input::ClonesStated { clones }).await;
             }
             None => return,
         }

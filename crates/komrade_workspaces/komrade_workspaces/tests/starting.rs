@@ -778,6 +778,27 @@ fn a_child_starts_from_the_top_branch_of_its_parent_and_a_base_finds_the_parent_
 }
 
 #[test]
+fn an_archived_workspace_is_no_parent_of_what_starts_from_its_branch() {
+    let archived = changed(kept("kp/authz", "authz", &["feat/authz"]), |it| {
+        it.archived_at = DateTime::from_timestamp(1_900_000_000, 0);
+    });
+    let parent_of = |workspaces: Vec<Workspace>| {
+        let mut hub = hub(workspaces, &[], vec![clone("/git/kp/main", PLATFORM)]);
+        let from_its_branch = StartWorkspace {
+            base: Some(branch("feat/authz")),
+            ..asking("add roles")
+        };
+        let started = placed(&mut hub, from_its_branch, &["main", "feat/authz"], &[]);
+        started.expect("a workspace").parts().parent.clone()
+    };
+    let again = kept("kp/authz-again", "authz-again", &["feat/authz"]);
+
+    assert_eq!(parent_of(vec![archived.clone()]), None);
+    let of_the_one_there = parent_of(vec![archived, again]);
+    assert_eq!(of_the_one_there, Some(at("kp/authz-again")));
+}
+
+#[test]
 fn a_base_that_one_repository_has_leaves_the_others_on_their_default_branch() {
     let mut hub = hub(
         vec![],

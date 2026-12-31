@@ -22,7 +22,7 @@ pub struct Says {
 /// `add-comment`: say something on a place of a file, as the change has it at `head`: what is on the screen.
 ///
 /// `{ "operation": "add-comment", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…",
-/// "path": "src/lib.rs", "place": { "new": { "start": 47, "count": 1 } }, "says": { "stamp": "bad" } }`
+/// "path": "src/lib.rs", "place": { "new": { "start": 47, "count": 1 } }, "says": { "stamp": "bad" }, "saw": { "there": "nothing" } }`
 ///
 /// Where a comment of mine is that was not sent, it changes that one or takes its place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +33,8 @@ pub struct AddComment {
     pub path: String,
     pub place: Place,
     pub says: Says,
+    /// What the client saw there. When something else is there by now, that stays and nothing is added.
+    pub saw: OnThePlace,
 }
 
 /// A thread that an operation was about, and the one of its place as it was before.
@@ -57,6 +59,8 @@ pub struct ChangeComment {
     pub branch: String,
     pub comment: u32,
     pub says: Says,
+    /// What it said when the client saw it. One that says something else by now stays as it is.
+    pub saw: Says,
 }
 
 impl Operation for ChangeComment {
@@ -73,6 +77,8 @@ pub struct DeleteComment {
     pub repository: Repository,
     pub branch: String,
     pub comment: u32,
+    /// What it said when the client saw it, as in [`ChangeComment`].
+    pub saw: Says,
 }
 
 impl Operation for DeleteComment {
@@ -88,6 +94,17 @@ pub struct RestoreComment {
     pub repository: Repository,
     pub branch: String,
     pub thread: Box<Thread>,
+    /// What the client saw on its place. When another comment is there by now, that one stays and the thread does not come
+    /// back.
+    pub saw: OnThePlace,
+}
+
+/// What a client saw of what was not sent on the place of a thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "there", rename_all = "kebab-case")]
+pub enum OnThePlace {
+    Nothing,
+    Comment { comment: u32, says: Says },
 }
 
 impl Operation for RestoreComment {
@@ -154,6 +171,9 @@ pub struct ReopenThread {
     pub repository: Repository,
     pub branch: String,
     pub thread: u32,
+    /// What the client saw of what was not sent on that place. When something else is there by now, that stays and nothing
+    /// is asked again.
+    pub saw: OnThePlace,
 }
 
 impl Operation for ReopenThread {
@@ -313,6 +333,9 @@ pub enum DraftError {
     AnswersFull { most: u32 },
     #[error("comment {comment} did not go from this change, so it cannot come back")]
     NeverWent { comment: u32 },
+    /// The client named what it saw, and another client wrote there since.
+    #[error("comment {comment} says something else by now, so it stays as it is")]
+    SaysAnother { comment: u32 },
     #[error("the file of comment {comment} could not be read, so it is not known where it is now")]
     NotPlaced { comment: u32 },
     #[error("there is nothing to send")]

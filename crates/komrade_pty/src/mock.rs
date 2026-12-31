@@ -87,6 +87,7 @@ struct Inner {
     dirs: HashMap<PathBuf, PtyName>,
     /// Those that were started through this backend.
     started: HashSet<PtyName>,
+    renamed_for: HashMap<PtyName, String>,
     spawn_errors: HashSet<PtyName>,
     kill_errors: HashSet<PtyName>,
     /// Why the sessions cannot be listed, when they cannot.
@@ -385,6 +386,7 @@ impl PtyBackend for MockPtyBackend {
                 } else {
                     StartedBy::NotKnown
                 },
+                renamed_for: inner.renamed_for.get(name).cloned(),
                 attached: false,
                 last_active: 0,
                 windows: (0..)
@@ -552,7 +554,7 @@ impl Pty for MockPty {
         Ok(())
     }
 
-    fn rename(&self, to: &PtyName) -> Result<(), RenameError> {
+    fn rename(&self, to: &PtyName, whom: &str) -> Result<(), RenameError> {
         self.record(MockPtyCall::Rename {
             name: self.name.clone(),
             to: to.clone(),
@@ -570,6 +572,8 @@ impl Pty for MockPty {
         if inner.started.remove(&self.name) {
             inner.started.insert(to.clone());
         }
+        inner.renamed_for.remove(&self.name);
+        inner.renamed_for.insert(to.clone(), whom.to_owned());
         if let Some(windows) = inner.windows.remove(&self.name) {
             inner.windows.insert(to.clone(), windows);
         }
@@ -702,7 +706,8 @@ mod tests {
         let backend = MockPtyBackend::new().with_alive_at("/work/fix", "fix");
         let pty = backend.connect(&PtyName::new("fix")).unwrap();
 
-        pty.rename(&PtyName::new("komrade/fix/claude")).unwrap();
+        pty.rename(&PtyName::new("komrade/fix/claude"), "a1b2")
+            .unwrap();
 
         assert_eq!(
             backend.alive().unwrap(),
@@ -711,6 +716,7 @@ mod tests {
                 directory: PathBuf::from("/work/fix"),
                 is_marked: true,
                 started_by: StartedBy::NotKnown,
+                renamed_for: Some("a1b2".to_owned()),
                 attached: false,
                 last_active: 0,
                 windows: Vec::new(),

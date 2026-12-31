@@ -576,7 +576,7 @@ fn misses_a_worktree(tree: &Tree) -> bool {
 
 /// Every checkout that the last search found: those of the workspaces, those in a project that are none, and those in no
 /// project.
-fn every_checkout(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
+pub(crate) fn every_checkout(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
     let mut pending: Vec<&Contents> = tree.projects.iter().map(|it| &it.contents).collect();
     let mut found: Vec<_> = tree.outside.iter().map(|it| &it.worktree).collect();
     while let Some(contents) = pending.pop() {

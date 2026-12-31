@@ -388,15 +388,24 @@ fn draft_json(name: &str) -> Value {
             "path": "a.rs",
             "place": { "old": { "start": 2, "count": 3 }, "new": { "start": 4, "count": 1, "columns": { "first": 2, "last": 6 } } },
             "says": { "stamp": "prove-it", "words": { "text": "on a slow line", "given": "typed" } },
+            "saw": { "there": "comment", "comment": 6, "says": { "stamp": "bad" } },
         }),
-        ChangeComment::NAME => json!({ "comment": 5, "says": { "stamp": "overdone" } }),
-        DeleteComment::NAME => json!({ "comment": 5 }),
-        RestoreComment::NAME => json!({ "thread": thread_json(&json!({ "state": "not-sent" })) }),
+        ChangeComment::NAME => {
+            json!({ "comment": 5, "says": { "stamp": "overdone" }, "saw": { "stamp": "bad" } })
+        }
+        DeleteComment::NAME => json!({ "comment": 5, "saw": { "stamp": "bad" } }),
+        RestoreComment::NAME => json!({
+            "thread": thread_json(&json!({ "state": "not-sent" })),
+            "saw": { "there": "nothing" },
+        }),
         ReplyToThread::NAME => {
             json!({ "comment": 5, "words": { "text": "It is not.", "given": "typed" } })
         }
         ResolveThread::NAME => json!({ "comment": 5 }),
-        ReopenThread::NAME => json!({ "thread": 4 }),
+        ReopenThread::NAME => json!({
+            "thread": 4,
+            "saw": { "there": "comment", "comment": 6, "says": { "stamp": "bad" } },
+        }),
         TakeCommentsToSend::NAME => {
             json!({ "request": "r-00000001", "address": "claude@widgets/one" })
         }
@@ -1720,6 +1729,20 @@ fn nothing_that_i_wrote_and_no_code_is_in_what_is_logged() {
 }
 
 #[test]
+fn whoever_writes_on_a_comment_has_to_name_what_it_saw() {
+    fn is_refused_without<O: serde::de::DeserializeOwned + Operation>() {
+        let mut json = draft_json(O::NAME);
+        json.as_object_mut().unwrap().remove("saw").unwrap();
+        assert!(serde_json::from_value::<O>(json).is_err(), "{}", O::NAME);
+    }
+    is_refused_without::<AddComment>();
+    is_refused_without::<ChangeComment>();
+    is_refused_without::<DeleteComment>();
+    is_refused_without::<RestoreComment>();
+    is_refused_without::<ReopenThread>();
+}
+
+#[test]
 fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
     for (error, json) in [
         (DraftError::NotYours, json!({ "error": "not-yours" })),
@@ -1749,6 +1772,10 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
         (
             DraftError::IsAReply { comment: 4 },
             json!({ "error": "is-a-reply", "comment": 4 }),
+        ),
+        (
+            DraftError::SaysAnother { comment: 4 },
+            json!({ "error": "says-another", "comment": 4 }),
         ),
         (
             DraftError::ReplyWaits { comment: 4 },

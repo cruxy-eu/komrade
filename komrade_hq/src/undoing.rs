@@ -60,13 +60,16 @@ impl Hq {
     pub(crate) fn goes_through_the_history(&mut self, command: HistoryCommand) -> Option<Routed> {
         let questions = |command| Routed::Questions(QuestionsInput::Command(command));
         Some(match command {
-            HistoryCommand::Redo => Routed::Change(ChangeInput::Sets(self.history.redo()?)),
+            HistoryCommand::Redo => {
+                let sends = Box::new(self.history.redo()?);
+                Routed::Change(ChangeInput::Sets(sends))
+            }
             HistoryCommand::Undo => match self.history.undo()? {
                 Undo::Answer(question) => {
                     questions(QuestionsCommand::TakeBack(ItemId::Question(question)))
                 }
                 Undo::Part(question) => questions(QuestionsCommand::TakeBackAPart(question)),
-                Undo::Send(sends) => Routed::Change(ChangeInput::Sets(sends)),
+                Undo::Send(sends) => Routed::Change(ChangeInput::Sets(Box::new(sends))),
                 Undo::WhenAnswered(step) => Routed::Change(ChangeInput::TakeBack(step)),
             },
         })

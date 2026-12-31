@@ -11,6 +11,7 @@ use chrono::TimeZone;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use komrade_control_api::{Actor, Feature, Revision, RunId, Snapshot, StreamMessage, Token};
+use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{
     AttachError, ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow,
     NotProven, Output, Proofs, Publisher, Reply, SnapshotResult, SubjectPublisher, SubjectServer,
@@ -27,8 +28,8 @@ use komrade_hq_mail::replies::{RepliesInput, ReplyCommand};
 use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
 use komrade_hq_shell::{
-    Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast,
-    ToastButton, ToastTone,
+    ChangeRef, Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand,
+    Toast, ToastButton, ToastTone,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
@@ -45,7 +46,9 @@ use komrade_review::{
     FetchSource, FileAtHead, ForgeHost, Looked, PullRequestNumber, PullRequestSummary, SourceId,
     Timestamp,
 };
-use komrade_review_client::SourceStatus;
+use komrade_review_client::{
+    Inbox, InboxChange, MarkMoves, MarkRead, Review, ReviewClient, SourceStatus,
+};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
@@ -221,6 +224,17 @@ fn serve_with_clones(
     feed: &MemoryFeed,
     clones: &MemoryClones,
 ) -> ControlServer {
+    let review = review_over(run, rows, feed, clones);
+    serve_review(socket, review.clone(), &review)
+}
+
+/// Review over `rows`, `feed` and `clones`, as the run `run` of a daemon has it.
+fn review_over(
+    run: u64,
+    rows: &MemoryRows,
+    feed: &MemoryFeed,
+    clones: &MemoryClones,
+) -> ReviewServer {
     let memory = Memory {
         row_sources: BTreeMap::from([(SourceId::new("rows"), Titled::new("Rows", rows.clone()))]),
         forges: BTreeMap::from([(forge(), Titled::new("Example", feed.clone()))]),
@@ -229,12 +243,58 @@ fn serve_with_clones(
     };
     let (review, _events) =
         ReviewServer::start(memory, RunId::from_random_bits(run), LONGEST_MESSAGE);
+    review
+}
+
+/// Serves the inboxes and the changes of `review` on `socket`, with `operations` as who carries out what I ask of it.
+fn serve_review(
+    socket: &Path,
+    operations: impl FeatureServer<Feature = Review>,
+    review: &ReviewServer,
+) -> ControlServer {
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     plane.prove_with(NoAgentAsks);
-    plane.mount(review.clone()).unwrap();
+    plane.mount(operations).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
-    plane.mount_subject(review).unwrap();
+    plane.mount_subject(review.clone()).unwrap();
     ControlServer::start(plane, UnixListener::bind(socket).unwrap())
+}
+
+type ReviewOperation = <Review as Feature>::Operation;
+
+/// Review, which tells the test of each read mark that it answered.
+struct TellsOfReadMarks {
+    review: ReviewServer,
+    answered: tokio::sync::mpsc::UnboundedSender<()>,
+}
+
+impl FeatureServer for TellsOfReadMarks {
+    type Feature = Review;
+
+    async fn carry_out(&self, actor: Actor, operation: ReviewOperation) -> Reply {
+        let is_read_mark = matches!(operation, ReviewOperation::MarkRead(_));
+        let reply = self.review.carry_out(actor, operation).await;
+        if is_read_mark {
+            let _ = self.answered.send(());
+        }
+        reply
+    }
+
+    fn may_follow(&self, actor: &Actor) -> MayFollow {
+        FeatureServer::may_follow(&self.review, actor)
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<Inbox> {
+        FeatureServer::snapshot(&self.review).await
+    }
+
+    fn publisher(&self) -> &Publisher<InboxChange> {
+        FeatureServer::publisher(&self.review)
+    }
+
+    fn followers_changed(&self, followers: usize) {
+        FeatureServer::followers_changed(&self.review, followers);
+    }
 }
 
 /// The head of the pull request as the clones hold it: one commit, which adds one file.
@@ -661,6 +721,63 @@ async fn after_i_have_seen_a_change_only_what_a_push_made_new_is_listed_and_a_vi
     let seen = Command::Change(ChangeCommand::MarkSeen);
     app.take(Input::Command(seen), nine());
     app.until(|view| !is_unread(view)).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_window_that_is_late_with_an_earlier_head_leaves_what_i_read_since() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let earlier = held_head();
+    let mut later = earlier.clone();
+    later.range.head = CommitId::new(&"2".repeat(40)).unwrap();
+    later.diff.commits.push(Commit {
+        id: later.range.head.clone(),
+        ..earlier.diff.commits[0].clone()
+    });
+    let heads = [&earlier, &later].map(|it| it.range.head.to_string());
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one")]));
+    let pushed = PullRequestSummary {
+        head_commit: later.range.head.clone(),
+        ..pull_request()
+    };
+    let feed = MemoryFeed::new(forge(), [pushed]);
+    let clones = MemoryClones::new([earlier, later]);
+    let review = review_over(FIRST_RUN, &rows, &feed, &clones);
+    let (answered, mut marks) = tokio::sync::mpsc::unbounded_channel();
+    let operations = TellsOfReadMarks {
+        review: review.clone(),
+        answered,
+    };
+    let server = serve_review(&socket, operations, &review);
+    let change = ChangeRef {
+        repository: widgets(),
+        branch: BRANCH.to_owned(),
+    };
+    let mut app = App::open(&socket);
+    app.until(|view| view.connection == Connection::Live).await;
+
+    let [earlier, later] = heads;
+    for head in [&later, &earlier] {
+        let read = Effect::MarkRead {
+            change: change.clone(),
+            head: head.clone(),
+        };
+        app.effects.run(read);
+        let answered = tokio::time::timeout(PATIENCE, marks.recv()).await;
+        answered.expect("review answers").expect("it runs");
+    }
+
+    let client =
+        ReviewClient::new(ControlClient::new(ControlClientConfiguration::new(&socket)).unwrap());
+    let nowhere = MarkRead {
+        repository: change.repository,
+        branch: change.branch,
+        head: later.clone(),
+        moves: MarkMoves::Forward,
+    };
+    let marked = client.mark_read(nowhere).await.unwrap().unwrap();
+    assert_eq!(marked.was, Some(later), "it did not go back");
     server.stop().await;
 }
 
