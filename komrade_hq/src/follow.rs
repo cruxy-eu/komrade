@@ -81,6 +81,11 @@ pub struct FollowConfiguration {
     /// How long an open stream may bring nothing at all before its daemon counts as one that hangs, and the app opens it
     /// again: twice as long as a daemon waits between two pings.
     pub silence_limit: Duration,
+    /// Default: 5.
+    ///
+    /// How often the app tries again to attach to a terminal of which the daemon says that it cannot be shown for now.
+    /// Then it says why, and waits for me.
+    pub attach_retries: usize,
     /// Default: 64 MiB.
     ///
     /// The most bytes of one message of a stream. One that says more at once is not opened again by itself: it would say as
@@ -96,6 +101,7 @@ impl FollowConfiguration {
             first_wait: Duration::from_millis(500),
             longest_wait: Duration::from_secs(5),
             silence_limit: Duration::from_secs(30),
+            attach_retries: 5,
             largest_message: ControlClientConfiguration::LARGEST_MESSAGE,
         }
     }
@@ -106,6 +112,11 @@ impl FollowConfiguration {
             .with_min_delay(self.first_wait)
             .with_max_delay(self.longest_wait)
             .without_max_times()
+    }
+
+    /// How long the app waits between its tries to attach to a terminal that cannot be shown for now.
+    pub(crate) fn waits_to_attach(&self) -> ExponentialBuilder {
+        self.waits().with_max_times(self.attach_retries)
     }
 }
 

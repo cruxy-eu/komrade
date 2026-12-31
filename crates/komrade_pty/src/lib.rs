@@ -39,6 +39,9 @@ pub enum ConnectError {
     NotFound,
     #[error("the PTY sessions could not be listed: {reason}")]
     NotListed { reason: String },
+    /// The program that has the sessions is not on this machine.
+    #[error("the PTY sessions could not be listed: {reason}")]
+    NotInstalled { reason: String },
 }
 
 #[derive(Error, Debug)]

@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -148,9 +149,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
         let sessions = match self.sessions() {
             Ok(sessions) => sessions,
             Err(error) if says_no_server(&error) => bail!(ConnectError::NotFound),
-            Err(error) => bail!(ConnectError::NotListed {
-                reason: listing_failed(&error),
-            }),
+            Err(error) => bail!(not_listed(&error)),
         };
         let Some(found) = sessions
             .iter()
@@ -186,10 +185,24 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
                 })
                 .collect()),
             Err(error) if says_no_server(&error) => Ok(Vec::new()),
-            Err(error) => bail!(ConnectError::NotListed {
-                reason: listing_failed(&error),
-            }),
+            Err(error) => bail!(not_listed(&error)),
         }
+    }
+}
+
+fn not_listed(error: &TmuxError) -> ConnectError {
+    let reason = listing_failed(error);
+    match error {
+        TmuxError::NotAvailable => ConnectError::NotInstalled { reason },
+        TmuxError::IoError(error) if error.kind() == ErrorKind::NotFound => {
+            ConnectError::NotInstalled { reason }
+        }
+        TmuxError::IoError(_)
+        | TmuxError::CommandError(_)
+        | TmuxError::InvalidWindowId(_)
+        | TmuxError::CommandFailed
+        | TmuxError::NoAnswer { .. }
+        | TmuxError::NotAsked => ConnectError::NotListed { reason },
     }
 }
 
@@ -276,6 +289,17 @@ mod tests {
             listing_failed(&TmuxError::NotAvailable),
             "tmux could not be found"
         );
+    }
+
+    #[test]
+    fn a_tmux_that_is_not_installed_is_another_failure_than_one_that_does_not_answer() {
+        let failed = |kind: ErrorKind| not_listed(&TmuxError::IoError(kind.into()));
+        let not_installed = |error| matches!(error, ConnectError::NotInstalled { .. });
+
+        assert!(not_installed(failed(ErrorKind::NotFound)));
+        assert!(not_installed(not_listed(&TmuxError::NotAvailable)));
+        assert!(!not_installed(failed(ErrorKind::WouldBlock)));
+        assert!(!not_installed(not_listed(&TmuxError::NotAsked)));
     }
 
     #[test]

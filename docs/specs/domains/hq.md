@@ -556,6 +556,8 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 - **What I type while a terminal is connecting is dropped**, and never typed later.
 - **A terminal that ended stays ended**, and its tab says why, until I run "Show the terminal again".
   A stream that was lost is followed again by itself, ever later while it breaks off soon after it opened.
+  A terminal that could not be attached to just now, as when tmux does not answer in time, is tried five more times by itself, and only then waits for "Show again".
+  A session that is gone, or a tmux that is not installed, is said at once.
 - **A session that writes faster than HQ draws waits**, and what I type does not wait behind what it writes.
 
 ## Changes
