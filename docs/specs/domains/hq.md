@@ -1061,6 +1061,7 @@ One dialog starts a workspace.
 - **What the daemon could not answer is asked again by itself**, as soon as the daemon is heard again, and ever later while it still cannot, up to a minute.
   What it refused is not asked again.
   While it is not known which branch a new one starts from, the dialog says so and creates nothing.
+- **A dialog that is opened while a project is still searched hears what the search found**: its folders and its repositories come without opening it again.
 - **The dialog stays open until the daemon answers**, so what cannot be made is said in it, in the words of the daemon, and nothing I typed is lost.
   Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front, with the keys.
   When I typed in a session, in the search, in a note on the code or in another text field before the list had it, only its card comes, and the selection and the keys stay where I am.

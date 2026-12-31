@@ -1003,6 +1003,7 @@ fn remove(
         // Its clone does not know it any more, so git cannot remove it.
         (Err(_), IfWorkIsLost::LoseIt) => {
             is_all_named(path, within, named)?;
+            has_its_git(path)?;
             return remove_all_but_its_link(path)
                 .and_then(|()| std::fs::remove_dir_all(path))
                 .map_err(|error| half_removed(path, error));
@@ -1036,7 +1037,8 @@ fn remove(
             is_none_lost(path, work_in_whole(path), merged_at)?;
         }
         none_came()?;
-        is_all_named(path, within, named)
+        is_all_named(path, within, named)?;
+        has_its_git(path)
     };
     if let Err(refused) = looked_again() {
         if was_whole && let Err(error) = begun.unlock(&clone) {
@@ -1049,6 +1051,16 @@ fn remove(
         GoesWith::WhatGitCheckedOut => begun.clear_what_git_made(&clone),
     };
     cleared.map_err(|error| half_removed(path, error))
+}
+
+/// Refuses the worktree at `path` when its `.git` went since it was looked at: nobody agreed to lose the files that are
+/// left then.
+fn has_its_git(path: &Path) -> Result<(), RemoveWorktreeError> {
+    match is_there(&path.join(".git")) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(RemoveWorktreeError::WithoutGit { path: path.into() }),
+        Err(error) => Err(not_removed(path, error)),
+    }
 }
 
 /// Whether everything that would go with the worktree or the clone at `path`, or lose its clone, is among `named`.
@@ -1141,5 +1153,27 @@ fn not_removed(path: &Path, reason: impl ToString) -> RemoveWorktreeError {
     RemoveWorktreeError::NotRemoved {
         path: path.into(),
         reason: reason.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worktree_whose_git_went_while_it_was_to_go_is_not_emptied() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        std::fs::write(path.join("mine"), "text").unwrap();
+        std::fs::write(path.join(".git"), "gitdir: /elsewhere").unwrap();
+        assert_eq!(has_its_git(path), Ok(()));
+
+        std::fs::remove_file(path.join(".git")).unwrap();
+
+        let path = path.to_path_buf();
+        assert_eq!(
+            has_its_git(&path),
+            Err(RemoveWorktreeError::WithoutGit { path })
+        );
     }
 }

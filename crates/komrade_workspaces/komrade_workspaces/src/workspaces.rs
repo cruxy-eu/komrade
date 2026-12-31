@@ -1086,7 +1086,7 @@ pub enum Output {
     /// Remove `worktrees`, one after another up to the first that stays, then `directory_above` when nothing is left
     /// in it, and answer with [`Input::WorktreesRemoved`]. One that [is only forgotten] holds up no other.
     ///
-    /// [is only forgotten]: RemoveWorktreeError::stays
+    /// [is only forgotten]: RemoveWorktreeError::is_only_forgotten
     RemoveWorktrees {
         id: RequestId,
         worktrees: Vec<WorktreeToRemove>,

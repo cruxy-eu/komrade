@@ -110,6 +110,7 @@ pub fn places() -> Places {
         .into_iter()
         .flatten()
         .collect(),
+        searched: std::collections::BTreeSet::new(),
     }
 }
 

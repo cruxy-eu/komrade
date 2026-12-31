@@ -391,6 +391,7 @@ Those that are built are described in [the control plane](../architecture/contro
   Both are [operations of their own](../architecture/control-plane.md#the-worktree-of-a-session), which leave in [step D6](../plan.md#d6-the-old-factory-leaves).
 - **The worktree of a workspace never goes this way.**
   The daemon asks the workspaces right before it removes a worktree, and keeps it when it is one, holds one, or is the clone of one, and when that is not known.
+- **A made worktree stays while tmux does not say which terminals run**, because its session could not end then.
 - **Nothing is lost with a made worktree that I did not agree to.**
   What it holds is looked at as for [a workspace](workspaces.md#removing-a-worktree), before anything ends: files that are not committed, commits on no remote, another repository in it, worktrees elsewhere that lose their clone, and what cannot be read.
   Commits that a [merged pull request](workspaces.md#the-life-of-a-workspace) holds are not lost here either, also when no project has the worktree: its forge is asked for five seconds at most, and without an answer they are work.
