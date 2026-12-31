@@ -122,6 +122,9 @@ pub enum ReviewEvent {
     ForgeAsked(ForgeAsked),
     /// Review's clone has the head `head` of the change now, and review counted its commits past my read mark.
     HeadFetched { change: ChangeId, head: CommitId },
+    /// Review counted the commits of the head `head` past my read mark, and fetched nothing for it: a clone was asked
+    /// when I read the change.
+    HeadCounted { change: ChangeId, head: CommitId },
     /// I read the change, up to the head `head`: the one I had on the screen.
     ChangeRead { change: ChangeId, head: CommitId },
     /// I took the read mark of the change away: every head of it is unread again.

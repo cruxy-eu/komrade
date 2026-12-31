@@ -30,32 +30,37 @@ fn failed(reason: impl ToString) -> TokenKeyStoreError {
 
 impl TokenKeyStore for SqliteTokenKeyStore {
     async fn load(&self) -> Result<Option<TokenKey>, TokenKeyStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query("SELECT key FROM sessions_token_key WHERE id = ?1", [ROW])
-            .await
-            .map_err(failed)?;
-        let Some(row) = rows.next().await.map_err(failed)? else {
-            return Ok(None);
-        };
-        let Value::Blob(key) = row.get_value(0).map_err(failed)? else {
-            return Err(failed("what is kept is no key"));
-        };
-        let key = <[u8; TokenKey::LENGTH]>::try_from(key)
-            .map_err(|_| failed("the key that is kept has another length"))?;
-        Ok(Some(TokenKey::from_bytes(key)))
+        let done = self.database.read(async move |connection| {
+            let mut rows = connection
+                .query("SELECT key FROM sessions_token_key WHERE id = ?1", [ROW])
+                .await
+                .map_err(failed)?;
+            let Some(row) = rows.next().await.map_err(failed)? else {
+                return Ok(None);
+            };
+            let Value::Blob(key) = row.get_value(0).map_err(failed)? else {
+                return Err(failed("what is kept is no key"));
+            };
+            let key = <[u8; TokenKey::LENGTH]>::try_from(key)
+                .map_err(|_| failed("the key that is kept has another length"))?;
+            Ok(Some(TokenKey::from_bytes(key)))
+        });
+        done.await.map_err(failed)?
     }
 
     async fn save(&self, key: &TokenKey) -> Result<(), TokenKeyStoreError> {
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        connection
-            .execute(
-                "INSERT INTO sessions_token_key (id, key) VALUES (?1, ?2)",
-                (ROW, key.as_bytes().to_vec()),
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
+        let key = key.as_bytes().to_vec();
+        let done = self.database.write(async move |connection| {
+            connection
+                .execute(
+                    "INSERT INTO sessions_token_key (id, key) VALUES (?1, ?2)",
+                    (ROW, key),
+                )
+                .await
+                .map_err(failed)?;
+            Ok(())
+        });
+        done.await.map_err(failed)?
     }
 }
 
@@ -65,9 +70,24 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
 
     const KEY: TokenKey = TokenKey::from_bytes([7; TokenKey::LENGTH]);
     const OTHER: TokenKey = TokenKey::from_bytes([8; TokenKey::LENGTH]);
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_the_key_holds_up_the_thread_that_waits_for_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.token_key();
+        let database = &store.database;
+        let saved = while_the_disk_stands_still(database, store.save(&KEY)).await;
+        assert_eq!(saved, Ok(()));
+        let loaded = while_the_disk_stands_still(database, store.load()).await;
+        assert_eq!(loaded, Ok(Some(KEY)));
+    }
 
     #[tokio::test]
     async fn the_first_key_is_kept_and_is_there_once_the_archive_is_opened_again() {

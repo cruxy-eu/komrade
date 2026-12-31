@@ -28,7 +28,7 @@ use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
 use crate::state::ChangeEvent;
 use crate::undoing::{ForHistory, InTheWay, Operation, Refusals, StepNews};
-use crate::view::{Acted, Code, FilesView, WordsField};
+use crate::view::{Acted, Code, FilesView, Missing, WordsField};
 use crate::words::{self, Named};
 
 pub(crate) use under_the_ring::RingAbout;
@@ -221,7 +221,11 @@ impl Stamping {
         };
         let threads = self.heard.get(&at.change).map(Heard::latest);
         let standing = threads.map(|it| Standing::at(it, &at.path, &at.place));
-        let were = match (self.drafting.words_at(&at), standing) {
+        let comment = match standing {
+            Some(Standing::NotSent(it)) => Some(it.thread.comment.number),
+            Some(Standing::Nothing | Standing::OnItsWay | Standing::Sent(_)) | None => None,
+        };
+        let were = match (self.drafting.words_at(&at, comment), standing) {
             (Some(words), _) => words.cloned(),
             (None, Some(Standing::OnItsWay)) => return Some(self.is_on_its_way(&at.path, None)),
             (None, Some(Standing::NotSent(it))) => {
@@ -845,16 +849,19 @@ impl Stamping {
     pub(crate) fn view(
         &mut self,
         row: Option<&RowId>,
-        changes: &[(ChangeRef, String, Vec<FilePath>)],
+        changes: &[(ChangeRef, String, Vec<FilePath>, Option<Missing>)],
     ) -> StampsView {
         let nothing = Threads::Loading;
-        let on_changes = changes.iter().map(|(change, name, files)| OnChange {
-            change,
-            name: name.clone(),
-            threads: self.heard.get(change).map_or(&nothing, Heard::shown),
-            files: files.clone(),
-            holds_up: self.hold_up.get(change).copied(),
-        });
+        let on_changes = changes
+            .iter()
+            .map(|(change, name, files, missing)| OnChange {
+                change,
+                name: name.clone(),
+                threads: self.heard.get(change).map_or(&nothing, Heard::shown),
+                files: files.clone(),
+                missing: *missing,
+                holds_up: self.hold_up.get(change).copied(),
+            });
         let on_changes: Vec<OnChange<'_>> = on_changes.collect();
         let agents = self.agents_of(row);
         let sessions = agents.map_or(&[][..], |it| it.sessions.as_slice());

@@ -91,6 +91,7 @@ komrade_logging = { path = "crates/komrade_logging" }
 komrade_pty = { path = "crates/komrade_pty" }
 komrade-store-sqlite = { path = "crates/komrade-store-sqlite" }
 komrade-issue = { path = "crates/komrade-issue" }
+komrade_start_api = { path = "crates/komrade_start_api" }
 komrade_text = { path = "crates/komrade_text" }
 komrade_tmux = { path = "crates/komrade_tmux" }
 komrade-workflow = { path = "crates/komrade-workflow" }

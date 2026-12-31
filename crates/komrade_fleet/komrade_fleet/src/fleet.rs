@@ -33,18 +33,15 @@ use crate::project_dir::ProjectDir;
 /// Only a change that was kept is there: until then [`directory`](Self::directory) is as it was, and when the
 /// directory could not be kept, the request is refused and nothing changed.
 ///
-/// What the clones in the directories of the projects are is found, and never kept: the fleet asks for a search of
-/// each directory as it starts, and of a new one when a project gets it ([`Output::Search`]). It is told of those that
-/// come later ([`Input::ClonesStated`]).
+/// Which clones are in the directories of the projects is never kept, and the fleet looks for none: it is told of them
+/// ([`Input::ClonesStated`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fleet {
     directory: FleetDirectory,
     /// Where the directory of a project is made that is declared with none.
     workspaces_root: ProjectDir,
-    /// The clones that the last search of each directory found.
-    clones: BTreeMap<ProjectDir, BTreeSet<FoundClone>>,
-    /// Those that are there as was stated last, which is said again whenever one came or went.
-    stated: BTreeSet<FoundClone>,
+    /// The clones of each project, as they were stated last.
+    clones: BTreeMap<ProjectName, BTreeSet<FoundClone>>,
     pending: Option<Pending>,
     waiting: VecDeque<(RequestId, Request)>,
 }
@@ -169,13 +166,11 @@ pub enum Input {
         id: RequestId,
         saved: Result<(), DirectoryStoreError>,
     },
-    /// A search of `directory` found `clones`: every one in it, in place of those found before.
-    Searched {
-        directory: ProjectDir,
-        clones: BTreeSet<FoundClone>,
+    /// These are all the clones and worktrees in the directory of each of these projects. What is in that of any
+    /// other is not known now, as while its disk is away: it keeps those that it had.
+    ClonesStated {
+        clones: BTreeMap<ProjectName, BTreeSet<FoundClone>>,
     },
-    /// These are all the clones and worktrees that are known on this machine now, wherever they are.
-    ClonesStated { clones: BTreeSet<FoundClone> },
 }
 
 /// What the edge does after the fleet was handed an input.
@@ -194,8 +189,6 @@ pub enum Output {
         id: Option<RequestId>,
         directory: FleetDirectory,
     },
-    /// Look for the clones in `directory`, and answer with [`Input::Searched`], whenever that is done.
-    Search { directory: ProjectDir },
     /// Hand on an event: something happened to the directory.
     Emit(FleetEvent),
     /// Answer the request `id`.
@@ -225,23 +218,15 @@ pub enum FleetEvent {
 impl Fleet {
     /// The fleet over the `directory` that was kept, with the directories of new projects below `workspaces_root`.
     ///
-    /// The outputs ask for a search of the directory of each project. None saves: a start changes nothing of what was
-    /// kept.
-    pub fn kept(directory: FleetDirectory, workspaces_root: ProjectDir) -> (Self, Vec<Output>) {
-        let fleet = Self {
+    /// A start changes nothing of what was kept, so it has no outputs.
+    pub fn kept(directory: FleetDirectory, workspaces_root: ProjectDir) -> Self {
+        Self {
             directory,
             workspaces_root,
             clones: BTreeMap::new(),
-            stated: BTreeSet::new(),
             pending: None,
             waiting: VecDeque::new(),
-        };
-        let searches = fleet
-            .directories()
-            .into_iter()
-            .map(|directory| Output::Search { directory })
-            .collect();
-        (fleet, searches)
+        }
     }
 
     /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, in which I am called
@@ -258,9 +243,7 @@ impl Fleet {
             id: None,
             directory: directory.clone(),
         };
-        // It has no project, so there is nothing to search.
-        let (fleet, _) = Self::kept(directory, workspaces_root);
-        (fleet, vec![save])
+        (Self::kept(directory, workspaces_root), vec![save])
     }
 
     /// The directory as it is now: as it was last kept.
@@ -278,11 +261,11 @@ impl Fleet {
             .map(|named| named.repository().clone())
             .collect();
         if let Some(here) = self.directory.here() {
+            let clones = self.clones.get(project.name());
             repositories.extend(
-                self.clones
-                    .values()
+                clones
+                    .into_iter()
                     .flatten()
-                    .chain(&self.stated)
                     .filter(|clone| here.project_at(&clone.path) == Some(project.name()))
                     .map(|clone| clone.repository.clone()),
             );
@@ -300,15 +283,9 @@ impl Fleet {
             Input::DirectoryMade { id, made } => self.directory_made(id, made),
             Input::WorkspacesTold { id, left } => self.workspaces_told(id, left),
             Input::Saved { id, saved } => self.saved(id, saved),
-            Input::Searched { directory, clones } => {
-                // A search of a directory that is no project's any more says nothing.
-                if self.directories().contains(&directory) {
-                    self.clones.insert(directory, clones);
-                }
-                Vec::new()
-            }
             Input::ClonesStated { clones } => {
-                self.stated = clones;
+                self.clones.extend(clones);
+                self.forget_the_clones_of_no_project();
                 Vec::new()
             }
         };
@@ -452,11 +429,9 @@ impl Fleet {
                 answer: not_kept(change.answer, error),
             }];
         }
-        let before = self.directories();
         self.directory = change.directory;
-        let now = self.directories();
-        self.clones.retain(|directory, _| now.contains(directory));
-        let mut outputs = vec![
+        self.forget_the_clones_of_no_project();
+        vec![
             Output::Emit(change.event),
             Output::Emit(FleetEvent::DirectoryStated {
                 directory: self.directory.clone(),
@@ -465,13 +440,7 @@ impl Fleet {
                 id,
                 answer: change.answer,
             },
-        ];
-        outputs.extend(
-            now.difference(&before)
-                .cloned()
-                .map(|directory| Output::Search { directory }),
-        );
-        outputs
+        ]
     }
 
     /// What the directory is after `request`, or the answer that refuses it.
@@ -601,13 +570,10 @@ impl Fleet {
         }
     }
 
-    /// The directory of every project that has one on this machine.
-    fn directories(&self) -> BTreeSet<ProjectDir> {
-        self.directory
-            .here()
-            .into_iter()
-            .flat_map(|here| here.directories().values().cloned())
-            .collect()
+    fn forget_the_clones_of_no_project(&mut self) {
+        let directory = &self.directory;
+        self.clones
+            .retain(|project, _| directory.directory_of(project).is_some());
     }
 }
 

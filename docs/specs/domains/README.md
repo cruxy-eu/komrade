@@ -51,7 +51,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Entry** | One fact in the journal: its number, its machine, when, who, what kind, about what. |
 | **Event** | A fact that a feature states: something that happened in it. The host routes it to the features that react, and to the journal. |
 | **Factory** | A name, its projects, the Komrades it employs, the machine its state lives on, and who works its board. Everything belongs to one factory. |
-| **Feature** | A named part that a daemon mounts on its control plane, with its own operations and its own live state: `fleet`, `workspaces`, `sessions`, `walkie-talkie`, `orchestration`, `komrades`, `journal`, `review`. |
+| **Feature** | A named part that a daemon mounts on its control plane, with its own operations and its own live state: `fleet`, `workspaces`, `sessions`, `walkie-talkie`, `questions`, `orchestration`, `komrades`, `journal`, `review`. |
 | **Feed** | The contract through which pull requests reach review, as a stream. The adapter of each forge fills it. |
 | **Fleet** | My machines, under one trust list. |
 | **Fleet directory** | Which machines exist, which factories there are, each with its hub, its projects and its Komrades, and on which machine each Komrade lives. Every machine holds a copy. |

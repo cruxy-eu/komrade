@@ -358,6 +358,10 @@ pub enum NotKnown {
     NoDaemon {
         as_of: Option<Timestamp>,
     },
+    /// The daemon says more of them at once than the app takes.
+    TooLarge {
+        as_of: Option<Timestamp>,
+    },
 }
 
 /// Whether anybody keeps what is decided.
@@ -482,7 +486,9 @@ enum Said {
 /// Whether a daemon whose stream stands so serves the questions, as far as anybody knows.
 fn serves(connection: Connection) -> bool {
     match connection {
-        Connection::Live | Connection::Connecting | Connection::NoDaemon => true,
+        Connection::Live | Connection::Connecting | Connection::NoDaemon | Connection::TooLarge => {
+            true
+        }
         Connection::NotServed | Connection::NotKnown => false,
     }
 }
@@ -518,7 +524,7 @@ impl QuestionsView {
             return None;
         }
         match why {
-            NotKnown::Connecting { .. } | NotKnown::NoDaemon { .. } => {
+            NotKnown::Connecting { .. } | NotKnown::NoDaemon { .. } | NotKnown::TooLarge { .. } => {
                 self.instead_of_the_silence().is_none().then_some(why)
             }
             NotKnown::NotSaidYet | NotKnown::NotServed => None,
@@ -1312,7 +1318,10 @@ impl QuestionsState {
         let stands = self.answers.stands();
         let since = stands.live_at.filter(|_| match stands.connection {
             Connection::Connecting | Connection::NoDaemon => true,
-            Connection::Live | Connection::NotServed | Connection::NotKnown => false,
+            Connection::Live
+            | Connection::NotServed
+            | Connection::NotKnown
+            | Connection::TooLarge => false,
         });
         match since {
             // The clock may have been set back.
@@ -1332,6 +1341,7 @@ impl QuestionsState {
         } = self.answers.stands();
         match (connection, &self.said) {
             (Connection::NotServed | Connection::NotKnown, _) => Some(NotKnown::NotServed),
+            (Connection::TooLarge, _) => Some(NotKnown::TooLarge { as_of }),
             (Connection::NoDaemon, _) => Some(NotKnown::NoDaemon { as_of }),
             (Connection::Live | Connection::Connecting, Said::NotYet) => Some(NotKnown::NotSaidYet),
             (Connection::Connecting, Said::Open(_)) => Some(NotKnown::Connecting { as_of }),

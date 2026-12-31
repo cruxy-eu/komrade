@@ -2973,11 +2973,11 @@ fn about<'a>(
         files: files.and_then(ChangeFiles::ready),
         without_files: match files {
             Some(ChangeFiles::Fetching { head }) => WithoutFiles::Waits { head },
+            Some(ChangeFiles::TooLarge { head }) => WithoutFiles::TooLarge { head },
             Some(
                 ChangeFiles::NoPullRequest
                 | ChangeFiles::NoBase { .. }
                 | ChangeFiles::Ready(_)
-                | ChangeFiles::TooLarge { .. }
                 | ChangeFiles::Unavailable { .. },
             )
             | None => WithoutFiles::Refused,

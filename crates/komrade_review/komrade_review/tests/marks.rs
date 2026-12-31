@@ -81,6 +81,7 @@ fn about_marks(outputs: &[Output]) -> Vec<Output> {
                         ReviewEvent::ChangeRead { .. }
                             | ReviewEvent::ChangeMarkedUnread { .. }
                             | ReviewEvent::HeadFetched { .. }
+                            | ReviewEvent::HeadCounted { .. }
                     )
             )
         })
@@ -436,7 +437,7 @@ fn a_head_without_a_base_that_was_set_back_is_read_once_i_opened_it() {
     assert_eq!(answer(&looked), went(Some(NEXT_HEAD), NEXT_HEAD));
     assert_eq!(local_state(&stage), Some(ReadState::Read));
     // The inbox writes its row again.
-    let is_counted = Output::Emit(ReviewEvent::HeadFetched {
+    let is_counted = Output::Emit(ReviewEvent::HeadCounted {
         change: stage.one.clone(),
         head: commit(HEAD),
     });

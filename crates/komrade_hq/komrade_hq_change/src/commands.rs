@@ -179,7 +179,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Group::Changes,
         Kind::Acts,
         ChangeCommand::Send,
-        |change: &ChangeState| code_in_front(change).is_some(),
+        |change: &ChangeState| code_in_front(change).is_some() || has_stamps_in_front(change),
     )
     .with_keys("⇧T", &["shift-t"]),
     Named::new(
@@ -187,7 +187,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Group::Changes,
         Kind::Often,
         ChangeCommand::InTheList(ListCommand::Toggle),
-        |change: &ChangeState| code_in_front(change).is_some() && change.stamps().are_there,
+        has_stamps_in_front,
     ),
 ];
 
@@ -323,6 +323,11 @@ fn files(change: &ChangeState) -> Option<&FilesView> {
 /// The same, while the code of them is what the main area shows.
 fn code_in_front(change: &ChangeState) -> Option<&FilesView> {
     files(change).filter(|_| change.code_is_in_front())
+}
+
+/// Whether something of mine is on the code that is in front, also while its diff cannot be shown.
+fn has_stamps_in_front(change: &ChangeState) -> bool {
+    change.code_is_in_front() && change.stamps().are_there
 }
 
 /// Whether the file I am at is in a folder of the file tree that is drawn.

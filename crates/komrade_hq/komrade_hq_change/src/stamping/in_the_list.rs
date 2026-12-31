@@ -129,7 +129,7 @@ impl Stamping {
                 }));
             }
         };
-        let were = match self.drafting.words_of(&change, id) {
+        let were = match self.drafting.words_of(&change, &it.thread) {
             Some(words) => words.cloned(),
             None => were,
         };

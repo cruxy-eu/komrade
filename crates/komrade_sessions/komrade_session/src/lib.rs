@@ -29,7 +29,7 @@ mod sessions;
 mod terminal;
 mod token;
 
-pub use agent_is::AgentIs;
+pub use agent_is::{AgentIs, UnheardAgent};
 pub use contracts::{
     AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError, FromTerminal,
     ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError, ResizeTerminalError,

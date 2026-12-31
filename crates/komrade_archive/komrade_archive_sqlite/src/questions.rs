@@ -132,13 +132,14 @@ impl QuestionStore for SqliteQuestionStore {
         let row = kept_question::write(question).map_err(failed)?;
         let id = question.question().id.to_string();
         let done = self.database.write(async move |connection| {
-        let saved = connection.execute(
-            "INSERT INTO questions (id, over_at, question) VALUES (?1, ?2, ?3) \
-             ON CONFLICT(id) DO UPDATE SET over_at = excluded.over_at, question = excluded.question",
-            (id, row.over_at, row.question),
-        );
-        saved.await.map_err(failed)?;
-        Ok(())
+            let saved = connection.execute(
+                "INSERT INTO questions (id, over_at, question) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(id) DO UPDATE \
+                 SET over_at = excluded.over_at, question = excluded.question",
+                (id, row.over_at, row.question),
+            );
+            saved.await.map_err(failed)?;
+            Ok(())
         });
         done.await.map_err(failed)?
     }

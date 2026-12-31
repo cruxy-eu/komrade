@@ -254,7 +254,7 @@ fn stamp(
                 .text_size(theme.small_size)
                 .text_color(theme.text_2.opacity(quiet))
                 .map(|it| match row.place {
-                    RowPlace::At(_) | RowPlace::NotKnown => it,
+                    RowPlace::At(_) | RowPlace::NotKnown | RowPlace::DiffTooLarge => it,
                     RowPlace::Outdated | RowPlace::Gone => it.line_through(),
                 })
                 .child(cut(&row.code, LONGEST_CODE)),

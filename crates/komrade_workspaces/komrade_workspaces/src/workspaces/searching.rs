@@ -172,6 +172,7 @@ impl Workspaces {
     pub(super) fn projects_stated(&mut self, projects: Vec<HubProject>) -> Vec<Output> {
         let listed: BTreeSet<_> = self.outside().map(|it| it.worktree.path).collect();
         let names: BTreeSet<_> = projects.iter().map(|it| it.name.clone()).collect();
+        let waited_for = self.not_searched_yet();
         self.projects.retain(|name, _| names.contains(name));
         let mut outputs: Vec<_> = projects
             .into_iter()
@@ -187,11 +188,13 @@ impl Workspaces {
         self.renewed
             .retain(|directory| searched.contains(directory));
         for directory in &searched {
-            let is_new = self
-                .projects
-                .values()
-                .any(|project| project.searched == Searched::NotYet && project.is_in(directory));
-            if is_new {
+            let waits = self.not_searched_yet();
+            let mut waits = waits.iter().filter(|it| it.starts_with(directory));
+            // A search that runs does not know a directory that is new, and would not say that its disk is away.
+            if waits.clone().any(|it| !waited_for.contains(it)) {
+                self.outdate(directory);
+            }
+            if waits.next().is_some() {
                 outputs.extend(self.search(directory.clone()));
             }
         }
@@ -215,17 +218,27 @@ impl Workspaces {
         outputs
     }
 
-    /// Searches every directory of a project that is not being searched.
-    pub(super) fn search_projects(&mut self) -> Vec<Output> {
-        let directories = self.searched().into_iter();
-        directories
-            .filter_map(|directory| self.search(directory))
+    /// The directories of the projects that no search has said anything of yet.
+    fn not_searched_yet(&self) -> BTreeSet<PathBuf> {
+        let projects = self.projects.values();
+        projects
+            .filter(|project| project.searched == Searched::NotYet)
+            .filter_map(|project| project.stated.directory.clone())
             .collect()
+    }
+
+    /// Searches every directory of a project that is not being searched, and reads again what was kept of a project
+    /// when that failed.
+    pub(super) fn look_again(&mut self) -> Vec<Output> {
+        let mut outputs = self.read_again();
+        let directories = self.searched().into_iter();
+        outputs.extend(directories.filter_map(|directory| self.search(directory)));
+        outputs
     }
 
     /// Searches those, and looks for the worktrees in no project, unless that is being done.
     pub(super) fn search_all(&mut self) -> Vec<Output> {
-        let mut outputs = self.search_projects();
+        let mut outputs = self.look_again();
         outputs.extend(self.search_outside());
         outputs
     }

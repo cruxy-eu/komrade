@@ -2,7 +2,7 @@
 //! joins them, against review mounted on a control server over parts in memory.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -29,7 +29,7 @@ use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
 use komrade_hq_shell::{
     ChangeRef, Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand,
-    Toast, ToastButton, ToastTone,
+    Toast, ToastButton, ToastTone, UnreadCounts,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
@@ -58,6 +58,10 @@ use komrade_sessions_client::{
     TerminalView,
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
+use komrade_start_api::{
+    Runs, Start, StartOperation, StartWithSessionError, StartWorkspaceWithSession,
+    StartedWithSession,
+};
 use komrade_walkie_talkie_api::WalkieTalkieOperation;
 use komrade_walkie_talkie_client::{
     Address, ListedSafehouse, MailText, MessageReference, Messages, MyMail, MyMailChange, Newest,
@@ -65,9 +69,9 @@ use komrade_walkie_talkie_client::{
 };
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
-    CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FilesIn, ForgeItem, IssueState,
-    ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId, PaneTab, PaneTree,
-    Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
+    CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FileListChange, FilesIn, ForgeItem,
+    IssueState, ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId, PaneTab,
+    PaneTree, Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
     StartWorkspaceError, Tree, TreeChange, Workspace, WorkspaceLayout, WorkspaceLayouts,
     Workspaces, WorkspacesOperation, WorktreeFiles,
 };
@@ -2115,12 +2119,85 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     server.stop().await;
 }
 
-/// Workspaces that propose what I type as a name, and make each one they are asked for, which they tell the
-/// test. The first question finds them still reading.
+/// What starts a workspace with its session: it makes each one that it is asked for, which it tells the test, and asks
+/// `sessions` for the rest.
+struct StartsBoth {
+    made: tokio::sync::mpsc::UnboundedSender<StartWorkspace>,
+    sessions: SessionsServer<Opening>,
+    publisher: Publisher<()>,
+}
+
+impl FeatureServer for StartsBoth {
+    type Feature = Start;
+
+    async fn carry_out(&self, _: Actor, operation: StartOperation) -> Reply {
+        let StartOperation::StartWorkspaceWithSession(start) = operation;
+        let StartWorkspaceWithSession { workspace, runs } = start;
+        let name = workspace.name.clone();
+        let name = name.expect("the name that the dialog showed");
+        let directory = PathBuf::from(format!("/work/gadgets/{name}"));
+        let made = Workspace {
+            address: format!("{}/{name}", workspace.project).parse().unwrap(),
+            title: name.to_string(),
+            prompt: Some(workspace.prompt.clone()),
+            placement: Placement::default(),
+            machine: "here".parse().unwrap(),
+            directory: Some(directory.clone()),
+            parent: None,
+            first_session: None,
+            repositories: Vec::new(),
+            can_join: Vec::new(),
+            worktrees: Vec::new(),
+            placed_at: None,
+            archived_at: None,
+            unfinished: None,
+        };
+        let _ = self.made.send(workspace);
+        let started = match runs {
+            Runs::Agent { agent } => {
+                let start = StartSessionWithAgent {
+                    directory,
+                    place: None,
+                    name: None,
+                    agent,
+                };
+                self.sessions
+                    .start_session_with_agent(AskedBy::Me, start)
+                    .await
+            }
+            other => panic!("the dialog starts with Claude: {other:?}"),
+        };
+        Reply::of::<StartWorkspaceWithSession>(match started {
+            Ok(session) => Ok(StartedWithSession {
+                workspace: made,
+                session,
+            }),
+            Err(error) => Err(StartWithSessionError::SessionNotStarted {
+                workspace: Box::new(made),
+                error,
+            }),
+        })
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::No
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<()> {
+        Ok(first_snapshot(()))
+    }
+
+    fn publisher(&self) -> &Publisher<()> {
+        &self.publisher
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+/// Workspaces that propose what I type as a name. The first question finds them still reading.
 struct Making {
     /// What each question for proposals was about.
     proposed: tokio::sync::mpsc::UnboundedSender<String>,
-    made: tokio::sync::mpsc::UnboundedSender<StartWorkspace>,
     was_asked: std::sync::atomic::AtomicBool,
     changes: Publisher<TreeChange>,
 }
@@ -2203,27 +2280,6 @@ impl FeatureServer for Making {
                     proposals: vec![proposal],
                     refused: None,
                 }))
-            }
-            WorkspacesOperation::StartWorkspace(start) => {
-                let name = start.name.clone().expect("the name that the dialog showed");
-                let workspace = Workspace {
-                    address: format!("{}/{name}", start.project).parse().unwrap(),
-                    title: name.to_string(),
-                    prompt: Some(start.prompt.clone()),
-                    placement: Placement::default(),
-                    machine: "here".parse().unwrap(),
-                    directory: Some(format!("/work/gadgets/{name}").into()),
-                    parent: None,
-                    first_session: None,
-                    repositories: Vec::new(),
-                    can_join: Vec::new(),
-                    worktrees: Vec::new(),
-                    placed_at: None,
-                    archived_at: None,
-                    unfinished: None,
-                };
-                let _ = self.made.send(start);
-                Reply::of::<StartWorkspace>(Ok(workspace))
             }
             other => panic!("the dialog asks for nothing else: {other:?}"),
         }
@@ -2444,12 +2500,10 @@ async fn the_tabs_are_laid_out_as_the_daemon_keeps_them_and_one_that_i_close_is_
 async fn the_files_of_a_worktree_are_asked_for_again_until_the_daemon_knows_it() {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
-    let (made, _) = tokio::sync::mpsc::unbounded_channel();
     let (proposed, _) = tokio::sync::mpsc::unbounded_channel();
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     let workspaces = Making {
         proposed,
-        made,
         was_asked: false.into(),
         changes: Publisher::new(),
     };
@@ -2493,12 +2547,10 @@ async fn the_files_of_a_worktree_are_asked_for_again_until_the_daemon_knows_it()
 async fn the_files_of_a_worktree_are_followed_again_when_the_daemon_says_nothing() {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
-    let (made, _) = tokio::sync::mpsc::unbounded_channel();
     let (proposed, _) = tokio::sync::mpsc::unbounded_channel();
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     let workspaces = Making {
         proposed,
-        made,
         was_asked: false.into(),
         changes: Publisher::new(),
     };
@@ -2563,11 +2615,9 @@ async fn a_daemon_that_does_not_list_the_files_is_asked_again_after_a_newer_one_
         was_asked: true.into(),
         changes: SubjectPublisher::new(),
     };
-    let (made, _) = tokio::sync::mpsc::unbounded_channel();
     let (proposed, _) = tokio::sync::mpsc::unbounded_channel();
     let workspaces = Making {
         proposed,
-        made,
         was_asked: false.into(),
         changes: Publisher::new(),
     };
@@ -2591,14 +2641,12 @@ fn dialog<'a>(view: &View<'a>) -> Option<&'a FormView> {
 async fn a_number_that_i_type_on_from_is_never_asked_about_and_why_words_give_no_name_is_said() {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
-    let (made, _) = tokio::sync::mpsc::unbounded_channel();
     let (proposed, mut asked) = tokio::sync::mpsc::unbounded_channel();
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     plane.mount(OneProject(Publisher::new())).unwrap();
     plane
         .mount(Making {
             proposed,
-            made,
             was_asked: false.into(),
             changes: Publisher::new(),
         })
@@ -2662,12 +2710,18 @@ async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_sai
     plane
         .mount(Making {
             proposed: tokio::sync::mpsc::unbounded_channel().0,
-            made,
             was_asked: false.into(),
             changes: Publisher::new(),
         })
         .unwrap();
-    plane.mount(SessionsServer::new(context, run)).unwrap();
+    let sessions = SessionsServer::new(context, run);
+    let both = StartsBoth {
+        made,
+        sessions: sessions.clone(),
+        publisher: Publisher::new(),
+    };
+    plane.mount(sessions).unwrap();
+    plane.mount(both).unwrap();
     let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
     let mut app = App::open(&socket);
 
@@ -2720,12 +2774,18 @@ async fn claude_is_told_the_text_of_an_issue_and_starts_without_it_on_a_daemon_t
         plane
             .mount(Making {
                 proposed: tokio::sync::mpsc::unbounded_channel().0,
-                made: tokio::sync::mpsc::unbounded_channel().0,
                 was_asked: false.into(),
                 changes: Publisher::new(),
             })
             .unwrap();
-        plane.mount(SessionsServer::new(context, run)).unwrap();
+        let sessions = SessionsServer::new(context, run);
+        let both = StartsBoth {
+            made: tokio::sync::mpsc::unbounded_channel().0,
+            sessions: sessions.clone(),
+            publisher: Publisher::new(),
+        };
+        plane.mount(sessions).unwrap();
+        plane.mount(both).unwrap();
         if reads {
             let feed = MemoryFeed::new(forge(), []);
             let text = komrade_review::ItemText::new("They stop.");
@@ -3073,4 +3133,244 @@ async fn what_the_mail_asks_is_answered_when_no_daemon_does_and_i_went_elsewhere
         _ => None,
     });
     assert!(is_not_now(answer.await.as_ref().err()));
+}
+
+/// Why a stream did not open or did not go on, when `input` says that.
+fn refused(input: &Input) -> Option<Refusal> {
+    match input {
+        Input::StreamRefused(refusal)
+        | Input::FleetRefused(refusal)
+        | Input::LayoutsRefused(refusal)
+        | Input::FilesRefused { refusal, .. } => Some(*refusal),
+        _ => None,
+    }
+}
+
+/// A daemon whose streams say as much as a test has them say.
+struct Talking {
+    server: ControlServer,
+    rows: MemoryRows,
+    fleet: Publisher<DirectoryChange>,
+    keeping: Keeping,
+    files: SubjectPublisher<WorktreeFiles>,
+    socket: std::path::PathBuf,
+    _dir: TempDir,
+}
+
+const LISTED: &str = "/work/one";
+
+impl Talking {
+    fn start() -> Self {
+        let dir = TempDir::new().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let rows = MemoryRows::new(stated(vec![row("one")]));
+        let memory = Memory {
+            row_sources: BTreeMap::from([(
+                SourceId::new("rows"),
+                Titled::new("Rows", rows.clone()),
+            )]),
+            forges: BTreeMap::new(),
+            clones: MemoryClones::default(),
+            stores: MemoryStores::new(),
+        };
+        let run = RunId::from_random_bits(FIRST_RUN);
+        let (review, _events) = ReviewServer::start(memory, run, LONGEST_MESSAGE);
+        let (closed, _) = tokio::sync::mpsc::unbounded_channel();
+        let layout = WorkspaceLayout {
+            root: PaneTree::Pane(Pane {
+                id: PaneId(1),
+                tabs: vec![tab_of(&one())],
+            }),
+            ..WorkspaceLayout::new("widgets/one".parse().unwrap())
+        };
+        let keeping = Keeping {
+            layout: Arc::new(Mutex::new(layout)),
+            closed,
+            changes: Publisher::new(),
+            layouts: SubjectPublisher::new(),
+        };
+        let fleet = Publisher::new();
+        let files = SubjectPublisher::new();
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.prove_with(NoAgentAsks);
+        plane.mount(review.clone()).unwrap();
+        plane.mount_subject(review.inboxes()).unwrap();
+        plane.mount(OneProject(fleet.clone())).unwrap();
+        plane.mount(keeping.clone()).unwrap();
+        plane.mount_subject(keeping.clone()).unwrap();
+        let listing = Listing {
+            was_asked: true.into(),
+            changes: files.clone(),
+        };
+        plane.mount_subject(listing).unwrap();
+        Self {
+            server: ControlServer::start(plane, UnixListener::bind(&socket).unwrap()),
+            rows,
+            fleet,
+            keeping,
+            files,
+            socket,
+            _dir: dir,
+        }
+    }
+
+    /// Follows the stream of `effect`, for an app that takes messages of this many bytes.
+    fn follow(
+        &self,
+        effect: Effect,
+        largest_message: usize,
+    ) -> (Effects, UnboundedReceiver<Arrived>) {
+        let configuration = FollowConfiguration {
+            largest_message,
+            ..at_once(&self.socket)
+        };
+        let (effects, inputs) = follow::start(configuration).unwrap();
+        effects.run(effect);
+        (effects, inputs)
+    }
+
+    /// Says more than 4 KiB at once on the stream of `effect`.
+    fn says_too_much(&self, effect: &Effect) {
+        let long = "x".repeat(5000);
+        let revision = Revision::new(2);
+        match effect {
+            Effect::Follow { .. } => self.rows.state(stated(vec![row("one"), row(&long)])),
+            Effect::FollowFleet => {
+                let project = Project {
+                    name: "gadgets".parse().unwrap(),
+                    factory: "acme".parse().unwrap(),
+                    aliases: Vec::new(),
+                    repositories: vec![widgets()],
+                    default_repositories: Vec::new(),
+                    codes: BTreeMap::new(),
+                    directory: Some(format!("/work/{long}").into()),
+                };
+                let changed = DirectoryChange::ProjectChanged { project };
+                self.fleet.publish(revision, changed);
+            }
+            Effect::FollowLayouts => {
+                let closed = (0..1000).map(|at| SessionId::from(format!("{at:08x}").as_str()));
+                let closed: Vec<SessionId> = closed.collect();
+                let closed: Vec<&SessionId> = closed.iter().collect();
+                self.keeping.change(2, &[&one()], &closed);
+            }
+            Effect::FollowFiles { .. } => {
+                let changed = FileListChange::Moved {
+                    added: vec![long],
+                    gone: Vec::new(),
+                    left_out: 0,
+                };
+                let path = LISTED.into();
+                self.files.publish(&FilesIn { path }, revision, changed);
+            }
+            other => panic!("no stream of a test: {other:?}"),
+        }
+    }
+}
+
+fn streams() -> [Effect; 4] {
+    [
+        Effect::Follow {
+            unread: UnreadCounts::default(),
+        },
+        Effect::FollowFleet,
+        Effect::FollowLayouts,
+        Effect::FollowFiles {
+            worktrees: vec![LISTED.to_owned()],
+        },
+    ]
+}
+
+async fn next_input(inputs: &mut UnboundedReceiver<Arrived>) -> Input {
+    let arrived = tokio::time::timeout(PATIENCE, inputs.next()).await;
+    match arrived.expect("in time").expect("the tasks run").input {
+        Input::With { said, .. } => *said,
+        said => said,
+    }
+}
+
+/// The app would try again after a millisecond.
+async fn is_not_opened_again(inputs: &mut UnboundedReceiver<Arrived>) {
+    let again = tokio::time::timeout(Duration::from_millis(200), inputs.next()).await;
+    assert!(again.is_err(), "it would say as much again: {again:?}");
+}
+
+#[tokio::test]
+async fn a_stream_that_opens_with_too_much_is_said_and_not_opened_again() {
+    let daemon = Talking::start();
+    for effect in streams() {
+        let (_effects, mut inputs) = daemon.follow(effect.clone(), 16);
+        let first = next_input(&mut inputs).await;
+        assert_eq!(refused(&first), Some(Refusal::TooLarge), "{effect:?}");
+        is_not_opened_again(&mut inputs).await;
+    }
+    daemon.server.stop().await;
+}
+
+#[tokio::test]
+async fn an_open_stream_that_says_too_much_is_said_and_not_opened_again() {
+    let daemon = Talking::start();
+    for effect in streams() {
+        let (_effects, mut inputs) = daemon.follow(effect.clone(), 4096);
+        let first = next_input(&mut inputs).await;
+        assert_eq!(refused(&first), None, "it opened: {effect:?}");
+        daemon.says_too_much(&effect);
+        let refusal = loop {
+            match next_input(&mut inputs).await {
+                Input::StreamEnded | Input::FleetEnded | Input::LayoutsEnded => {
+                    panic!("the window would follow it again: {effect:?}")
+                }
+                said => {
+                    if let Some(refusal) = refused(&said) {
+                        break refusal;
+                    }
+                }
+            }
+        };
+        assert_eq!(refusal, Refusal::TooLarge, "{effect:?}");
+        is_not_opened_again(&mut inputs).await;
+    }
+    daemon.server.stop().await;
+}
+
+/// An app whose inbox said too much, and would say little now.
+async fn app_that_heard_too_much(daemon: &Talking) -> App {
+    let mut app = App::follow(FollowConfiguration {
+        largest_message: 4096,
+        ..at_once(&daemon.socket)
+    });
+    app.until(|view| view.connection == Connection::Live).await;
+    let follows = Effect::Follow {
+        unread: UnreadCounts::default(),
+    };
+    daemon.says_too_much(&follows);
+    app.until(|view| view.connection == Connection::TooLarge)
+        .await;
+    daemon.rows.state(stated(vec![row("two")]));
+    app
+}
+
+#[tokio::test]
+async fn an_inbox_that_said_too_much_is_followed_again_when_i_choose_the_other_head() {
+    let daemon = Talking::start();
+    let mut app = app_that_heard_too_much(&daemon).await;
+    let counts = UnreadCounts::Here;
+    let chooses = InboxCommand::CountUnread { counts };
+    app.take(Input::Command(Command::Inbox(chooses)), nine());
+    let view = app.until(|view| titles(view) == ["two"]).await;
+    assert_eq!(view.connection, Connection::Live);
+    daemon.server.stop().await;
+}
+
+#[tokio::test]
+async fn an_inbox_that_said_too_much_is_followed_again_when_i_refresh() {
+    let daemon = Talking::start();
+    let mut app = app_that_heard_too_much(&daemon).await;
+    app.take(
+        Input::Command(Command::Shell(ShellCommand::Refresh)),
+        nine(),
+    );
+    let view = app.until(|view| titles(view) == ["two"]).await;
+    assert_eq!(view.connection, Connection::Live);
+    daemon.server.stop().await;
 }

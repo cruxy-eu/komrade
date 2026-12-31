@@ -45,6 +45,7 @@ komrade_review_server.workspace = true
 komrade_session.workspace = true
 komrade_sessions_api.workspace = true
 komrade_sessions_server.workspace = true
+komrade_start_api.workspace = true
 komrade_walkie_talkie.workspace = true
 komrade_walkie_talkie_server.workspace = true
 komrade_workspaces.workspace = true

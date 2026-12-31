@@ -7,9 +7,10 @@ use komrade_sessions_api::{
     AgentCli as AgentOnTheWire, AgentToStart, CommandLine, CommandLineError, FirstMessage,
     FirstMessageError, ModelName,
 };
+use komrade_start_api::Runs;
 use komrade_workspaces_api::{ForgeItem, ItemKind};
 
-use crate::preferences::{FirstSession, SessionRuns, Setting, Told};
+use crate::preferences::{FirstSession, Setting, Told};
 use crate::state::Form;
 use crate::view::{BesideView, CommandView, MenuLine, SessionsView, Symbol};
 use crate::words;
@@ -58,7 +59,7 @@ pub(crate) enum Unfit {
 }
 
 /// What the first session of `form` runs, or none when nobody starts.
-pub(crate) fn runs(form: &Form, item: Option<&ForgeItem>) -> Result<Option<SessionRuns>, Unfit> {
+pub(crate) fn runs(form: &Form, item: Option<&ForgeItem>) -> Result<Option<Runs>, Unfit> {
     Ok(match form.session {
         FirstSession::Claude => {
             let told = match form.told {
@@ -67,7 +68,7 @@ pub(crate) fn runs(form: &Form, item: Option<&ForgeItem>) -> Result<Option<Sessi
             };
             let message = told.map(FirstMessage::new).transpose();
             let model = form.model.size().map(|size| AgentCli::Claude.model(size));
-            Some(SessionRuns::Agent {
+            Some(Runs::Agent {
                 agent: AgentToStart {
                     cli: AgentOnTheWire::Claude,
                     model: model.and_then(|it| ModelName::new(it).ok()),
@@ -75,8 +76,8 @@ pub(crate) fn runs(form: &Form, item: Option<&ForgeItem>) -> Result<Option<Sessi
                 },
             })
         }
-        FirstSession::Shell if form.command.trim().is_empty() => Some(SessionRuns::Shell),
-        FirstSession::Shell => Some(SessionRuns::Command {
+        FirstSession::Shell if form.command.trim().is_empty() => Some(Runs::Shell),
+        FirstSession::Shell => Some(Runs::Command {
             command: CommandLine::new(&form.command).map_err(Unfit::Command)?,
         }),
         FirstSession::None => None,

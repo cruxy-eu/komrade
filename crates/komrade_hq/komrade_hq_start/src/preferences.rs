@@ -1,7 +1,6 @@
 //! Who starts in a new workspace, and with what: as I choose it, as it is started, and as the next dialog starts with it.
 
 use komrade_agents::ModelSize;
-use komrade_sessions_api::{AgentToStart, CommandLine};
 
 /// Who starts in a new workspace.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -66,17 +65,6 @@ impl Setting {
         let models = Model::ALL.into_iter().map(Self::Model);
         models.chain(Told::ALL.into_iter().map(Self::Told))
     }
-}
-
-/// What the first session runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SessionRuns {
-    /// My shell.
-    Shell,
-    /// My shell, with this command typed in it.
-    Command { command: CommandLine },
-    /// My shell, which runs this agent first.
-    Agent { agent: AgentToStart },
 }
 
 /// What the next dialog starts with: what I chose for the last workspace that I made.

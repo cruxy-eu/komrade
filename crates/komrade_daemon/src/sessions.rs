@@ -22,7 +22,7 @@ use komrade_session::{
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
     ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, SessionStore as _,
     SessionStoreError, Sessions, SetMainSessionError as MainRefusal, Sizing, StartedBy,
-    TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
+    TerminalName, TerminalSize, TerminalState, TokenKey, UnheardAgent, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -44,6 +44,10 @@ use crate::processes;
 /// in milliseconds. While it hangs, each attach holds a thread of the daemon until it answers, also when nobody waits
 /// for that one any more, so these are the most that it takes.
 const ATTACHED_AT_ONCE: usize = 4;
+
+/// How much work on the sessions goes on at once. Each holds a thread of the blocking pool, and waits there for the
+/// archive, which needs another one: far below the 512 that the pool has, or it would wait for itself.
+const WORK_AT_ONCE: usize = 64;
 
 /// How long the command that becomes an agent may take to ask what it starts with, once it was typed. It is there in a
 /// moment, and with the ten seconds that a shell has to start this is less than a client waits.
@@ -70,6 +74,10 @@ pub struct MachineSessions<C: Context, K> {
     making: Arc<Mutex<()>>,
     /// A permit for each attach that is under way: [`ATTACHED_AT_ONCE`].
     attaching: Arc<Semaphore>,
+    /// A permit for all work that is under way: [`WORK_AT_ONCE`]. Whoever takes a lock above takes it before this one.
+    /// Only the two that have a worktree made or removed take [`changing`](Self::changing) with a permit in their hands,
+    /// and there is one of each at a time.
+    working: Arc<Semaphore>,
     going: Going,
     made: Arc<MadeWorktrees<C, K>>,
     agents: Arc<AgentsSeen>,
@@ -265,6 +273,7 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
             removing: Arc::default(),
             making: Arc::default(),
             attaching: Arc::new(Semaphore::new(ATTACHED_AT_ONCE)),
+            working: Arc::new(Semaphore::new(WORK_AT_ONCE)),
             going: Going::default(),
             made: Arc::new(MadeWorktrees {
                 client_in,
@@ -332,7 +341,8 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
 }
 
 impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions<C, K> {
-    /// Runs `work` where it may wait for tmux and the disk, or returns why it broke off. What it learned of the agents is
+    /// Runs `work` where it may wait for tmux and the disk, once less than [`WORK_AT_ONCE`] is under way, or returns why it
+    /// broke off. What it learned of the agents is
     /// told before this returns.
     async fn carry_out<T, F>(
         &self,
@@ -344,9 +354,12 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
     {
         let (client, agents) = (Arc::clone(&self.client), Arc::clone(&self.agents));
         let mounted = Arc::clone(&self.mounted);
+        let turn = Arc::clone(&self.working).acquire_owned().await;
+        let turn = turn.map_err(|error| error.to_string())?;
         let runtime = tokio::runtime::Handle::current();
         let work = move || {
             runtime.block_on(async move {
+                let _turn = turn;
                 let done = work(Arc::clone(&client)).await;
                 if agents.other_ones_wait()
                     && let Some(questions) = mounted.questions.get()
@@ -543,11 +556,11 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
             return;
         }
         let (client, agents) = (Arc::clone(&self.client), Arc::clone(&self.agents));
-        let changing = Arc::clone(&self.changing);
+        let (changing, working) = (Arc::clone(&self.changing), Arc::clone(&self.working));
         let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || {
+        let keep = move |held| {
             runtime.block_on(async move {
-                let _changing = changing.lock_owned().await;
+                let _held = held;
                 // Another one may have been named meanwhile, or this one kept.
                 let Some(conversation) = agents.unkept(&id) else {
                     return;
@@ -562,6 +575,13 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                     }
                 }
             });
+        };
+        // It waits without a thread: a hook comes with each step of an agent, and a session may change for seconds.
+        tokio::spawn(async move {
+            let changing = changing.lock_owned().await;
+            if let Ok(turn) = working.acquire_owned().await {
+                tokio::task::spawn_blocking(move || keep((changing, turn)));
+            }
         });
     }
 
@@ -699,13 +719,16 @@ where
             }
             // Nothing is left of the agent of a session that ended.
             match client.addresses_kept().await {
-                Ok(kept)
-                    if !kept.of.contains_key(&asked.session)
-                        && !kept.not_read.contains(&asked.session) =>
-                {
-                    WaitsSince::Gone
-                }
-                _ => WaitsSince::NotKnown,
+                Ok(kept) if kept.of.contains_key(&asked.session) => {}
+                Ok(kept) if !kept.not_read.contains(&asked.session) => return WaitsSince::Gone,
+                _ => return WaitsSince::NotKnown,
+            }
+            match client.terminal_of(&asked.session).await {
+                Ok(Some(state)) => match UnheardAgent::of(state) {
+                    UnheardAgent::Gone => WaitsSince::Gone,
+                    UnheardAgent::NotKnown => WaitsSince::NotKnown,
+                },
+                Ok(None) | Err(_) => WaitsSince::NotKnown,
             }
         });
         known.await.unwrap_or(WaitsSince::NotKnown)
@@ -2171,6 +2194,30 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn who_asked_is_gone_with_the_terminal_and_not_known_while_that_is_there_or_not_listed() {
+        // As after a power cut: the question is kept, and nothing is left of what the agent did.
+        let since = async |pty: MockPtyBackend| {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = machine(&dir, pty).await;
+            let asked = AskedAt {
+                session: SESSION.into(),
+                run: SESSION.to_owned(),
+                process: None,
+                helper: None,
+                order: 3,
+            };
+            sessions.waits_since(asked).await
+        };
+        let not_listed = MockPtyBackend::new();
+        not_listed.fail_to_list("tmux does not answer");
+
+        let there = MockPtyBackend::new().with_alive(TMUX);
+        assert_eq!(since(there).await, WaitsSince::NotKnown);
+        assert_eq!(since(not_listed).await, WaitsSince::NotKnown);
+        assert_eq!(since(MockPtyBackend::new()).await, WaitsSince::Gone);
+    }
+
+    #[tokio::test]
     async fn who_asked_was_interrupted_when_their_agent_says_that_first() {
         let dir = tempfile::tempdir().unwrap();
         let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
@@ -2868,6 +2915,87 @@ pub(crate) mod tests {
                 end: api::TerminalEnd::SessionEnded
             }
         );
+    }
+
+    #[test]
+    fn conversations_that_wait_to_be_kept_leave_the_threads_to_the_daemon() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(2)
+            .build()
+            .unwrap();
+        let (listed, is_kept) = runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = machine(&dir, MockPtyBackend::new()).await;
+            let id = SessionId::from(SESSION);
+            let report = |order, conversation: Option<&str>, event| api::ReportAgent {
+                session: id.clone(),
+                cli: api::AgentCli::Claude,
+                run: "one".to_owned(),
+                process: None,
+                at: api::Timestamp::UNIX_EPOCH,
+                order,
+                conversation: conversation.map(str::to_owned),
+                wants: None,
+                event,
+            };
+            let started = report(1, None, api::AgentEvent::Started);
+            sessions.report_agent(started).await.unwrap();
+            let opened = report(2, Some("7c41e0b2"), api::AgentEvent::Opened);
+            sessions.report_agent(opened).await.unwrap();
+            soon(async || sessions.agents.unkept(&id).is_none()).await;
+
+            // Another session changes, and takes its time.
+            let changing = Arc::clone(&sessions.changing).lock_owned().await;
+            let opened = report(3, Some("another"), api::AgentEvent::Opened);
+            sessions.report_agent(opened).await.unwrap();
+            for _ in 0..4 {
+                sessions.keep_conversation(id.clone());
+            }
+            let limit = std::time::Duration::from_secs(5);
+            let listed = tokio::time::timeout(limit, sessions.list()).await;
+            drop(changing);
+            let kept = soon(async || sessions.agents.unkept(&id).is_none());
+            (listed, tokio::time::timeout(limit, kept).await)
+        });
+        runtime.shutdown_background();
+
+        assert!(listed.is_ok(), "there is a thread for it");
+        assert!(is_kept.is_ok());
+    }
+
+    #[test]
+    fn work_that_piles_up_leaves_threads_to_the_archive_that_it_waits_for() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(WORK_AT_ONCE + 1)
+            .build()
+            .unwrap();
+        let done = runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = machine(&dir, MockPtyBackend::new()).await;
+            let (recovers, hangs) = tokio::sync::watch::channel(false);
+            let work = (0..2 * WORK_AT_ONCE).map(|_| {
+                let mut hangs = hangs.clone();
+                sessions.carry_out(move |_| async move {
+                    hangs.wait_for(|recovered| *recovered).await.unwrap();
+                    // As a store of the archive reads.
+                    tokio::task::spawn_blocking(|| ()).await.unwrap();
+                })
+            });
+            let work = futures::future::join_all(work);
+            let recovers = async {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                recovers.send(true).unwrap();
+            };
+            let limit = std::time::Duration::from_secs(5);
+            tokio::time::timeout(limit, async { tokio::join!(work, recovers) }).await
+        });
+        // Or a job that waits for ever would hold up the end of the test.
+        runtime.shutdown_background();
+
+        let (done, ()) = done.expect("the pool does not wait for itself");
+        assert!(done.iter().all(Result::is_ok));
     }
 
     #[test]

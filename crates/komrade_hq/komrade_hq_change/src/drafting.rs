@@ -467,13 +467,11 @@ impl Drafting {
         }
     }
 
-    /// What my words on `at` will be once all this is done, when one of them is about those.
-    pub(crate) fn words_at(&self, at: &Spot) -> Option<Option<&WrittenText>> {
-        let asked = self.asked.iter().map(|it| &it.intent);
-        let waiting = self.waiting.iter().rev().map(|it| &it.intent);
-        let mut last_first = waiting.chain(asked);
-        last_first.find_map(|intent| match intent {
-            Intent::At { at: other, does } if other == at => does.leaves_words(),
+    /// What my words on `at` will be once all this is done, when something of it is about those. `comment` is the number of
+    /// what stands there.
+    pub(crate) fn words_at(&self, at: &Spot, comment: Option<u32>) -> Option<Option<&WrittenText>> {
+        self.words_after(&at.change, comment, |intent| match intent {
+            Intent::At { at: other, does } if other == at => Some(does),
             Intent::At { .. }
             | Intent::With { .. }
             | Intent::Send(_)
@@ -482,23 +480,90 @@ impl Drafting {
         })
     }
 
-    /// The same for the words of the thread `id` of `change`.
-    pub(crate) fn words_of(&self, change: &ChangeRef, id: u32) -> Option<Option<&WrittenText>> {
-        let asked = self.asked.iter().map(|it| &it.intent);
-        let waiting = self.waiting.iter().rev().map(|it| &it.intent);
-        let mut last_first = waiting.chain(asked);
-        last_first.find_map(|intent| match intent {
+    /// The same for the words of `it`, a thread of `change`.
+    pub(crate) fn words_of(&self, change: &ChangeRef, it: &Thread) -> Option<Option<&WrittenText>> {
+        self.words_after(change, Some(it.comment.number), |intent| match intent {
             Intent::With {
                 change: of,
                 thread,
                 does,
-            } if (of, *thread) == (change, id) => does.leaves_words(),
+            } if (of, *thread) == (change, it.id) => Some(does),
             Intent::At { .. }
             | Intent::With { .. }
             | Intent::Send(_)
             | Intent::ForHistory { .. }
             | Intent::TakeBack { .. } => None,
         })
+    }
+
+    fn words_after<'a>(
+        &'a self,
+        change: &ChangeRef,
+        comment: Option<u32>,
+        does_there: impl Fn(&'a Intent) -> Option<&'a Does>,
+    ) -> Option<Option<&'a WrittenText>> {
+        let asked = self.asked.iter().map(|it| (it.step, &it.intent));
+        let waiting = self.waiting.iter().map(|it| (it.step, &it.intent));
+        let mut there = MyWords {
+            comment,
+            words: None,
+        };
+        let mut before_steps = Vec::new();
+        for (step, intent) in asked.chain(waiting) {
+            if let Some(does) = does_there(intent) {
+                let words = does.found_words().or(there.words);
+                before_steps.extend(step.map(|step| (step, MyWords { words, ..there })));
+                there.words = does.leaves_words().or(there.words);
+                continue;
+            }
+            match intent {
+                Intent::ForHistory {
+                    change: of, asks, ..
+                } if of == change => there = there.after(asks),
+                Intent::TakeBack { step, .. } => {
+                    let was = before_steps.iter().find(|(it, _)| it == step);
+                    there = was.map_or(there, |(_, was)| *was);
+                }
+                Intent::At { .. }
+                | Intent::With { .. }
+                | Intent::Send(_)
+                | Intent::ForHistory { .. } => {}
+            }
+        }
+        there.words
+    }
+}
+
+/// What will stand on a place, as far as what waits says it.
+#[derive(Debug, Clone, Copy)]
+struct MyWords<'a> {
+    comment: Option<u32>,
+    /// None while nothing that waits is about them.
+    words: Option<Option<&'a WrittenText>>,
+}
+
+impl<'a> MyWords<'a> {
+    fn after(self, operation: &'a Operation) -> Self {
+        let text = |words: &'a Option<Words>| Some(words.as_ref().map(|it| &it.text));
+        match operation {
+            Operation::Change(it) if Some(it.comment) == self.comment => Self {
+                words: text(&it.says.words),
+                ..self
+            },
+            Operation::Delete(it) if Some(it.comment) == self.comment => Self {
+                comment: None,
+                words: Some(None),
+            },
+            Operation::Restore(it) => match &it.saw {
+                OnThePlace::Comment { comment, .. } if Some(*comment) == self.comment => Self {
+                    comment: Some(it.thread.comment.number),
+                    words: text(&it.thread.comment.words),
+                },
+                // Review says where one is that comes back on a place of its own.
+                OnThePlace::Comment { .. } | OnThePlace::Nothing => self,
+            },
+            Operation::Mark(_) | Operation::Change(_) | Operation::Delete(_) => self,
+        }
     }
 }
 
@@ -509,6 +574,14 @@ impl Does {
             Self::Say { words, .. } => Some(Some(words)),
             Self::SayNothing { .. } | Self::TakeOff => Some(None),
             Self::Stamp(_) | Self::AskAgain => None,
+        }
+    }
+
+    /// The words that I saw there before it, when it is about those.
+    fn found_words(&self) -> Option<Option<&WrittenText>> {
+        match self {
+            Self::Say { were, .. } | Self::SayNothing { were } => Some(Some(were)),
+            Self::Stamp(_) | Self::TakeOff | Self::AskAgain => None,
         }
     }
 }

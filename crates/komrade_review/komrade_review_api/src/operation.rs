@@ -87,7 +87,7 @@ impl AnyOperation for ReviewOperation {
 ///
 /// It answers once review has asked, and not once the forges answered: what they say comes on the live stream.
 /// A forge that has to be asked is asked then, and when someone starts to follow review, and at no other moment.
-/// It asks no source of rows: each states its rows itself, when they change.
+/// Every source of rows reads its rows again first, and states them itself when they changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refresh {
     /// The repository whose forge is asked, or every forge when there is none.
@@ -141,7 +141,8 @@ pub struct MarkedRead {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MarkMoves {
-    /// To a head that holds commits past it. At any other one it stays where it is.
+    /// To a head that holds commits past it, and to the one that the change has now when neither is later, as after a
+    /// rebase. At any other one it stays where it is.
     #[default]
     Forward,
     /// To any head, but only while it is at this one. An undo says so: whoever read more since keeps that.

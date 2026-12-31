@@ -40,89 +40,99 @@ fn failed(reason: impl ToString) -> WorkspaceStoreError {
 
 impl WorkspaceStore for SqliteWorkspaceStore {
     async fn load(&self, project: &ProjectName) -> Result<KeptWorkspaces, WorkspaceStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query(
-                "SELECT address, root FROM workspaces WHERE project = ?1 ORDER BY address",
-                [project.to_string()],
-            )
-            .await
-            .map_err(failed)?;
-        let mut kept = KeptWorkspaces::default();
-        while let Some(row) = rows.next().await.map_err(failed)? {
-            let address = text(&row, 0).and_then(|text| {
-                let text = text.ok_or_else(|| "a workspace has no address".to_owned())?;
-                kept_workspace::address(&text).map_err(|error| error.to_string())
-            });
-            let address = match address {
-                Ok(address) => address,
-                Err(reason) => {
-                    tracing::error!(%project, reason, "a workspace that has no name is left out");
-                    continue;
-                }
-            };
-            let (directory, reason) = match text(&row, 1) {
-                Ok(None) => {
-                    kept.retired.insert(address);
-                    continue;
-                }
-                Ok(Some(root)) => match kept_workspace::read(address.clone(), &root) {
-                    Ok(workspace) => {
-                        kept.workspaces.push(workspace);
+        let project = project.clone();
+        let done = self.database.read(async move |connection| {
+            let mut rows = connection
+                .query(
+                    "SELECT address, root FROM workspaces WHERE project = ?1 ORDER BY address",
+                    [project.to_string()],
+                )
+                .await
+                .map_err(failed)?;
+            let mut kept = KeptWorkspaces::default();
+            while let Some(row) = rows.next().await.map_err(failed)? {
+                let address = text(&row, 0).and_then(|text| {
+                    let text = text.ok_or_else(|| "a workspace has no address".to_owned())?;
+                    kept_workspace::address(&text).map_err(|error| error.to_string())
+                });
+                let address = match address {
+                    Ok(address) => address,
+                    Err(reason) => {
+                        tracing::error!(
+                            %project,
+                            reason,
+                            "a workspace that has no name is left out",
+                        );
                         continue;
                     }
-                    Err(error) => (kept_workspace::directory(&root), error.to_string()),
-                },
-                Err(reason) => (None, reason),
-            };
-            tracing::error!(workspace = %address, reason, "the record of a workspace cannot be read");
-            kept.unreadable.push(UnreadableWorkspace {
-                address,
-                directory,
-                reason,
-            });
-        }
-        let mut rows = connection
+                };
+                let (directory, reason) = match text(&row, 1) {
+                    Ok(None) => {
+                        kept.retired.insert(address);
+                        continue;
+                    }
+                    Ok(Some(root)) => match kept_workspace::read(address.clone(), &root) {
+                        Ok(workspace) => {
+                            kept.workspaces.push(workspace);
+                            continue;
+                        }
+                        Err(error) => (kept_workspace::directory(&root), error.to_string()),
+                    },
+                    Err(reason) => (None, reason),
+                };
+                tracing::error!(
+                    workspace = %address,
+                    reason,
+                    "the record of a workspace cannot be read",
+                );
+                kept.unreadable.push(UnreadableWorkspace {
+                    address,
+                    directory,
+                    reason,
+                });
+            }
+            let mut rows = connection
             .query(
                 "SELECT address, directory, placed_at FROM workspaces_forgotten WHERE project = ?1",
                 [project.to_string()],
             )
             .await
             .map_err(failed)?;
-        while let Some(row) = rows.next().await.map_err(failed)? {
-            let (address, directory) = (text(&row, 0), text(&row, 1));
-            if let (Ok(Some(address)), Ok(Some(directory))) = (address, directory)
-                && let Ok(address) = kept_workspace::address(&address)
-                && kept.retired.contains(&address)
-                && let Ok(placed_at) = placed_at(&row, 2)
-            {
-                let directory = directory.into();
-                let clone = ForgottenClone {
-                    directory,
-                    placed_at,
-                };
-                kept.forgotten.insert(address, clone);
+            while let Some(row) = rows.next().await.map_err(failed)? {
+                let (address, directory) = (text(&row, 0), text(&row, 1));
+                if let (Ok(Some(address)), Ok(Some(directory))) = (address, directory)
+                    && let Ok(address) = kept_workspace::address(&address)
+                    && kept.retired.contains(&address)
+                    && let Ok(placed_at) = placed_at(&row, 2)
+                {
+                    let directory = directory.into();
+                    let clone = ForgottenClone {
+                        directory,
+                        placed_at,
+                    };
+                    kept.forgotten.insert(address, clone);
+                }
             }
-        }
-        Ok(kept)
+            Ok(kept)
+        });
+        done.await.map_err(failed)?
     }
 
     async fn save(&self, workspace: &Workspace) -> Result<(), WorkspaceStoreError> {
         let root = kept_workspace::write(workspace).map_err(failed)?;
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        connection
-            .execute(
-                "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, ?3) \
-                 ON CONFLICT(address) DO UPDATE SET root = excluded.root",
-                [
-                    workspace.parts().address.to_string(),
-                    workspace.parts().address.project.to_string(),
-                    root,
-                ],
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
+        let address = workspace.parts().address.clone();
+        let done = self.database.write(async move |connection| {
+            connection
+                .execute(
+                    "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, ?3) \
+                     ON CONFLICT(address) DO UPDATE SET root = excluded.root",
+                    [address.to_string(), address.project.to_string(), root],
+                )
+                .await
+                .map_err(failed)?;
+            Ok(())
+        });
+        done.await.map_err(failed)?
     }
 
     async fn remove(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
@@ -140,7 +150,7 @@ impl WorkspaceStore for SqliteWorkspaceStore {
     ) -> Result<(), WorkspaceStoreError> {
         let left = match clone.directory.to_str() {
             Some(directory) => LeavesBehind::ItsNameFor {
-                directory,
+                directory: directory.to_owned(),
                 placed_at: clone.placed_at,
             },
             None => LeavesBehind::ItsName,
@@ -150,15 +160,14 @@ impl WorkspaceStore for SqliteWorkspaceStore {
 }
 
 /// What stays of a workspace whose record goes.
-#[derive(Clone, Copy)]
-enum LeavesBehind<'a> {
+enum LeavesBehind {
     /// It is as if there was none.
     Nothing,
     /// No other gets its name.
     ItsName,
     /// None does but the clone in `directory`, which is the workspace again then.
     ItsNameFor {
-        directory: &'a str,
+        directory: String,
         placed_at: Option<DateTime<Utc>>,
     },
 }
@@ -168,19 +177,22 @@ impl SqliteWorkspaceStore {
     async fn let_go(
         &self,
         address: &WorkspaceAddress,
-        left: LeavesBehind<'_>,
+        left: LeavesBehind,
     ) -> Result<(), WorkspaceStoreError> {
-        let mut connection = self.database.connect_to_write().await.map_err(failed)?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .await
-            .map_err(failed)?;
-        let gone = let_go(&transaction, address, left).await;
-        let ended = match gone {
-            Ok(()) => transaction.commit().await,
-            Err(_) => transaction.rollback().await,
-        };
-        gone.and(ended.map_err(failed))
+        let address = address.clone();
+        let done = self.database.write(async move |connection| {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await
+                .map_err(failed)?;
+            let gone = let_go(&transaction, &address, left).await;
+            let ended = match gone {
+                Ok(()) => transaction.commit().await,
+                Err(_) => transaction.rollback().await,
+            };
+            gone.and(ended.map_err(failed))
+        });
+        done.await.map_err(failed)?
     }
 }
 
@@ -188,7 +200,7 @@ impl SqliteWorkspaceStore {
 async fn let_go(
     connection: &Connection,
     address: &WorkspaceAddress,
-    left: LeavesBehind<'_>,
+    left: LeavesBehind,
 ) -> Result<(), WorkspaceStoreError> {
     let (name, project) = (address.to_string(), address.project.to_string());
     let run = async |statement: &str, values: Vec<String>| {
@@ -261,7 +273,36 @@ mod tests {
     use komrade_workspaces::WorkspaceStores;
 
     use super::*;
+    use crate::connection::tests::while_the_disk_stands_still;
     use crate::{SqliteArchive, schema};
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_a_workspace_holds_up_the_thread_that_waits_for_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.workspaces();
+        let database = &store.database;
+        let main = kept_workspace::address("kp/main").expect("an address");
+        let document = r#"{"finalizers":["komrade.io/worktrees"],"title":"main","placement":"anywhere",
+            "machine":"laptop","directory":"main","layout":"holds-worktrees","repositories":[]}"#;
+        let workspace = kept_workspace::read(main.clone(), document).expect("it reads");
+        let clone = ForgottenClone {
+            directory: "/git/kp/main".into(),
+            placed_at: None,
+        };
+        let saved = while_the_disk_stands_still(database, store.save(&workspace)).await;
+        assert_eq!(saved, Ok(()));
+        let loaded = while_the_disk_stands_still(database, store.load(&main.project)).await;
+        assert_eq!(loaded.map(|it| it.workspaces), Ok(vec![workspace]));
+        let forgotten = while_the_disk_stands_still(database, store.forget(&main, &clone)).await;
+        assert_eq!(forgotten, Ok(()));
+        let removed = while_the_disk_stands_still(database, store.remove(&main)).await;
+        assert_eq!(removed, Ok(()));
+        let withdrawn = while_the_disk_stands_still(database, store.withdraw(&main)).await;
+        assert_eq!(withdrawn, Ok(()));
+    }
 
     #[tokio::test]
     async fn a_row_that_is_no_workspace_is_said_with_its_address_and_holds_up_no_other() {

@@ -40,7 +40,7 @@ impl AnyOperation for StartOperation {
 /// A workspace without a session is [`StartWorkspace`] alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartWorkspaceWithSession {
-    /// Its `first_session` stays empty: that one would start next to this session.
+    /// Its `first_session` counts for nothing here: that one would start next to this session.
     pub workspace: StartWorkspace,
     pub runs: Runs,
 }
@@ -83,12 +83,16 @@ pub struct StartedWithSession {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum StartWithSessionError {
-    /// The workspaces refused, or could not finish, and no session was started.
+    /// The workspaces refused, or could not finish, and no session was started. After [`StartWorkspaceError::NotFinished`]
+    /// a part of the workspace is there.
     #[error("{error}")]
     NotMade {
         #[serde(rename = "why")]
         error: Box<StartWorkspaceError>,
     },
+    /// The workspace is there and stays, without a session: this machine has no directory of it to start one in.
+    #[error("the workspace `{}` is there, without a session: it has no directory on this machine", workspace.address)]
+    NoDirectory { workspace: Box<Workspace> },
     /// The workspace is there and stays. Whether a session is there too, `error` says.
     #[error("the workspace `{}` is there, but its session did not start as asked: {error}", workspace.address)]
     SessionNotStarted {
