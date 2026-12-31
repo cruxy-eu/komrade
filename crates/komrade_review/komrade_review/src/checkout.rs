@@ -29,7 +29,7 @@ pub struct LocalHead {
 /// How far a source of checkouts is with looking for them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Looked {
-    /// Not everywhere: it did not look yet in this run, or looks in a new place. So a checkout that was there all along
+    /// Not everywhere: it did not look yet in this run, looks in a new place, or failed to look in one. So a checkout that was there all along
     /// may still come, and one that is missing may be there.
     #[default]
     NotEverywhere,

@@ -372,6 +372,9 @@ struct Project {
     /// As it was stated last.
     stated: HubProject,
     searched: Searched,
+    /// Whether a search found everything in its directory since that is its directory. What it found stays known when a
+    /// later one fails.
+    was_whole: bool,
     /// Whether komrade removed worktrees in its directory since a search found something there: when nothing else is
     /// known there, it is empty because of that.
     is_cleared: bool,
@@ -1433,6 +1436,7 @@ impl Workspaces {
         let searched = Searched::before(stated.directory.as_deref());
         if let Some(known) = self.projects.get_mut(&stated.name) {
             if known.stated.directory != stated.directory {
+                known.was_whole = searched == Searched::Whole;
                 known.searched = searched;
                 known.is_cleared = false;
             }
@@ -1442,6 +1446,7 @@ impl Workspaces {
         let name = stated.name.clone();
         let project = Project {
             stated,
+            was_whole: searched == Searched::Whole,
             searched,
             is_cleared: false,
             kept: Kept::Loading,

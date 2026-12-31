@@ -23,6 +23,7 @@ pub struct Tree {
     /// could not be, is not in it: nobody knows what is there.
     pub clones: BTreeMap<ProjectName, BTreeSet<CloneInProject>>,
     pub search: TreeSearch,
+    pub known: TreeKnown,
 }
 
 /// A clone, or a worktree of one, in the directory of a project.
@@ -43,6 +44,16 @@ pub enum TreeSearch {
     Again,
     #[default]
     Done,
+}
+
+/// Whether a [`Tree`] lists, or did since the daemon started, everything that is there. A first search that failed is
+/// over, and did not find it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TreeKnown {
+    /// Some of it was never read, so something that is missing may be there.
+    NotAll,
+    #[default]
+    All,
 }
 
 /// One project, with everything in it.

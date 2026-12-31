@@ -92,7 +92,7 @@ pub enum SourceKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Looked {
-    /// It did not look yet in this run, or looks in a new place: a row that is missing is not gone.
+    /// It did not look yet in this run, looks in a new place, or failed to look in one: a row that is missing is not gone.
     NotEverywhere,
     Everywhere,
 }

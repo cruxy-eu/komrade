@@ -35,6 +35,8 @@ pub(super) enum Outside {
         was_searched: bool,
         /// Whether a search of them ended.
         is_known: bool,
+        /// Whether one of those did not fail.
+        was_whole: bool,
         /// Whether they are searched for somebody who began to look.
         is_renewed: bool,
         /// Those that a project got around it, which list as in none until that one says what is in it.
@@ -49,16 +51,25 @@ impl Outside {
             search: None,
             was_searched: false,
             is_known: false,
+            was_whole: false,
             is_renewed: false,
             held: BTreeSet::new(),
         }
     }
 
-    /// Whether every one that there is may be expected among the [found](Self::found).
+    /// Whether a search of them ended, also when it failed.
     pub(super) fn is_known(&self) -> bool {
         match self {
             Self::NotLookedFor => true,
             Self::LookedFor { is_known, .. } => *is_known,
+        }
+    }
+
+    /// Whether every one that there is may be expected among the [found](Self::found).
+    pub(super) fn was_whole(&self) -> bool {
+        match self {
+            Self::NotLookedFor => true,
+            Self::LookedFor { was_whole, .. } => *was_whole,
         }
     }
 
@@ -278,6 +289,7 @@ impl Workspaces {
             found,
             search,
             is_known,
+            was_whole,
             is_renewed,
             ..
         } = &mut self.outside
@@ -292,6 +304,7 @@ impl Workspaces {
         // What could not be looked for stays as it was known.
         if let Ok(now) = now {
             *found = now;
+            *was_whole = true;
         }
         let searched = self.searched();
         let is_searched = |path: &Path| searched.iter().any(|it| path.starts_with(it));
@@ -318,6 +331,7 @@ impl Workspaces {
             project.searched = if had_something {
                 Searched::Emptied
             } else {
+                project.was_whole = true;
                 Searched::Whole
             };
         }
@@ -349,6 +363,7 @@ impl Workspaces {
                 None if self.found.empty.contains(own) => Searched::Empty,
                 None => {
                     project.is_cleared = false;
+                    project.was_whole = true;
                     Searched::Whole
                 }
             };

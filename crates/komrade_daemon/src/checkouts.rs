@@ -22,7 +22,7 @@ use komrade_machine::{Client, Context};
 use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Looked, Timestamp};
 use komrade_review_inbox::{Attachment, RowId, RowSource, RowsStated, StatedRow};
 use komrade_session::{LiveTerminal, Place, Session, TerminalName};
-use komrade_workspaces::{Contents, FoundWorktree, Tree, TreeSearch};
+use komrade_workspaces::{Contents, FoundWorktree, Tree, TreeKnown, TreeSearch};
 use thiserror::Error;
 use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
@@ -95,7 +95,7 @@ pub(crate) enum Attention {
 #[derive(Clone)]
 pub struct WorkspaceRows {
     tree: watch::Sender<Arc<Tree>>,
-    /// How many trees were told of which not everything was searched.
+    /// How many trees were told of which not everything is known.
     unsearched: Arc<AtomicU64>,
     sessions: watch::Sender<()>,
     searches: watch::Receiver<()>,
@@ -105,8 +105,11 @@ pub struct WorkspaceRows {
 impl WorkspaceRows {
     pub(crate) fn state(&self, tree: Tree) {
         // Counted before it is told: whoever reads the count and then the tree never misses one that it was told of.
-        if tree.search == TreeSearch::First {
-            self.unsearched.fetch_add(1, Ordering::SeqCst);
+        match tree.known {
+            TreeKnown::NotAll => {
+                self.unsearched.fetch_add(1, Ordering::SeqCst);
+            }
+            TreeKnown::All => {}
         }
         self.tree.send_replace(Arc::new(tree));
     }
@@ -160,7 +163,7 @@ struct Watch {
     on_disk: Option<OnDisk>,
     /// What was stated last, or is as soon as `whole` is.
     stated: Option<RowsStated>,
-    /// How many trees were told, by the last read, of which not everything was searched.
+    /// How many trees were told, by the last read, of which not everything is known.
     unsearched: u64,
     /// The same, by the last read that was stated.
     unsearched_stated: u64,
@@ -238,6 +241,7 @@ impl CheckoutReporter {
         // Nothing was searched until it is told of a tree.
         let (tree, tree_stated) = watch::channel(Arc::new(Tree {
             search: TreeSearch::First,
+            known: TreeKnown::NotAll,
             ..Tree::default()
         }));
         let (sessions, sessions_changed) = watch::channel(());
@@ -535,9 +539,9 @@ impl OnDisk {
         let projects = self.tree.projects.iter();
         RowsStated {
             as_of,
-            looked: match self.tree.search {
-                TreeSearch::First => Looked::NotEverywhere,
-                TreeSearch::Again | TreeSearch::Done => Looked::Everywhere,
+            looked: match self.tree.known {
+                TreeKnown::NotAll => Looked::NotEverywhere,
+                TreeKnown::All => Looked::Everywhere,
             },
             groups: projects.map(|it| group_of(&it.name)).collect(),
             rows: self.rows(sessions, alive),
@@ -1103,6 +1107,10 @@ mod tests {
         let reporter = reporter();
         let searched = |search| Tree {
             search,
+            known: match search {
+                TreeSearch::First => TreeKnown::NotAll,
+                TreeSearch::Again | TreeSearch::Done => TreeKnown::All,
+            },
             ..found_at(&[])
         };
 
@@ -1125,6 +1133,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_first_search_that_failed_did_not_look_everywhere() {
+        let reporter = reporter();
+        let over = |known| Tree {
+            search: TreeSearch::Done,
+            known,
+            ..found_at(&[])
+        };
+
+        reporter.workspaces().state(over(TreeKnown::NotAll));
+        let failed = soon(&reporter).await;
+        reporter.workspaces().state(over(TreeKnown::All));
+        let succeeded = soon(&reporter).await;
+
+        assert_eq!(failed.looked, Looked::NotEverywhere);
+        assert_eq!(succeeded.looked, Looked::Everywhere);
+    }
+
+    #[tokio::test]
     async fn a_search_that_is_over_before_anybody_read_that_it_began_is_said_to_have_been_one() {
         let reporter = reporter();
         reporter.workspaces().state(Tree::default());
@@ -1133,6 +1159,7 @@ mod tests {
         // I declare a project, and its search is quick.
         reporter.workspaces().state(Tree {
             search: TreeSearch::First,
+            known: TreeKnown::NotAll,
             ..Tree::default()
         });
         reporter.workspaces().state(found_at(&[]));

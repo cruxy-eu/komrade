@@ -9,9 +9,9 @@ use komrade_workspaces::{
     AdoptError, AgentIs, Answer, BranchNaming, CloneInProject, Consent, Contents, End,
     EndWorkspaceError, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, Input,
     KeptWorkspaces, MayEnd, Occupant, Output, OutsideWorktree, Premises, ProjectStatus,
-    ProjectUnavailable, RemoveWorktreeError, Request, RequestId, Tree, Unfinished,
-    UnreadableWorkspace, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    ProjectUnavailable, RemoveWorktreeError, Request, RequestId, Tree, TreeKnown, TreeSearch,
+    Unfinished, UnreadableWorkspace, VacateError, WorkAt, WorkToLose, Workspace,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -675,6 +675,77 @@ fn the_clones_of_a_project_are_told_once_it_was_searched_and_not_while_its_disk_
         hub.handle(found(vec![main.clone()]), now());
         assert_eq!(hub.tree().clones, told(&main_alone));
     }
+}
+
+#[test]
+fn a_tree_does_not_know_everything_until_a_search_and_a_load_that_did_not_fail() {
+    let emptied = || Input::Found {
+        directory: "/git/kp".into(),
+        checkouts: FoundCheckouts {
+            empty: BTreeSet::from(["/git/kp".into()]),
+            ..FoundCheckouts::default()
+        },
+    };
+    let not_loaded = || Input::Loaded {
+        project: "kp".parse().expect("a project name"),
+        loaded: Err(WorkspaceStoreError {
+            reason: "the disk is busy".into(),
+        }),
+    };
+    let there = || found(vec![worktree(AUTHZ, "authz")]);
+    let kept = || loaded(vec![authz()]);
+    for (what, first, then) in [
+        ("not read", [kept(), searched(vec![], "/git/kp")], there()),
+        ("emptied", [kept(), emptied()], there()),
+        ("not loaded", [not_loaded(), there()], kept()),
+    ] {
+        let mut hub = hub();
+        hub.handle(kp(), now());
+        assert_eq!(hub.tree().known, TreeKnown::NotAll, "{what}: at first");
+
+        for input in first {
+            hub.handle(input, now());
+        }
+        let failed = hub.tree();
+        hub.handle(Input::LookedAt, now());
+        let looks_again = hub.tree();
+        hub.handle(then, now());
+        let succeeded = hub.tree();
+        hub.handle(searched(vec![], "/git/kp"), now());
+        let failed_later = hub.tree();
+
+        assert_eq!(failed.search, TreeSearch::Done, "{what}: it is over");
+        assert_eq!(failed.known, TreeKnown::NotAll, "{what}: it failed");
+        assert_eq!(looks_again.known, TreeKnown::NotAll, "{what}: once more");
+        assert_eq!(succeeded.known, TreeKnown::All, "{what}: it did not fail");
+        let stays = "what was known stays";
+        assert_eq!(failed_later.known, TreeKnown::All, "{what}: {stays}");
+    }
+}
+
+#[test]
+fn a_project_with_another_directory_is_not_known_until_that_one_was_read() {
+    let mut hub = hub_of(vec![], vec![worktree(AUTHZ, "authz")]);
+    assert_eq!(hub.tree().known, TreeKnown::All);
+
+    let moved = Input::ProjectsStated {
+        projects: vec![HubProject {
+            directory: Some("/mnt/kp".into()),
+            ..project()
+        }],
+        elsewhere: BTreeMap::new(),
+    };
+    hub.handle(moved, now());
+    let away = Input::Found {
+        directory: "/mnt/kp".into(),
+        checkouts: FoundCheckouts {
+            unreadable: BTreeMap::from([("/mnt/kp".into(), "it is not there".into())]),
+            ..FoundCheckouts::default()
+        },
+    };
+    hub.handle(away, now());
+
+    assert_eq!(hub.tree().known, TreeKnown::NotAll);
 }
 
 #[test]

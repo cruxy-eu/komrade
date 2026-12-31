@@ -13,7 +13,7 @@ use super::{
 use crate::discovered::{self, WorktreeKind};
 use crate::tree::{
     CloneInProject, Contents, ListedUnreadable, ListedWorkspace, ProjectStatus, ProjectTree, Tree,
-    TreeSearch,
+    TreeKnown, TreeSearch,
 };
 use crate::workspace::{Unfinished, Workspace};
 
@@ -63,6 +63,7 @@ impl Workspaces {
             outside,
             clones: self.known_clones(),
             search: self.tree_search(),
+            known: self.tree_known(),
         }
     }
 
@@ -90,6 +91,15 @@ impl Workspaces {
             TreeSearch::Again
         } else {
             TreeSearch::Done
+        }
+    }
+
+    fn tree_known(&self) -> TreeKnown {
+        let is_known = |project: &Project| project.was_whole && project.loaded().is_some();
+        if self.outside.was_whole() && self.projects.values().all(is_known) {
+            TreeKnown::All
+        } else {
+            TreeKnown::NotAll
         }
     }
 
