@@ -424,6 +424,8 @@ A command can [wait](../cli.md#the-walkie-talkie) for mail, or for a reply to th
 - **Mail that cannot be read ends a wait too**, because it is there, and more waiting does not mend it.
   For whoever waits for a reply, that is a reply, or a later message to them in that safehouse of which nobody can say any more whether it is one.
   Any other damaged message there ends no wait.
+  A wait for a reply also ends when nobody can reply, because it cannot be read who sent or received your message.
+  A reply that came before is handed over still.
   Mail that cannot be read now, or addresses that are not known now, end none: the daemon is asked again.
 - **A read that failed is never said to be no mail.**
   A command says that it is not known whether mail came.

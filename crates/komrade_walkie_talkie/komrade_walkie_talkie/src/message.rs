@@ -231,6 +231,22 @@ pub struct Safehouse {
     later: Vec<Message>,
 }
 
+/// A message as whoever replies to it needs it, and who is in its safehouse. No text is in it, and nothing that a damaged
+/// text keeps from being known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenToReply {
+    pub id: MessageId,
+    pub safehouse: SafehouseId,
+    pub from: Address,
+    pub by: Writer,
+    pub to: Address,
+    pub holder: Holder,
+    /// How many messages the safehouse has.
+    pub messages: usize,
+    /// Everybody who sent or received one of them, but for whoever cannot be read.
+    pub holders: BTreeSet<Holder>,
+}
+
 /// Why some messages are no [`Safehouse`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SafehouseError {

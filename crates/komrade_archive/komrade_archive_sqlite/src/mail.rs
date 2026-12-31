@@ -7,7 +7,8 @@ use komrade_kernel::{Address, AddressError, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Body, Holder, InList, KeptAt, KeptReplies, KeptReply, KeptSafehouse, LastMessage, LastOf,
     ListFilter, ListOf, MailBook, MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message,
-    MessageSummary, NewMessage, Reader, RequestId, Safehouse, Scope, ScopePage, Since, Writer,
+    MessageSummary, MoreReplies, NewMessage, OpenToReply, Reader, RequestId, Safehouse, Scope,
+    ScopePage, Since, Writer,
 };
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
@@ -153,26 +154,112 @@ async fn rows(
     Ok(messages)
 }
 
+/// Where a message is, and who sent and received it.
+struct Place {
+    safehouse: String,
+    from: Address,
+    by: Writer,
+    to: Address,
+    holder: Holder,
+}
+
+impl Place {
+    /// The columns that say so, which a damaged text leaves alone.
+    const COLUMNS: &str = "safehouse, sender, writer, recipient, holder";
+
+    fn read(id: &MessageId, columns: Vec<Option<String>>) -> Result<Self, MailStoreError> {
+        let what = || the_message(Some(id.to_string()));
+        let columns = columns.into_iter().collect::<Option<Vec<_>>>();
+        let columns = columns.and_then(|it| <[String; 5]>::try_from(it).ok());
+        let [safehouse, from, by, to, holder] =
+            columns.ok_or_else(|| unreadable(what(), NO_TEXT))?;
+        let address = |it: &str| it.parse().map_err(|error| unreadable(what(), error));
+        Ok(Self {
+            safehouse,
+            from: address(&from)?,
+            by: kept_message::read_writer(&by).map_err(|error| unreadable(what(), error))?,
+            to: address(&to)?,
+            holder: kept_message::read_holder(&holder)
+                .ok_or_else(|| unreadable(what(), "its recipient is none"))?,
+        })
+    }
+}
+
+async fn open_to_reply(
+    connection: &Connection,
+    id: &MessageId,
+    reader: &Reader,
+) -> Result<Option<OpenToReply>, MailStoreError> {
+    let query = format!("SELECT {} FROM mail_messages WHERE id = ?1", Place::COLUMNS);
+    let mut found = connection
+        .query(&query, [id.to_string()])
+        .await
+        .map_err(failed)?;
+    let Some(found) = found.next().await.map_err(failed)? else {
+        return Ok(None);
+    };
+    let columns = texts(&found, 5)?;
+    let ends = [&columns[2], &columns[4]].into_iter().flatten();
+    let ends: Vec<_> = ends
+        .filter_map(|it| kept_message::read_holder(it))
+        .collect();
+    if !reader.sees_mail_of(&ends) {
+        return Ok(None);
+    }
+    let place = Place::read(id, columns)?;
+    let query = "SELECT writer, holder FROM mail_messages WHERE safehouse = ?1";
+    let all = connection.query(query, [place.safehouse.clone()]).await;
+    let mut all = all.map_err(failed)?;
+    let (mut messages, mut holders) = (0, BTreeSet::new());
+    while let Some(row) = all.next().await.map_err(failed)? {
+        messages += 1;
+        let ends = texts(&row, 2)?.into_iter().flatten();
+        holders.extend(ends.filter_map(|it| kept_message::read_holder(&it)));
+    }
+    let safehouse = place.safehouse.parse();
+    Ok(Some(OpenToReply {
+        id: id.clone(),
+        safehouse: safehouse
+            .map_err(|error| unreadable(the_message(Some(id.to_string())), error))?,
+        from: place.from,
+        by: place.by,
+        to: place.to,
+        holder: place.holder,
+        messages,
+        holders,
+    }))
+}
+
 /// Who sent the message `id`, and what replies to it.
 async fn replies_to(
     connection: &Connection,
     id: &MessageId,
 ) -> Result<Option<KeptReplies>, MailStoreError> {
-    let sent = "SELECT safehouse, writer, position FROM mail_messages WHERE id = ?1";
+    let columns = Place::COLUMNS;
+    let sent = format!("SELECT {columns}, position FROM mail_messages WHERE id = ?1");
     let mut sent = connection
-        .query(sent, [id.to_string()])
+        .query(&sent, [id.to_string()])
         .await
         .map_err(failed)?;
     let Some(sent) = sent.next().await.map_err(failed)? else {
         return Ok(None);
     };
     let what = || the_message(Some(id.to_string()));
-    let safehouse = text(&sent, 0)?.ok_or_else(|| unreadable(what(), NO_TEXT))?;
-    let to = text(&sent, 1)?.ok_or_else(|| unreadable(what(), NO_TEXT))?;
-    let to = kept_message::read_writer(&to).map_err(|error| unreadable(what(), error))?;
+    let columns = texts(&sent, 5)?;
+    let safehouse = columns[0].clone();
+    let safehouse = safehouse.ok_or_else(|| unreadable(what(), NO_TEXT))?;
+    let to = columns[2].as_ref();
+    let to = to.ok_or_else(|| unreadable(what(), NO_TEXT))?;
+    let to = kept_message::read_writer(to).map_err(|error| unreadable(what(), error))?;
+    let more = match Place::read(id, columns) {
+        Ok(_) => MoreReplies::MayCome,
+        Err(error) => MoreReplies::NoneCan {
+            reason: error.to_string(),
+        },
+    };
     let later = "SELECT id, message, writer, holder FROM mail_messages \
                  WHERE safehouse = ?1 AND position > ?2 ORDER BY position";
-    let values = [Value::Text(safehouse), Value::Integer(number(&sent, 2)?)];
+    let values = [Value::Text(safehouse), Value::Integer(number(&sent, 5)?)];
     let mut later = connection.query(later, values).await.map_err(failed)?;
     let mut replies = Vec::new();
     while let Some(row) = later.next().await.map_err(failed)? {
@@ -197,7 +284,7 @@ async fn replies_to(
             },
         });
     }
-    Ok(Some(KeptReplies { to, replies }))
+    Ok(Some(KeptReplies { to, replies, more }))
 }
 
 /// The row of the columns [`COLUMNS`], when each is a text.
@@ -320,6 +407,16 @@ impl MailStore for SqliteMailStore {
         safehouse
             .map(Some)
             .map_err(|error| unreadable(row.what.clone(), error))
+    }
+
+    async fn open_to_reply(
+        &self,
+        id: &MessageId,
+        reader: &Reader,
+    ) -> Result<Option<OpenToReply>, MailStoreError> {
+        let (id, reader) = (id.clone(), reader.clone());
+        self.read(async move |connection| open_to_reply(connection, &id, &reader).await)
+            .await
     }
 
     async fn safehouse(
@@ -1040,6 +1137,11 @@ mod tests {
             write(self.store(), &damage).await;
         }
 
+        async fn damage_sender(&self, id: &MessageId) {
+            let damage = format!("UPDATE mail_messages SET sender = x'00' WHERE id = '{id}'");
+            write(self.store(), &damage).await;
+        }
+
         async fn damage_mailbox(&self, holder: &Holder) {
             let holder = kept_message::write_holder(holder);
             let damage = format!("UPDATE mailboxes SET mailbox = '{{}}' WHERE holder = '{holder}'");
@@ -1085,12 +1187,22 @@ mod tests {
             let mine = store.safehouse(&safehouse, &me).await;
             let of_a_stranger = store.safehouse(&safehouse, &stranger).await;
             let place_for_a_stranger = store.safehouse_of(&first, &stranger).await;
+            let open = store.open_to_reply(&first, &me).await;
+            let replies = store.replies_to(&first).await;
+            let open_for_a_stranger = store.open_to_reply(&first, &stranger).await;
 
             let is_unreadable = |error: &MailStoreError| matches!(error, MailStoreError::Unreadable { what, .. } if what.contains("msg-7f3a9c-1"));
             assert!(message.is_err_and(|it| is_unreadable(&it)), "{column}");
             assert!(mine.is_err_and(|it| is_unreadable(&it)), "{column}");
             assert_eq!(of_a_stranger, Ok(None), "{column}");
             assert_eq!(place_for_a_stranger, Ok(None), "{column}");
+            assert_eq!(open_for_a_stranger, Ok(None), "{column}");
+            let is_text = ["message", "request", "body"].contains(&column);
+            assert_eq!(open.is_ok(), is_text, "{column}");
+            assert_eq!(replies.is_ok(), column != "writer", "{column}");
+            if let Ok(Some(replies)) = replies {
+                assert_eq!(replies.more == MoreReplies::MayCome, is_text, "{column}");
+            }
             let unharmed = store.message(&second).await;
             assert_eq!(unharmed, Ok(note(2).sent.map(|it| it.message)), "{column}");
         }
