@@ -149,6 +149,15 @@ pub enum Goes {
     Forgotten,
 }
 
+impl Goes {
+    pub(crate) fn is_lost(self) -> bool {
+        match self {
+            Self::Lost => true,
+            Self::Stays | Self::Forgotten => false,
+        }
+    }
+}
+
 /// Something that a workspace holds, for the question whether it ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
@@ -168,6 +177,16 @@ pub enum Came {
     Since,
     /// Before I was asked, or I agreed to give it up.
     Before,
+}
+
+impl Came {
+    /// Whether I did not agree to give it up.
+    pub(crate) fn is_new(self) -> bool {
+        match self {
+            Self::Since => true,
+            Self::Before => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,7 +251,7 @@ impl Holding {
 
     /// Whether anything but the work of agents goes with it.
     pub(crate) fn loses_work(&self) -> bool {
-        words::loses_work(&self.now)
+        self.now.loses_work()
     }
 
     /// When `one` came, which is a part of what the workspace holds now.

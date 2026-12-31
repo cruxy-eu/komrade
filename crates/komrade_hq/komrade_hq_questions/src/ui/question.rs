@@ -293,7 +293,7 @@ fn to_answer(
     let say = |name: &'static str, saying| {
         button(name, QuestionsCommand::Say(saying), theme, run).child(name_of(saying, part))
     };
-    let is_final = row.question.kind() == Kind::Final;
+    let is_final = row.question.kind().is_final();
     let you_decide = (!several && !is_final).then(|| say("you-decide", Saying::YouDecide));
     let explain = (!several).then(|| say("explain", Saying::Explain));
     let none = (!several).then(|| say("none-of-these", Saying::NoneOfThese));

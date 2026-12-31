@@ -183,7 +183,7 @@ fn caption(words: impl Into<SharedString>, theme: &Theme) -> Div {
 
 /// What marks something that came since I agreed.
 fn new(came: Came, theme: &Theme) -> Option<Div> {
-    (came == Came::Since).then(|| {
+    came.is_new().then(|| {
         div()
             .flex_none()
             .font_weight(FontWeight::SEMIBOLD)

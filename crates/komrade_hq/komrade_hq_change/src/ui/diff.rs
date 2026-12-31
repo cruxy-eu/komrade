@@ -27,7 +27,7 @@ use crate::all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Part, Place};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, is_a_drag};
 use crate::stamps::{OnLine, StampView};
 use crate::state::{ChangeCommand, RingOn};
-use crate::view::{ChangePart, Code, DiffView, FileHead, FilesView, Fold, Gutter, InSight};
+use crate::view::{ChangePart, Code, DiffView, FileHead, FilesView, Gutter, InSight};
 use crate::words;
 
 /// The height of a line of code of the mockup, at its size.
@@ -208,7 +208,7 @@ pub(super) fn diff(
     run: &Run,
 ) -> impl IntoElement + use<> {
     let theme = &drawing.theme;
-    let body = if diff.head.fold == Fold::Collapsed {
+    let body = if diff.head.fold.is_collapsed() {
         let (line, under) = words::collapsed(&diff.head);
         let run = Rc::clone(run);
         nothing(line, under, theme)
@@ -599,7 +599,7 @@ fn note(head: &FileHead, drawing: &Drawing, run: &Run) -> Stateful<Div> {
                 .text_color(theme.muted)
                 .child(under),
         );
-    if head.fold == Fold::Collapsed {
+    if head.fold.is_collapsed() {
         let path = head.path.clone();
         let run = Rc::clone(run);
         note.cursor_pointer().on_click(move |_, window, cx| {
@@ -726,7 +726,7 @@ impl Sight {
             None => {
                 let diff = all.lay_out(file).map(|mut diff| {
                     // A file that is collapsed has no lines to paint, and is painted as it is shown.
-                    if diff.head.fold == Fold::Collapsed {
+                    if diff.head.fold.is_collapsed() {
                         diff.hunks.clear();
                     }
                     diff
