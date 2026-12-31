@@ -6,12 +6,13 @@ mod workspaces;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use clap::Args;
 use komrade_archive_sqlite::{FormerFiles, OpenArchiveError};
 use komrade_daemon::{
-    AgentDirs, ClientIn, Control, CoreServer, MeshPairing, MeshPlace, RepoCodesFile, ServeOpts,
-    Service, ServiceKind, read_former_polling,
+    AgentDirs, ClientIn, Control, CoreServer, Lingering, MeshPairing, MeshPlace, RepoCodesFile,
+    ServeOpts, Service, ServiceKind, read_former_polling,
 };
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
@@ -37,6 +38,7 @@ use crate::global::{GlobalArgs, current_repo};
 use crate::runtime::{Archive, Machine, SessionRecords};
 use crate::service::UserServices;
 use crate::shell::quoted;
+use crate::stop_end::StopEnd;
 
 /// Arguments for the daemon command.
 #[derive(Args)]
@@ -112,7 +114,22 @@ pub fn daemon_install(args: DaemonArgs) -> Result<(), CmdError> {
     if cfg!(target_os = "macos") {
         println!("  log:        {}", service.log.display());
     }
+    if let Some(ends) = ends_with_my_login(manager.lingering()) {
+        println!("\n{ends}");
+    }
     Ok(())
+}
+
+/// What to know of a service that ends with the login of its user, and none when it goes on, or when that is not known.
+fn ends_with_my_login(lingering: Lingering) -> Option<&'static str> {
+    match lingering {
+        Lingering::Off => Some(
+            "Lingering is off for your user. So systemd ends the daemon after your last logout, together with the \
+             terminals that it opened,\nand starts it again only when you log in.\n\
+             To have them go on without you, switch it on: loginctl enable-linger",
+        ),
+        Lingering::On | Lingering::NotKnown => None,
+    }
 }
 
 /// Stop the daemon service and remove it.
@@ -176,7 +193,8 @@ fn login() -> Option<String> {
         .find_map(|name| std::env::var(name).ok().filter(|login| !login.is_empty()))
 }
 
-pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
+/// Runs the daemon until it is told to stop, which `end` hears.
+pub async fn daemon(args: DaemonArgs, end: &StopEnd) -> Result<(), CmdError> {
     komrade_daemon::raise_open_files();
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let config = ConfigResolver::load(None, &dirs, &current_repo())
@@ -344,6 +362,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         // Served meanwhile, because the command of an agent asks the daemon before it becomes the agent.
         done = async {
             stopped().await;
+            end.told_to_stop(Instant::now());
             last_lines.done(LINES_WAIT).await
         } => {
             if let Err(error) = done {
@@ -352,21 +371,22 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
             Ok(())
         }
     };
+    let left_of = |limit| end.left_of(limit, Instant::now());
     let leaves_the_mesh = async {
         if let Ok(mesh) = mesh.mesh() {
             // Telling the others is a courtesy; a relay that does not answer
             // must not keep the daemon from stopping.
-            let _ = tokio::time::timeout(LEAVE_WAIT, mesh.shutdown()).await;
+            let _ = tokio::time::timeout(left_of(LEAVE_WAIT), mesh.shutdown()).await;
         }
     };
     let keeps_the_journal = async {
         if let Some(journal) = journal {
-            journal.stop(JOURNAL_WAIT).await;
+            journal.stop(left_of(JOURNAL_WAIT)).await;
         }
     };
     let keeps_the_questions = async {
         if let Some(questions) = questions {
-            questions.stop(QUESTIONS_WAIT).await;
+            questions.stop(left_of(QUESTIONS_WAIT)).await;
         }
     };
     tokio::join!(leaves_the_mesh, keeps_the_journal, keeps_the_questions);
@@ -459,7 +479,7 @@ fn client_in(
 }
 
 /// How long the daemon waits until the agents start whose terminals it just started. A shell may take ten seconds, and
-/// launchd kills a service that takes twenty to stop.
+/// what comes after this needs its part of the [one end](StopEnd).
 const LINES_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// How long the daemon takes to tell the other machines that it goes.
@@ -505,6 +525,34 @@ mod tests {
     use std::process::{Child, Command, Stdio};
 
     use super::*;
+
+    #[test]
+    fn whoever_installs_the_daemon_hears_that_lingering_is_off_and_nothing_when_that_is_not_known()
+    {
+        let off = ends_with_my_login(Lingering::Off).unwrap();
+        assert!(off.contains("after your last logout"), "{off}");
+        assert!(off.ends_with(": loginctl enable-linger"), "{off}");
+        assert_eq!(ends_with_my_login(Lingering::On), None);
+        assert_eq!(ends_with_my_login(Lingering::NotKnown), None);
+    }
+
+    #[test]
+    fn whatever_a_stop_waits_for_it_is_over_before_launchd_kills_the_daemon() {
+        let launchd_kills_after = std::time::Duration::from_secs(20);
+        let (end, told) = (StopEnd::default(), Instant::now());
+        end.told_to_stop(told);
+        let mut now = told;
+
+        now += end.left_of(LINES_WAIT, now);
+        for keeps in [JOURNAL_WAIT, QUESTIONS_WAIT] {
+            assert_eq!(end.left_of(keeps, now), keeps, "it keeps the last of it");
+        }
+        let at_once = [LEAVE_WAIT, JOURNAL_WAIT, QUESTIONS_WAIT].map(|it| end.left_of(it, now));
+        now += at_once.into_iter().max().unwrap();
+        now += end.left_of(crate::STOP_WAIT, now);
+
+        assert!(now - told < launchd_kills_after, "{:?}", now - told);
+    }
 
     /// The variable that tells [`another_daemon`] which database to hold.
     const HELD: &str = "KOMRADE_TEST_DAEMON_HELD";

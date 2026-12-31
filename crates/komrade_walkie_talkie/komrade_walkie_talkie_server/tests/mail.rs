@@ -9,7 +9,7 @@ use komrade_control_client::{
     ControlClient, ControlClientConfiguration, StreamError, SubjectStreamError,
 };
 use komrade_control_server::{
-    ControlPlane, ControlServer, ControlServerConfiguration, NotProven, Proofs,
+    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer as _, NotProven, Proofs,
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
@@ -17,6 +17,7 @@ use komrade_walkie_talkie::{
     KnownProject, KnownWorkspace, KnownWorkspaces, MailConfig, MailStore, MailStores,
     MemoryMailStore, Placed, Resting, Rests, Speaks, Stands, WalkieTalkieEvent,
 };
+use komrade_walkie_talkie_api::WalkieTalkieOperation;
 use komrade_walkie_talkie_client::{
     self as wire, AgentProcess, Check, Delivery, DeliveryError, DeliveryPrinted, Field, HandedMail,
     LastMessage, ListError, ListMessages, ListSafehouses, MailText, Mark, MarkAs, MarkError,
@@ -1094,6 +1095,41 @@ async fn an_agent_that_rests_is_woken_as_the_message_arrives() {
 }
 
 #[tokio::test]
+async fn a_hook_that_gave_up_while_the_disk_stood_still_woke_nobody() {
+    let served = Served::start();
+    served.escalate().await;
+    served.store.stand_still();
+    let mut asked = served.addresses.asked.subscribe();
+    let before = *asked.borrow_and_update();
+    let gave_up: Vec<_> = (0..3)
+        .map(|_| {
+            let mail = served.mail.clone();
+            let session = Actor::Session {
+                id: MAIN.into(),
+                address: Some(MAIN.parse().unwrap()),
+            };
+            let wait = WalkieTalkieOperation::WaitToWake(WaitToWake {
+                agent: first(1),
+                conversation: "conversation-1".to_owned(),
+                since: 1,
+            });
+            tokio::spawn(async move { mail.carry_out(session, wait).await })
+        })
+        .collect();
+    let all_asked = asked.wait_for(|asked| *asked == before + 3);
+    soon(all_asked).await.unwrap();
+    for hook in gave_up {
+        hook.abort();
+        assert!(hook.await.unwrap_err().is_cancelled());
+    }
+    served.store.go_on();
+
+    let address = MAIN.parse().unwrap();
+    let woken = soon(served.wakes(1, 1)).await;
+    assert_eq!(woken.unwrap(), Ok(Wake::Now { address }));
+}
+
+#[tokio::test]
 async fn an_agent_that_was_told_and_does_nothing_is_said_to_be_not_woken() {
     let served = Served::start();
     let agent = first(1);
@@ -1107,9 +1143,14 @@ async fn an_agent_that_was_told_and_does_nothing_is_said_to_be_not_woken() {
         conversation: "conversation-1".to_owned(),
         since: chrono::DateTime::UNIX_EPOCH,
     };
-    let not_woken = async || {
+    let seen = async || {
         let seen = soon(served.mail.not_woken(vec![resting.clone()]));
-        seen.await.unwrap().len()
+        seen.await.unwrap()
+    };
+    let not_woken = async || {
+        let seen = seen().await;
+        assert!(seen.not_known.is_empty(), "{seen:?}");
+        seen.all.len()
     };
     let waits = served.wakes(1, 1);
     assert_eq!(not_woken().await, 0, "nothing waits for it");
@@ -1117,6 +1158,11 @@ async fn an_agent_that_was_told_and_does_nothing_is_said_to_be_not_woken() {
     soon(waits).await.unwrap().unwrap();
 
     assert_eq!(not_woken().await, 1);
+    served.store.fail_mailboxes();
+    let not_read = seen().await;
+    served.store.read_mailboxes();
+    assert_eq!(not_read.all, []);
+    assert_eq!(not_read.not_known, BTreeSet::from([MAIN.into()]));
 
     let checked = soon(served.agent(MAIN).check(&check("c"))).await;
     checked.unwrap().unwrap();

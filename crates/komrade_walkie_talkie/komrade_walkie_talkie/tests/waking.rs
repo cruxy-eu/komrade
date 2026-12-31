@@ -134,6 +134,44 @@ async fn a_message_wakes_one_conversation_twice_at_most() {
 }
 
 #[tokio::test]
+async fn a_request_to_wake_counts_for_nothing_once_its_asker_left_and_every_other_is_carried_out() {
+    let mut mail = Mail::new();
+    let sent = mail.send(agent(API), escalation("0", MAIN)).await;
+    sent.unwrap();
+    let KnownWake::NotKnown { addresses } = mail.waits_to_wake(&MAIN.into(), &waits(1)) else {
+        panic!("nobody else waits, and mail is there");
+    };
+    let asks = Request::Wake {
+        wait: waits(1),
+        addresses,
+    };
+    let (looks, reads) = mail.asked(agent(MAIN), asks.clone());
+    let (waits_too, none) = mail.asked(agent(MAIN), asks);
+    let (sends, none_either) = mail.asked(
+        agent(API),
+        Request::Send(Box::new(note("1", MAIN, "Something"))),
+    );
+    assert_eq!((none, none_either), (vec![], vec![]), "one after the other");
+
+    let mut outputs = Vec::new();
+    for ticket in [looks, waits_too, sends] {
+        let left = Input::AskerLeft { ticket };
+        outputs.extend(mail.walkie_talkie.handle(left, mail.now));
+    }
+    outputs.extend(reads);
+    let answers = mail.carry_out(outputs).await;
+
+    let not_yet = || Answer::Woken(Ok(Wake::NotYet));
+    assert!(
+        matches!(answers.as_slice(), [first, second, (last, Answer::Sent(Ok(_)))]
+            if *first == (looks, not_yet()) && *second == (waits_too, not_yet()) && *last == sends),
+        "{answers:?}"
+    );
+    assert_eq!(wake(&mut mail, 1).await, now());
+    assert_eq!(wake(&mut mail, 1).await, now(), "both are left");
+}
+
+#[tokio::test]
 async fn two_that_ask_around_the_end_of_one_turn_wake_the_agent_once() {
     let mut mail = Mail::new();
     asked_and_replied(&mut mail).await;

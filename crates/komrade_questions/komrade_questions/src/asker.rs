@@ -131,6 +131,9 @@ pub struct SeenInTerminals {
     pub all: Vec<InTerminal>,
     /// Of the agents of these it is not known. Whoever stood still there may do so still.
     pub not_read: BTreeSet<SessionId>,
+    /// The sessions whose agent rests and of which the mail did not say whether it can be woken. One that could not be
+    /// may be so still.
+    pub mail_not_known: BTreeSet<SessionId>,
 }
 
 /// Why it is not known who stands still.

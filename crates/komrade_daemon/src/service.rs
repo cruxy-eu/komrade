@@ -207,6 +207,26 @@ impl Service {
     }
 }
 
+/// Whether systemd keeps the services of a user running while that user is not logged in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lingering {
+    On,
+    Off,
+    /// `loginctl` did not say, or the services are not those of systemd.
+    NotKnown,
+}
+
+impl Lingering {
+    /// As `loginctl show-user --property=Linger` says it.
+    fn said_by(loginctl: &str) -> Self {
+        match loginctl.trim() {
+            "Linger=yes" => Self::On,
+            "Linger=no" => Self::Off,
+            _ => Self::NotKnown,
+        }
+    }
+}
+
 /// The service manager of this machine, and where it keeps the definitions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceManager {
@@ -253,6 +273,19 @@ impl ServiceManager {
             }
         }
         Ok(definition)
+    }
+
+    /// Whether the services of this user go on without a login.
+    pub fn lingering(&self) -> Lingering {
+        match self {
+            Self::Launchd { .. } => Lingering::NotKnown,
+            Self::Systemd { .. } => {
+                let said = Self::said("id", &["-u"]).and_then(|uid| {
+                    Self::said("loginctl", &["show-user", uid.trim(), "--property=Linger"])
+                });
+                said.map_or(Lingering::NotKnown, |said| Lingering::said_by(&said))
+            }
+        }
     }
 
     /// Stop the service of `kind` and remove its definition. Returns the
@@ -363,6 +396,13 @@ impl ServiceManager {
         format!("gui/{uid}/{}", kind.launchd_label())
     }
 
+    /// What `program` prints, when it ends well.
+    fn said(program: &str, args: &[&str]) -> Option<String> {
+        let output = Command::new(program).args(args).output().ok()?;
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        output.status.success().then_some(said)
+    }
+
     fn run(program: &str, args: &[&str]) -> Result<(), ServiceError> {
         let output = Command::new(program)
             .args(args)
@@ -397,6 +437,20 @@ mod tests {
             env: vec![("PATH".to_string(), "/opt/bin:/usr/bin".to_string())],
             log: PathBuf::from("/home/me/data/komrade/daemon.log"),
         }
+    }
+
+    #[test]
+    fn lingering_is_known_only_when_loginctl_says_it() {
+        assert_eq!(Lingering::said_by("Linger=yes\n"), Lingering::On);
+        assert_eq!(Lingering::said_by("Linger=no\n"), Lingering::Off);
+        for not_said in ["", "Linger=", "Failed to look up user 65533"] {
+            assert_eq!(Lingering::said_by(not_said), Lingering::NotKnown);
+        }
+        let launchd = ServiceManager::Launchd {
+            agents_dir: PathBuf::from("/Users/me/Library/LaunchAgents"),
+            uid: "501".to_string(),
+        };
+        assert_eq!(launchd.lingering(), Lingering::NotKnown);
     }
 
     #[test]

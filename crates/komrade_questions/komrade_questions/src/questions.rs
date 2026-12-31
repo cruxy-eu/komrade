@@ -738,11 +738,16 @@ impl Questions {
 
     /// Takes who stands still, and keeps those of whom that is not known.
     fn seen(&mut self, seen: Option<SeenInTerminals>, now: Now) {
-        let Some(SeenInTerminals { all, not_read }) = seen else {
+        let Some(SeenInTerminals {
+            all,
+            not_read,
+            mail_not_known,
+        }) = seen
+        else {
             self.terminals = Terminals::NotKnown;
             return;
         };
-        self.terminals = match not_read.is_empty() {
+        self.terminals = match not_read.is_empty() && mail_not_known.is_empty() {
             true => Terminals::Known,
             false => Terminals::NotKnown,
         };
@@ -759,9 +764,11 @@ impl Questions {
             since: since(&who),
             who,
         });
-        let kept = before
-            .iter()
-            .filter(|it| not_read.contains(&it.who.session));
+        let is_not_known = |it: &&Seen| {
+            not_read.contains(&it.who.session)
+                || (it.who.on == StandsStillOn::Mail && mail_not_known.contains(&it.who.session))
+        };
+        let kept = before.iter().filter(is_not_known);
         self.in_terminals = kept.cloned().chain(read).collect();
     }
 
@@ -3355,6 +3362,7 @@ mod tests {
             in_terminals: Some(SeenInTerminals {
                 all: all.to_vec(),
                 not_read: BTreeSet::new(),
+                mail_not_known: BTreeSet::new(),
             }),
         }
     }
@@ -3442,11 +3450,39 @@ mod tests {
             in_terminals: Some(SeenInTerminals {
                 all: Vec::new(),
                 not_read: [api()].into(),
+                mail_not_known: BTreeSet::new(),
             }),
         };
         questions.handle(not_read, at(10));
         assert_eq!(questions.stand_still().all, permission);
         assert_eq!(questions.stand_still().terminals, Terminals::NotKnown);
+    }
+
+    #[test]
+    fn who_could_not_be_woken_stays_on_the_list_while_the_mail_does_not_say() {
+        let mail = stands(None, StandsStillOn::Mail, at(0).at);
+        let permission = stands(Some("a7"), StandsStillOn::Permission, at(0).at);
+        let went_on = InTerminal {
+            session: "0c7e55aa".into(),
+            ..mail.clone()
+        };
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(sees(&[mail.clone(), permission, went_on]), at(9));
+        let not_said = Input::Looked {
+            askers: Vec::new(),
+            in_terminals: Some(SeenInTerminals {
+                mail_not_known: [mail.session.clone()].into(),
+                ..SeenInTerminals::default()
+            }),
+        };
+
+        questions.handle(not_said, at(10));
+        assert_eq!(questions.stand_still().all, [mail], "the others are over");
+        assert_eq!(questions.stand_still().terminals, Terminals::NotKnown);
+
+        questions.handle(sees(&[]), at(12));
+        assert_eq!(questions.stand_still().all, []);
+        assert_eq!(questions.stand_still().terminals, Terminals::Known);
     }
 
     #[test]

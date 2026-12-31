@@ -457,6 +457,8 @@ For a session, what the recipient is doing decides how and when.
   One whose agent is gone ends by itself, five seconds later at most.
 - **A message wakes one conversation twice at most**, so an agent that leaves its mail alone is not woken for ever.
   The second time is ten seconds later at the earliest, or once the turn between them is over: two waiters may ask around the end of one turn.
+- **A waiter that gave up on the daemon counts for nothing.**
+  What it asked is not answered later, once the disk goes on, so it does not use up one of the two.
 - **The waiter asks again for as long as its agent does nothing**, in rounds of 20 seconds, and also when the daemon was away.
   It ends when the daemon does not know the operation.
   Its timeout is a week.

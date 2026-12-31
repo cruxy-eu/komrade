@@ -22,7 +22,7 @@ use komrade_session::{
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
     ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, SessionStore as _,
     SessionStoreError, Sessions, SetMainSessionError as MainRefusal, Sizing, StartedBy,
-    TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
+    TerminalName, TerminalSize, TerminalState, TokenKey, UnheardAgent, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -719,13 +719,16 @@ where
             }
             // Nothing is left of the agent of a session that ended.
             match client.addresses_kept().await {
-                Ok(kept)
-                    if !kept.of.contains_key(&asked.session)
-                        && !kept.not_read.contains(&asked.session) =>
-                {
-                    WaitsSince::Gone
-                }
-                _ => WaitsSince::NotKnown,
+                Ok(kept) if kept.of.contains_key(&asked.session) => {}
+                Ok(kept) if !kept.not_read.contains(&asked.session) => return WaitsSince::Gone,
+                _ => return WaitsSince::NotKnown,
+            }
+            match client.terminal_of(&asked.session).await {
+                Ok(Some(state)) => match UnheardAgent::of(state) {
+                    UnheardAgent::Gone => WaitsSince::Gone,
+                    UnheardAgent::NotKnown => WaitsSince::NotKnown,
+                },
+                Ok(None) | Err(_) => WaitsSince::NotKnown,
             }
         });
         known.await.unwrap_or(WaitsSince::NotKnown)
@@ -2188,6 +2191,30 @@ pub(crate) mod tests {
         works(&sessions, SESSION).await;
         assert_eq!(since(SESSION).await, WaitsSince::Waits);
         assert_eq!(since("0c7e55aa").await, WaitsSince::Gone);
+    }
+
+    #[tokio::test]
+    async fn who_asked_is_gone_with_the_terminal_and_not_known_while_that_is_there_or_not_listed() {
+        // As after a power cut: the question is kept, and nothing is left of what the agent did.
+        let since = async |pty: MockPtyBackend| {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = machine(&dir, pty).await;
+            let asked = AskedAt {
+                session: SESSION.into(),
+                run: SESSION.to_owned(),
+                process: None,
+                helper: None,
+                order: 3,
+            };
+            sessions.waits_since(asked).await
+        };
+        let not_listed = MockPtyBackend::new();
+        not_listed.fail_to_list("tmux does not answer");
+
+        let there = MockPtyBackend::new().with_alive(TMUX);
+        assert_eq!(since(there).await, WaitsSince::NotKnown);
+        assert_eq!(since(not_listed).await, WaitsSince::NotKnown);
+        assert_eq!(since(MockPtyBackend::new()).await, WaitsSince::Gone);
     }
 
     #[tokio::test]

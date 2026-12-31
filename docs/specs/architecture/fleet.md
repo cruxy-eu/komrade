@@ -40,6 +40,11 @@ A daemon runs as its own user, like tmux, and never as `root`.
 There is one per machine and per user, so two users on one machine run two daemons.
 `komrade daemon install` runs it as a launchd agent or a systemd user unit.
 Stopping, restarting or removing the service ends the daemon alone: the tmux server and its terminals go on, on Linux by `KillMode=process`.
+A stop has one end for all that it still waits for, 17 seconds after the daemon was told to: launchd kills a service that takes 20.
+
+On Linux, systemd ends the services of a user after the last logout, with the terminals that the daemon opened, and starts them at the next login.
+`loginctl enable-linger` keeps them running.
+komrade does not switch that on: when it is off, `komrade daemon install` says so, with this command, and when it cannot be known, it says nothing.
 
 | It listens on | For | Who may connect |
 |---|---|---|
