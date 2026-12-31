@@ -100,7 +100,7 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
 
 | Command | Does |
 |---|---|
-| `komrade workspace list [--factory <f>] [--project <p>] [--archived] [--needs-me]` | Lists workspaces as a tree: factory, project, workspace, sessions with their status. The discovered worktrees of each project follow its workspaces. `--archived` lists the archived ones too. The title of a workspace follows it, in quotes, when it is not its name. |
+| `komrade workspace list [--factory <f>] [--project <p>] [--archived] [--needs-me]` | Lists workspaces as a tree: project, workspace, sessions with their status. The discovered worktrees of each project follow its workspaces. `--archived` lists the archived ones too. The title of a workspace follows it, in quotes, when it is not its name. |
 | `komrade workspace show <workspace>` | One workspace: its worktrees, its stack, its pull requests, its sessions, its parent. |
 | `komrade workspace start [<project>[/<folder>]] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The repositories are the [default set](domains/workspaces.md#the-default-set) of the project unless `--repo` names others. The project and the folder are those of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
 | `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand, the one around the path, or around the directory I am in, as a workspace of the project whose directory it is below. It prints the address, the directory and the branch of the workspace. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
@@ -274,6 +274,8 @@ All are built.
   One that came too late, because the question ended with something else, is a failure, and says how it ended.
 - **While what is decided is not [kept](domains/questions.md#what-is-kept), `komrade answer` and the list of `komrade questions` say so**, with why.
 - **What an agent wrote stands behind `>`**, so none of it looks like a line of komrade.
+- **A permission stands with what it is for** below it, on one line that ends where the terminal does.
+  `-o json` has all of it.
 
 ## Stamps
 

@@ -147,7 +147,7 @@ pub enum Placement {
 
 /// What the first session of a workspace is started with.
 ///
-/// Agents come with step B1 of the plan.
+/// Never an agent: the daemon starts one itself, once the workspace is made, and its message is kept nowhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstSession {
     /// My shell alone.
