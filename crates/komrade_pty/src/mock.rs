@@ -326,7 +326,10 @@ impl PtyBackend for MockPtyBackend {
             cwd: cwd.to_path_buf(),
         });
         if inner.spawn_errors.contains(name) {
-            bail!(SpawnError::Failed(cmd.to_string()));
+            bail!(SpawnError::Failed {
+                command: cmd.to_string(),
+                reason: "the mock refuses it".to_owned(),
+            });
         }
         inner.alive.insert(name.clone());
         inner.dirs.insert(cwd.to_path_buf(), name.clone());
@@ -342,7 +345,10 @@ impl PtyBackend for MockPtyBackend {
             cwd: cwd.to_path_buf(),
         });
         if inner.spawn_errors.contains(name) {
-            bail!(SpawnError::ShellFailed(name.clone()));
+            bail!(SpawnError::ShellFailed {
+                name: name.clone(),
+                reason: "the mock refuses it".to_owned(),
+            });
         }
         inner.alive.insert(name.clone());
         inner.dirs.insert(cwd.to_path_buf(), name.clone());

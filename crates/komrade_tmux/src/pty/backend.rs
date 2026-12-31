@@ -39,7 +39,7 @@ impl<C: Context> TmuxPtyBackend<C> {
         created: Result<NewSessionOutput, TmuxError>,
         name: &PtyName,
         dir: &Path,
-        failed: impl FnOnce() -> SpawnError,
+        failed: impl FnOnce(String) -> SpawnError,
     ) -> exn::Result<TmuxPty<C>, SpawnError> {
         match created {
             Err(error @ TmuxError::NoAnswer { .. }) => {
@@ -57,7 +57,8 @@ impl<C: Context> TmuxPtyBackend<C> {
                     }),
                 }
             }
-            created => Ok(self.started(name, created.or_raise(failed)?.line, dir)),
+            Err(error) => bail!(failed(error.to_string().trim().to_owned())),
+            Ok(created) => Ok(self.started(name, created.line, dir)),
         }
     }
 
@@ -125,7 +126,10 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             .start_directory(&cwd.to_string_lossy())
             .shell_command(cmd)
             .execute();
-        self.came_to(created, name, cwd, || SpawnError::Failed(cmd.to_string()))
+        self.came_to(created, name, cwd, |reason| SpawnError::Failed {
+            command: cmd.to_string(),
+            reason,
+        })
     }
 
     /// No command is passed, so tmux starts its own `default-command` (or
@@ -139,7 +143,10 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             .session_name(name.as_str())
             .start_directory(&cwd.to_string_lossy())
             .execute();
-        self.came_to(created, name, cwd, || SpawnError::ShellFailed(name.clone()))
+        self.came_to(created, name, cwd, |reason| SpawnError::ShellFailed {
+            name: name.clone(),
+            reason,
+        })
     }
 
     /// The name is looked up in the list of the sessions: tmux itself takes a name for an ID, a client or a pattern
@@ -376,6 +383,18 @@ mod tests {
 
         let ended = TmuxPty::called(name, Arc::clone(&backend.ctx)).kill();
         assert!(matches!(*ended.unwrap_err(), KillError::NotKnown { .. }));
+    }
+
+    #[test]
+    fn a_session_that_tmux_refuses_says_what_tmux_said() {
+        let said = "no space for a new session";
+        let (name, at) = (PtyName::new("fix"), Path::new("/work/fix"));
+
+        let shell = mock_backend(MockBackend::new().with_refusal(said)).spawn_shell(&name, at);
+        let command = mock_backend(MockBackend::new().with_refusal(said)).spawn("vim", &name, at);
+        for error in [shell.unwrap_err(), command.unwrap_err()] {
+            assert!(error.to_string().ends_with(said), "{error}");
+        }
     }
 
     #[test]

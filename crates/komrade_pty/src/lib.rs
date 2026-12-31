@@ -25,10 +25,10 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum SpawnError {
-    #[error("failed to spawn process '{0}'")]
-    Failed(String),
-    #[error("failed to spawn a shell in session '{0}'")]
-    ShellFailed(PtyName),
+    #[error("failed to spawn process '{command}': {reason}")]
+    Failed { command: String, reason: String },
+    #[error("failed to spawn a shell in session '{name}': {reason}")]
+    ShellFailed { name: PtyName, reason: String },
     #[error("whether the session '{name}' started is not known: {reason}")]
     NotKnown { name: PtyName, reason: String },
 }
