@@ -580,17 +580,24 @@ mod tests {
             "(echo started; sleep 60; echo late) > '{}'; true",
             pipe.display()
         );
-        let started = tokio::task::spawn_blocking(move || {
+        let (says, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let mut said = BufReader::new(fs::File::open(pipe).expect("a pipe"));
             let mut line = String::new();
             said.read_line(&mut line).expect("read");
-            (line, said)
+            let _ = says.send((line, said));
         });
+        // The pipe opens only once the ssh runs, and a limit by the time of the test would stand still with it.
+        let started =
+            tokio::task::spawn_blocking(move || heard.recv_timeout(Duration::from_secs(20)));
 
         let settings = ssh_settings(&command, &[], Duration::from_millis(100)).await;
 
         assert_eq!(settings, None);
-        let (line, mut said) = started.await.expect("it started");
+        let (line, mut said) = started
+            .await
+            .expect("it is waited for")
+            .expect("it started");
         assert_eq!(line, "started\n");
         let mut rest = String::new();
         said.read_to_string(&mut rest).expect("read");
