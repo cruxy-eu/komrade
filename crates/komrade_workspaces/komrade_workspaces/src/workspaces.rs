@@ -203,6 +203,7 @@ enum Step {
     TakingBack {
         workspace: Workspace,
         error: MakeWorktreeError,
+        directory: Option<Box<LeftBehind>>,
     },
     /// That they were all made is being kept.
     Settling {
@@ -2191,8 +2192,12 @@ impl Workspaces {
     ) -> Vec<Output> {
         let ending = match self.take_step(id) {
             Some(Step::Forgetting(ending)) => ending,
-            Some(Step::TakingBack { workspace, error }) => {
-                return self.withdrawn(id, workspace, error, forgotten);
+            Some(Step::TakingBack {
+                workspace,
+                error,
+                directory,
+            }) => {
+                return self.withdrawn(id, workspace, error, directory, forgotten);
             }
             Some(Step::Dropping(workspace)) => {
                 return vec![self.record_dropped(id, workspace, forgotten)];

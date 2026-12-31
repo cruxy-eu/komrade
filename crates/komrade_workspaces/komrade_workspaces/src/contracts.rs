@@ -288,6 +288,9 @@ pub trait Checkouts: Send + Sync {
     /// Removes `directory`, which held the worktrees of a workspace, when nothing is left in it. One that holds
     /// something else stays as it is, and what is returned says so, and why.
     fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = Option<LeftBehind>> + Send;
+
+    /// Whether something is at `path`. When that cannot be read, something is.
+    fn is_there(&self, path: &Path) -> impl Future<Output = bool> + Send;
 }
 
 /// Why a branch was not fetched: what git said.
@@ -688,53 +691,59 @@ pub enum TakeBackError {
     /// The worktree is gone.
     #[error("the branch `{branch}` was not removed: {reason}")]
     Branch { branch: BranchName, reason: String },
-    /// Somebody opened a session while the others were made. Its directory would go.
-    #[error("the worktree `{}` stays, because these sessions are in its workspace: {}", path.display(), names(sessions))]
-    InUse {
-        path: PathBuf,
-        sessions: BTreeSet<Occupant>,
-    },
-    #[error("the worktree `{}` stays, because there may be a session in its workspace: {error}", path.display())]
-    MayBeInUse {
-        path: PathBuf,
-        error: ReadOccupantsError,
-    },
+    /// Somebody opened a session while the others were made, or may have. Its directory would go.
+    #[error("the worktree `{}` stays, because {error}", path.display())]
+    InUse { path: PathBuf, error: Occupied },
 }
 
-impl TakeBackError {
-    /// Why the worktree at `path` is not taken back while `there` runs in its workspace, when that is a reason.
-    pub fn while_there(
-        path: &Path,
-        there: Result<BTreeSet<Occupant>, ReadOccupantsError>,
-    ) -> Option<Self> {
-        let path = path.to_path_buf();
+/// Why nothing of a workspace is removed: komrade runs something in it, or may.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Occupied {
+    #[error("these sessions are in its workspace: {}", names(sessions))]
+    By { sessions: BTreeSet<Occupant> },
+    #[error("there may be a session in its workspace: {error}")]
+    Perhaps { error: ReadOccupantsError },
+}
+
+impl Occupied {
+    /// While `there` runs in the workspace, when that is a reason.
+    pub fn while_there(there: Result<BTreeSet<Occupant>, ReadOccupantsError>) -> Option<Self> {
         match there {
             Ok(sessions) if sessions.is_empty() => None,
-            Ok(sessions) => Some(Self::InUse { path, sessions }),
-            Err(error) => Some(Self::MayBeInUse { path, error }),
+            Ok(sessions) => Some(Self::By { sessions }),
+            Err(error) => Some(Self::Perhaps { error }),
         }
     }
 }
 
 /// Why the worktrees of a workspace were not all made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{error}{}", and_left(left))]
+#[error("{error}{}{}", and_left(left), and_directory(directory.as_deref()))]
 pub struct WorktreesNotMade {
     /// Of the first that was not.
     pub error: MakeWorktreeError,
     /// What stays of those before it that were to be [taken back](IfOneFails::TakeBack).
     pub left: Vec<TakeBackError>,
+    /// The directory of the workspace, when it was to go with them and was not removed.
+    pub directory: Option<Box<LeftBehind>>,
 }
 
 fn and_left(left: &[TakeBackError]) -> String {
     left.iter().map(|error| format!("; {error}")).collect()
 }
 
+/// That `directory` of a workspace stays which was not made, as the end of a sentence that says why it was not.
+pub(crate) fn and_directory(directory: Option<&LeftBehind>) -> String {
+    directory
+        .map(|directory| format!(". The directory {directory}"))
+        .unwrap_or_default()
+}
+
 /// What becomes of the worktrees that were made before the one that was not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IfOneFails {
     /// They are taken back, and then `directory_above` goes, which held them, when nothing is left in it. Neither goes
-    /// while a session is there, or may be ([`TakeBackError::while_there`]).
+    /// while a session is there, or may be ([`Occupied::while_there`]).
     TakeBack {
         /// The directory of their project.
         within: PathBuf,
@@ -883,6 +892,13 @@ pub struct LeftBehind {
     /// The hidden directory that the rest of the clone is in, or the directory of the workspace.
     pub path: PathBuf,
     pub reason: String,
+}
+
+impl fmt::Display for LeftBehind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { path, reason } = self;
+        write!(f, "`{}` was not removed, because {reason}", path.display())
+    }
 }
 
 /// What cleaning the build directories of a worktree did.

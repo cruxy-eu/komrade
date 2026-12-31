@@ -1361,6 +1361,9 @@ fn a_check_names_its_branches_and_answers_how_the_pull_request_of_each_stands() 
     let no_answer = ForgeError::Unreachable {
         reason: "timed out".into(),
     };
+    let no_program = ForgeError::ProgramMissing {
+        program: "gh".into(),
+    };
     for (pull_request, json) in [
         (
             CheckedPullRequest::Merged { number: 7 },
@@ -1380,6 +1383,13 @@ fn a_check_names_its_branches_and_answers_how_the_pull_request_of_each_stands() 
             json!({
                 "state": "not-answered",
                 "error": { "error": "unreachable", "reason": "timed out" },
+            }),
+        ),
+        (
+            CheckedPullRequest::NotAnswered { error: no_program },
+            json!({
+                "state": "not-answered",
+                "error": { "error": "program-missing", "program": "gh" },
             }),
         ),
         (CheckedPullRequest::NoForge, json!({ "state": "no-forge" })),

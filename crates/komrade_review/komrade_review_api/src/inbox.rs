@@ -118,6 +118,10 @@ pub enum SourceStatus {
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum ForgeError {
     NotSignedIn,
+    /// The daemon signs in to the forge with `program`, and does not find it on its `PATH`.
+    ProgramMissing {
+        program: String,
+    },
     /// The forge asks to wait until this moment.
     AskedToWait {
         until: Timestamp,
