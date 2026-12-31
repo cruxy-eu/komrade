@@ -236,6 +236,16 @@ fn parse_pane(said: &str) -> Option<Pane> {
     })
 }
 
+/// Why a window was not changed, or may have been.
+fn not_changed(error: TmuxError) -> WindowError {
+    match error.carried_out() {
+        CarriedOut::NotKnown => WindowError::NotKnown {
+            reason: error.to_string(),
+        },
+        CarriedOut::No => WindowError::Failed,
+    }
+}
+
 /// Parse a `list-windows` line: id, name, whether the pane is dead, and its
 /// exit status (empty while it runs).
 fn parse_window(line: &str) -> Result<(WindowId, PtyWindow), WindowError> {
@@ -481,12 +491,14 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .start_directory(&cwd)
             .shell_command("cat")
             .execute()
-            .map_err(|_| WindowError::Failed)?;
+            .map_err(not_changed)?;
         let id = created
             .line
             .as_deref()
             .and_then(|line| WindowId::new(line).ok())
-            .ok_or(WindowError::Failed)?;
+            .ok_or_else(|| WindowError::NotKnown {
+                reason: "tmux did not say which window it opened".to_owned(),
+            })?;
         self.client()
             .set_option("remain-on-exit")
             .window()
@@ -500,7 +512,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .start_directory(&cwd)
             .shell_command(cmd)
             .execute()
-            .map_err(|_| WindowError::Failed)?;
+            .map_err(not_changed)?;
         Ok(())
     }
 
@@ -964,6 +976,33 @@ mod tests {
                 "cargo test"
             ]
         );
+    }
+
+    #[test]
+    fn a_window_that_tmux_did_not_answer_for_may_be_open_or_run_its_command() {
+        let run = |tmux: MockBackend| {
+            let ctx = Arc::new(MockContext::new(tmux.with_responses(vec!["@7", "", ""])));
+            let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
+            let ran = pty.run_window("testing", "cargo test", Path::new("/work/fix-login"));
+            ran.unwrap_err()
+        };
+
+        for command in [&["new-window"], &["respawn-pane"]] {
+            let hangs = run(MockBackend::new().with_no_answer_to(command));
+            let not_read = run(MockBackend::new().with_unread_answer_to(command));
+            for said in [hangs, not_read] {
+                assert!(
+                    matches!(*said, WindowError::NotKnown { .. }),
+                    "{command:?}: {said}"
+                );
+            }
+        }
+        let refused = run(MockBackend::new().with_refusal("no space for new window"));
+        // The command was not asked for yet.
+        let before_it = run(MockBackend::new().with_no_answer_to(&["set-option"]));
+        for said in [refused, before_it] {
+            assert!(matches!(*said, WindowError::Failed), "{said}");
+        }
     }
 
     #[test]

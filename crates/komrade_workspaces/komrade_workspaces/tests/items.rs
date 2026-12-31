@@ -577,6 +577,11 @@ fn a_forge_that_is_silent_or_switched_off_is_said_and_names_still_work() {
             reason: "offline".into(),
         }
     );
+    let StartWorkspaceError::NotLookedUp { reason, .. } = refused_when(&LookedUp::NotShown) else {
+        panic!("nothing is known of the number");
+    };
+    assert!(reason.contains("`github.com/acme/"), "{reason}");
+    assert!(reason.contains("your account"), "{reason}");
     assert_eq!(
         refused_when(&LookedUp::SwitchedOff),
         StartWorkspaceError::ForgeSwitchedOff {

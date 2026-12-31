@@ -97,6 +97,9 @@ pub enum WindowError {
     NotFound(String),
     #[error("window operation failed")]
     Failed,
+    /// A window that was asked for may be open, and its command may run.
+    #[error("whether the window operation was done is not known: {reason}")]
+    NotKnown { reason: String },
 }
 
 /// A window inside a PTY session: one command, running or finished.

@@ -4,7 +4,7 @@
 //! session's worktree and later reads whether it still runs or how it ended.
 //! It leaves with the orchestrator, in step D6.
 
-use komrade_pty::{ConnectError, Pty, PtyBackend, PtyWindow};
+use komrade_pty::{ConnectError, Pty, PtyBackend, PtyWindow, WindowError};
 use komrade_session::Session;
 
 use crate::client::Context;
@@ -18,6 +18,9 @@ pub enum SessionWindowError {
     RestartFailed { reason: String },
     #[error("the window operation failed: {reason}")]
     Failed { reason: String },
+    /// The window may be open, and its command may run.
+    #[error("whether the window operation was done is not known: {reason}")]
+    NotKnown { reason: String },
 }
 
 fn failed(error: impl ToString) -> SessionWindowError {
@@ -66,7 +69,15 @@ pub(in crate::client) fn run<C: Context>(
             }
         })?,
     };
-    pty.run_window(window, cmd, &session.path).map_err(failed)
+    pty.run_window(window, cmd, &session.path)
+        .map_err(|error| match &*error {
+            WindowError::NotKnown { reason } => SessionWindowError::NotKnown {
+                reason: reason.clone(),
+            },
+            WindowError::Unsupported | WindowError::NotFound(_) | WindowError::Failed => {
+                failed(error)
+            }
+        })
 }
 
 /// Kill the window called `window`, ending its command.

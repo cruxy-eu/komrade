@@ -1057,7 +1057,7 @@ fn forgetting_a_session_that_is_not_known_forgets_none() {
             },
         ),
         [answer(Answer::Forgotten(Err(
-            ForgetSessionsError::NotKnown { id: "nope".into() }
+            ForgetSessionsError::UnknownSession { id: "nope".into() }
         )))]
     );
 }
@@ -1100,7 +1100,7 @@ fn the_conversation_of_a_session_is_kept_with_it_when_it_is_another_one() {
         ask(&mut sessions, keep("abc123")),
         [answer(Answer::ConversationKept(Ok(())))]
     );
-    let unknown = KeepConversationError::NotKnown { id: "e5f6".into() };
+    let unknown = KeepConversationError::UnknownSession { id: "e5f6".into() };
     assert_eq!(
         ask(&mut sessions, keep("e5f6")),
         [answer(Answer::ConversationKept(Err(unknown)))]

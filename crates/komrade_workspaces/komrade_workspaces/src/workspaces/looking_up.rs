@@ -366,6 +366,12 @@ fn not_found(question: &Question, found: &BTreeMap<Repository, LookedUp>) -> Sta
                     reason: reason.clone(),
                 };
             }
+            LookedUp::NotShown => {
+                return StartWorkspaceError::NotLookedUp {
+                    number,
+                    reason: format!("its forge has no `{repository}` that your account may read"),
+                };
+            }
             LookedUp::SwitchedOff => switched_off = Some(repository.host().to_owned()),
             LookedUp::NoForge => no_forge = Some(repository.clone()),
             LookedUp::Found(_) | LookedUp::Nothing => nothing_in.push(repository.clone()),

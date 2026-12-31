@@ -939,7 +939,7 @@ where
         .map_err(not_renamed)?
         .map_err(|error| match error {
             RenameSessionError::Refused {
-                error: RenameRefusal::NotKnown { .. },
+                error: RenameRefusal::UnknownSession { .. },
             } => api::RenameSessionError::UnknownSession,
             RenameSessionError::Refused {
                 error: RenameRefusal::NameTaken { name, .. },
@@ -976,7 +976,7 @@ where
         .map_err(not_saved)?
         .map_err(|error| match error {
             SetMainSessionError::Refused {
-                error: MainRefusal::NotKnown { .. },
+                error: MainRefusal::UnknownSession { .. },
             } => api::SetMainSessionError::UnknownSession,
             SetMainSessionError::Refused {
                 error: MainRefusal::InNoWorkspace { .. },
@@ -1596,7 +1596,7 @@ async fn end_session<C: Context>(
     match client.end_session(id, caller, asked_by).await {
         Ok(_) => Ok(()),
         Err(EndSessionError::Refused {
-            error: EndRefusal::NotKnown { .. },
+            error: EndRefusal::UnknownSession { .. },
         }) => Err(api::EndSessionError::UnknownSession),
         Err(EndSessionError::Refused {
             error: EndRefusal::TerminalLeft { name, reason },

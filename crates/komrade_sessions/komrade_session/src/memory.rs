@@ -427,7 +427,11 @@ impl Terminals for MemoryTerminals {
         let mut terminal = state
             .live
             .remove(from)
-            .ok_or_else(|| failed("no terminal has that name"))?;
+            .ok_or_else(|| RenameTerminalError::Unclear {
+                from: from.clone(),
+                to: to.clone(),
+                reason: "no terminal has that name".to_owned(),
+            })?;
         terminal.renamed_for = Some(of.clone());
         state.live.insert(to.clone(), terminal);
         for attached in state.attached_to(from) {
