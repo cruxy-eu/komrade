@@ -1556,6 +1556,7 @@ On a pull request the code on my screen changes with the push, so a stamp can be
 - **A row that was sent, or is on its way, has no ring**, as its stamp does not change: `U` takes it off and "Open again" is on the row.
 - **`⇧T` sends [all that were not sent](reviewing.md#sending-stamps)** in the open workspace, from the list and from Changes, and so does the button "Send" in the list.
   They [wake an agent that is idle](walkie-talkie.md#who-is-woken).
+  The list and `⇧T` are there also while the diff is [too large](../architecture/control-plane.md#the-live-state-of-a-change) to show.
   Caps lock does not count as `⇧`.
   When nothing can be sent, a toast says why, and when no agent reads them now, another one says that, as for [mail](#answering-in-a-safehouse).
   When [one message had no room for all](reviewing.md#sending-stamps), a toast says how many wait for the next `⇧T`.

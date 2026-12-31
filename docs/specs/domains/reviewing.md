@@ -462,6 +462,7 @@ A thread that is outdated costs me a look, and one that jumps, or a Delete that 
   The diff shows a new file, and cannot say that it had another name before.
 - **Nothing is decided while a file cannot be read**, because its commits are on their way or cannot be fetched.
   Every thread in it stays, and it is not known where it is now: nothing takes it out, it resolves nothing, and it is not sent.
+  Only a diff that is too large to show [holds up nothing](#sending-stamps), because no wait helps there.
   What I do that needs its place is refused, and says why.
 - **A thread is placed in the files of the head that I look at.**
   At what was pushed, threads move once the agent pushed, and at [what is here](changes.md#a-branch-with-no-pull-request) with each commit.
@@ -579,6 +580,9 @@ Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it 
   The app shows it in [the list](hq.md#the-list-of-stamps), where I can take it off.
   One of a finished review, which I cannot take off, goes all the same: as one whose code is not there any more, with the code that it was written on.
   The other changes of the workspace go all the same.
+- **A diff that is too large to show holds up nothing.**
+  Nothing has a place in it, however long I wait, so what I wrote goes with the code that it was written on, and says at which commit that was.
+  I change it and take it off as before.
 - **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
   The ID of a request is the `RequestId` of `komrade_kernel`, so review names no other feature.
 - **A change whose workspace is not there has nobody to send to.**
