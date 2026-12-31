@@ -77,7 +77,7 @@ pub struct GitStatus {
 /// The work in a worktree that is nowhere else, its submodules among it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsavedWork {
-    /// The files that are changed or new, and not committed.
+    /// The files that are changed or new, and not committed, with [those of a rebase](command::changes_in_rebase).
     pub uncommitted: usize,
     pub commits: CommitsAt,
 }
@@ -87,6 +87,8 @@ pub struct UnsavedWork {
 pub struct CommitsAt {
     /// None in a repository that has no commit.
     pub head: Option<HeadCommit>,
+    /// Those of a branch that is being rebased, without what is up to `head`.
+    pub in_rebase: usize,
     pub in_submodules: UnpushedCommits,
 }
 
@@ -94,6 +96,7 @@ impl CommitsAt {
     /// Those of the worktree itself and of its submodules.
     pub fn all(&self) -> UnpushedCommits {
         let mut all = self.in_submodules;
+        all.unpushed += self.in_rebase;
         all.unpushed += self.head.as_ref().map_or(0, |head| head.unpushed);
         all
     }

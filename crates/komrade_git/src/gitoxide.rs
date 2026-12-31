@@ -91,7 +91,7 @@ impl GitoxideBackend {
     /// The branch that is rebased in `repo`, where git keeps its name for the end of the rebase. One that began on no
     /// branch has a text there that is no ref.
     fn rebased(repo: &gix::Repository) -> Option<String> {
-        ["rebase-merge", "rebase-apply"].iter().find_map(|way| {
+        command::REBASES.iter().find_map(|way| {
             let name = std::fs::read_to_string(repo.git_dir().join(way).join("head-name")).ok()?;
             Some(name.trim_end().strip_prefix("refs/heads/")?.to_owned())
         })

@@ -989,6 +989,90 @@ async fn commits_are_no_work_while_the_commit_that_was_merged_is_checked_out() {
     assert_eq!(git(&main, &["rev-parse", "feat/authz"]), merged);
 }
 
+/// Begins to rebase the last commit at `path`, with `args`, and stops before that commit is taken over.
+fn stop_a_rebase(path: &Path, args: &[&str]) {
+    let first = r#"f() { { echo break; cat "$1"; } > "$1.new" && mv "$1.new" "$1"; }; f"#;
+    let editor = format!("sequence.editor={first}");
+    let rebase = ["-c", &editor, "rebase", "--quiet", "--interactive"];
+    git(path, &[&rebase[..], args, &["HEAD~1"]].concat());
+    let seen = git(path, &["status", "--porcelain"]);
+    assert_eq!(seen, "", "git status says nothing of it");
+}
+
+#[tokio::test]
+async fn what_a_rebase_put_aside_is_work_until_it_ends() {
+    let machine = Machine::new();
+    let path = machine.make("authz", "feat/authz").await;
+    let write = |text: &str| {
+        fs::write(path.join("one"), text).expect("written");
+        fs::write(path.join("two"), text).expect("written");
+    };
+    write("committed");
+    git(&path, &["add", "--all"]);
+    commit(&path, "on no remote");
+    write("not committed");
+
+    stop_a_rebase(&path, &["--autostash"]);
+    let removed = GitCheckouts
+        .remove(&to_remove(&path, IfWorkIsLost::Refuse), &machine.project)
+        .await;
+
+    let lost = RemoveWorktreeError::WorkWouldBeLost {
+        path: path.clone(),
+        work: work(2, 1),
+    };
+    assert_eq!(removed, Err(lost));
+    git(&path, &["rebase", "--continue"]);
+    let text = fs::read_to_string(path.join("one")).expect("it is still there");
+    assert_eq!(text, "not committed");
+}
+
+#[tokio::test]
+async fn a_rebase_that_stopped_on_a_merged_commit_is_work_with_the_commits_of_its_branch() {
+    let machine = Machine::new();
+    let path = machine.make("authz", "feat/authz").await;
+    commit(&path, "on no remote");
+    stop_a_rebase(&path, &[]);
+    let merged = head(&path);
+    let work_now = async || {
+        let at = GitCheckouts.work_in(&path, &machine.project).await;
+        at.expect("read")
+    };
+
+    let at = work_now().await;
+    let worktree = WorktreeToRemove {
+        merged_at: Some(merged.clone()),
+        ..to_remove(&path, IfWorkIsLost::Refuse)
+    };
+    let removed = GitCheckouts.remove(&worktree, &machine.project).await;
+
+    assert_eq!(at.work, work(1, 1));
+    let on_a_remote = HeadAt {
+        commit: merged,
+        unpushed: 0,
+    };
+    assert_eq!(at.head, Some(on_a_remote));
+    let lost = RemoveWorktreeError::WorkWouldBeLost {
+        path: path.clone(),
+        work: work(1, 1),
+    };
+    assert_eq!(removed, Err(lost));
+    git(&path, &["rebase", "--abort"]);
+    assert_eq!(work_now().await.work, work(0, 1));
+}
+
+#[tokio::test]
+async fn a_rebase_in_a_whole_clone_is_work_too() {
+    let machine = Machine::new();
+    let clone = machine.at("main");
+    commit(&clone, "on no remote");
+
+    stop_a_rebase(&clone, &[]);
+    let at = GitCheckouts.work_in_clone(&clone, &machine.project).await;
+
+    assert_eq!(at.expect("read").work, work(1, 1));
+}
+
 #[tokio::test]
 async fn a_removal_of_a_merged_branch_that_stopped_half_way_goes_on_at_the_same_commit() {
     let machine = Machine::new();
