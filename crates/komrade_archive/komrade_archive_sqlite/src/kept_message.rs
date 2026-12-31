@@ -224,6 +224,16 @@ pub(crate) fn read_summary(row: &SummaryRow) -> Result<MessageSummary, KeptMessa
     summary_of(row, parsed(row)?)
 }
 
+/// To which message the one with this `document` replies, if to any.
+pub(crate) fn read_replied_to(document: &str) -> Result<Option<MessageId>, KeptMessageError> {
+    let document: KeptMessage =
+        serde_json::from_str(document).map_err(|error| not_a_message(place_of(&error)))?;
+    Ok(match document.follows {
+        Some(KeptFollows::Reply { message, .. }) => Some(message),
+        Some(KeptFollows::Last(_)) | None => None,
+    })
+}
+
 fn parsed(row: &SummaryRow) -> Result<KeptMessage, KeptMessageError> {
     serde_json::from_str(&row.message).map_err(|error| not_a_message(place_of(&error)))
 }

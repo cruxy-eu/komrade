@@ -193,6 +193,68 @@ async fn mail_that_cannot_be_looked_at_is_never_said_to_be_missing() {
     );
 }
 
+#[tokio::test]
+async fn a_damaged_message_elsewhere_in_the_safehouse_ends_no_wait_for_a_reply() {
+    let mut mail = Mail::new();
+    let first = mail.send(agent(API), note("1", MAIN, "Which base?")).await;
+    let aside = SendMessage {
+        within: Some(first.unwrap().safehouse),
+        ..note("2", REVIEWER, "Whose is the port?")
+    };
+    mail.send(agent(MAIN), aside).await.unwrap();
+    mail.reply(agent(MAIN), replying("3", 1, "main"))
+        .await
+        .unwrap();
+    mail.reply(agent(API), replying("4", 3, "Thank you"))
+        .await
+        .unwrap();
+    mail.store.make_unreadable(message_id(2));
+
+    let answered = mail.look_for(agent(API), replies_to(1)).await;
+    let checked = mail.check(agent(API), for_replies("a", 1)).await.unwrap();
+    let not_yet = mail.look_for(agent(API), replies_to(4)).await;
+
+    assert_eq!(answered, Ok(Arrived::Yes));
+    assert_eq!(numbers(&checked), [3]);
+    assert_eq!(not_yet, Ok(Arrived::NotYet));
+}
+
+#[tokio::test]
+async fn a_reply_that_cannot_be_read_ends_the_wait_and_is_named() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", MAIN, "Which base?"))
+        .await
+        .unwrap();
+    mail.reply(agent(MAIN), replying("2", 1, "main"))
+        .await
+        .unwrap();
+    mail.store.make_unreadable(message_id(2));
+
+    let looked = mail.look_for(agent(API), replies_to(1)).await;
+    let checked = mail.check(agent(API), for_replies("a", 1)).await.unwrap();
+
+    assert_eq!(looked, Ok(Arrived::Yes));
+    assert_eq!(checked.unreadable, [message_id(2)]);
+}
+
+#[tokio::test]
+async fn nothing_is_read_for_whoever_waits_while_it_is_known_that_nothing_is_unread() {
+    let mut mail = Mail::new();
+    let end = common::at(komrade_walkie_talkie::Moment::TurnEnd, "one", 1);
+    mail.take(agent(MAIN), end).await.unwrap();
+    mail.unreadable = |_| true;
+
+    let looked = mail.look_for(agent(MAIN), Sought::Unread).await;
+    assert_eq!(looked, Ok(Arrived::NotYet), "it did not ask the store");
+
+    mail.unreadable = |_| false;
+    mail.send(Actor::Me, note("1", "kp/0.19/main", "One"))
+        .await
+        .unwrap();
+    let looked = mail.look_for(agent(MAIN), Sought::Unread).await;
+    assert_eq!(looked, Ok(Arrived::Yes));
+}
+
 fn session(address: &str) -> Writer {
     Writer::Session { id: address.into() }
 }

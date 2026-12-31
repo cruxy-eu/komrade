@@ -23,8 +23,9 @@ pub use addresses::{
     KnownWorkspaces, Placed, Stands,
 };
 pub use contracts::{
-    Among, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook,
-    MailChanges, MailOf, MailStore, MailStoreError, MailStores, NewMessage, ScopePage, Since,
+    Among, InList, KeptAt, KeptReplies, KeptReply, KeptSafehouse, LastMessage, LastOf, ListFilter,
+    ListOf, MailBook, MailChanges, MailOf, MailStore, MailStoreError, MailStores, NewMessage,
+    ScopePage, Since,
 };
 pub use delivery::{
     AgentProcess, AgentRuns, Agents, Delivery, DeliveryError, DeliveryLimits, DeliveryPrinted,

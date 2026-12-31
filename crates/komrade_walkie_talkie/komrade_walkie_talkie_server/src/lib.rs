@@ -989,6 +989,7 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
             Loaded::Messages(messages)
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
+        Wanted::Replies { to } => Loaded::Replies(store.replies_to(&to).await?),
         Wanted::Safehouse { named, reader } => {
             let message = match named {
                 Reference::Safehouse(id) => {

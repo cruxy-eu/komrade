@@ -17,7 +17,8 @@ use komrade_kernel::{Address, MailMark, MessageId, RequestId, SafehouseId, Sessi
 
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{
-    Among, InList, ListFilter, MailBook, MailChanges, MailOf, MailStoreError, ScopePage, Since,
+    Among, InList, KeptReplies, ListFilter, MailBook, MailChanges, MailOf, MailStoreError,
+    ScopePage, Since,
 };
 use crate::delivery::{Delivery, DeliveryError, DeliveryLimits, Given, ToGive};
 use crate::events::{Moved, WalkieTalkieEvent};
@@ -195,6 +196,8 @@ pub enum Wanted {
     Messages { ids: Vec<MessageId> },
     /// Answered with [`Loaded::Safehouses`].
     Safehouses { filter: ListFilter },
+    /// Answered with [`Loaded::Replies`].
+    Replies { to: MessageId },
     /// The safehouse, or that of the message, as far as it is there for `reader`: one of somebody else is not, also when
     /// it cannot be read. Answered with [`Loaded::Safehouse`].
     Safehouse { named: Reference, reader: Reader },
@@ -216,6 +219,8 @@ pub enum Loaded {
     Messages(Vec<LoadedMessage>),
     Safehouses(Vec<InList>),
     Safehouse(Option<Box<Safehouse>>),
+    /// None when that message is not there.
+    Replies(Option<KeptReplies>),
     Page(ScopePage),
 }
 
@@ -551,7 +556,11 @@ impl WalkieTalkie {
             Request::Check(check) => begin_check(actor, addresses, check),
             Request::LookFor(sought) => {
                 self.looks_at(&actor, &addresses);
-                begin_look(actor, addresses, sought)
+                let nothing_for = match &actor {
+                    Actor::Me => None,
+                    Actor::Session { id, .. } => self.nothing_for.get(id),
+                };
+                begin_look(actor, addresses, sought, nothing_for)
             }
             Request::Take {
                 take,
@@ -605,8 +614,8 @@ impl WalkieTalkie {
                     checking,
                     mailboxes,
                 },
-                Loaded::Safehouse(safehouse),
-            ) => self.hand_over_replies(&message, checking, mailboxes, safehouse.as_deref()),
+                Loaded::Replies(replies),
+            ) => self.hand_over_replies(message, checking, mailboxes, replies),
             (Stage::ToDeliver(delivering), Loaded::Mailboxes(mailboxes)) => {
                 self.deliver(delivering, mailboxes, now)
             }
@@ -629,8 +638,8 @@ impl WalkieTalkie {
                 };
                 Step::done(Answer::LookedFor(looked(&by, &mailboxes, given)))
             }
-            (Stage::ToLookForReplies { message, by }, Loaded::Safehouse(safehouse)) => {
-                let looked = looked_for_replies(&message, &by, safehouse.as_deref());
+            (Stage::ToLookForReplies { message, by }, Loaded::Replies(replies)) => {
+                let looked = looked_for_replies(message, &by, replies);
                 Step::done(Answer::LookedFor(looked))
             }
             (
