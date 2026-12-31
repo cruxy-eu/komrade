@@ -6,7 +6,7 @@ use komrade_kernel::{Address, MessageId, RequestId};
 use komrade_text::printed_length;
 
 use super::{
-    LoadedMailbox, LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer,
+    LoadedMailbox, LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of,
 };
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{KeptReplies, KeptReply, MailChanges, MailOf, Origin};
@@ -369,7 +369,7 @@ pub(super) fn looks(
         NoSender::NoAddress => CheckError::NoAddress,
         NoSender::AddressesNotKnown { reason } => CheckError::AddressesNotKnown { reason },
     })?;
-    let by = writer(actor);
+    let by = Writer::from(actor);
     // A session proves its own address, so it has its own mail whatever else is not known.
     let (holders, workspace_not_known, without_main) = match addresses {
         Ok(addresses) => {

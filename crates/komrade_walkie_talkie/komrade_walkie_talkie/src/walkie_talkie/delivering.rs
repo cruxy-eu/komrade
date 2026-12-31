@@ -20,8 +20,9 @@ use crate::message::{Holder, Message, Writer};
 use crate::requests::{Actor, Answer, HandedMessage};
 use crate::text::Body;
 
-/// Names the addresses of one moment: a later one has other ones, or may have.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Names the addresses of one moment: a later one has other ones, or may have. The core alone makes one, so whoever has it
+/// asked first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AddressesAsOf(pub(super) u64);
 
 #[derive(Debug)]
