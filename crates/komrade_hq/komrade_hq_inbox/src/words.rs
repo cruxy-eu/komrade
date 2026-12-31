@@ -16,7 +16,7 @@ use komrade_sessions_api::{Agent, AgentState, BlockedOn, TerminalState};
 use komrade_workspaces_api::{LeftBehind, NestedWork, SessionThere, ToGiveUp};
 
 use crate::arrange::{ChangedIn, Show};
-use crate::asked::Asked;
+use crate::asked::{Asked, GITHUB};
 use crate::ending::{Answer, Because, Came, Held, Stage, WorkspaceEnd};
 use crate::signs::Sign;
 use crate::tiles::Under;
@@ -40,6 +40,9 @@ pub fn source(source: &Source, now: Timestamp, zone: Zone) -> String {
         SourceStatus::Old { since, error } => {
             let since = at(since);
             match error {
+                ForgeError::NotSignedIn if source.id == GITHUB => {
+                    format!("{title} · not signed in since {since}: `gh auth login` does it")
+                }
                 ForgeError::NotSignedIn => format!("{title} · not signed in since {since}"),
                 ForgeError::SwitchedOff => format!("{title} · switched off, as of {since}"),
                 ForgeError::AskedToWait { until } => {
@@ -701,6 +704,18 @@ mod tests {
         let line = |status| source(&forge(status), now, utc());
 
         assert_eq!(line(SourceStatus::Waiting), "A forge · nothing yet");
+        let github = Source {
+            id: "github.com".to_owned(),
+            title: "GitHub".to_owned(),
+            status: SourceStatus::Old {
+                since: nine,
+                error: ForgeError::NotSignedIn,
+            },
+        };
+        assert_eq!(
+            source(&github, now, utc()),
+            "GitHub · not signed in since 09:00: `gh auth login` does it"
+        );
         assert_eq!(
             line(SourceStatus::Current { at: nine }),
             "A forge · as of 09:00"

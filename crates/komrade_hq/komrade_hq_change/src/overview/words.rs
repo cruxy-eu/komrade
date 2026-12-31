@@ -56,7 +56,7 @@ fn not_answered(error: &ForgeError) -> (String, String) {
     match error {
         ForgeError::NotSignedIn => (
             "Not signed in to the forge".to_owned(),
-            "It is asked again once you are, with a refresh.".to_owned(),
+            "For GitHub, `gh auth login` does it. A refresh asks again after that.".to_owned(),
         ),
         ForgeError::AskedToWait { .. } => (
             "The forge asks to wait".to_owned(),
