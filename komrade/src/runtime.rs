@@ -3,7 +3,7 @@
 //! No command speaks to tmux: it is put together here alone, and another terminal runtime would take its place here.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use komrade_agents::environment::OF_AN_AGENT;
 use komrade_archive_sqlite::SqliteArchive;
@@ -30,7 +30,14 @@ pub fn seat() -> impl Seat + 'static {
 
 /// The terminals on my default tmux server.
 fn terminals() -> TmuxPtyBackend<TmuxContext> {
-    TmuxPtyBackend::new(Arc::new(TmuxContext::new(&OF_AN_AGENT)))
+    TmuxPtyBackend::new(tmux())
+}
+
+/// My default tmux server. A process has one, so that all of it knows when tmux hangs, and asks it one thing alone.
+fn tmux() -> Arc<TmuxContext> {
+    static TMUX: LazyLock<Arc<TmuxContext>> =
+        LazyLock::new(|| Arc::new(TmuxContext::new(&OF_AN_AGENT)));
+    Arc::clone(&TMUX)
 }
 
 fn seat_over(terminals: TmuxPtyBackend<TmuxContext>) -> TmuxSeat<TmuxContext> {
@@ -114,6 +121,11 @@ impl Context for Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everything_in_a_process_asks_the_same_tmux() {
+        assert!(Arc::ptr_eq(&tmux(), &tmux()));
+    }
 
     #[test]
     fn a_tmux_server_that_komrade_starts_gets_nothing_of_an_agent() {

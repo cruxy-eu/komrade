@@ -12,7 +12,7 @@ backon.workspace = true
 komrade_pty.workspace = true
 komrade_session.workspace = true
 exn.workspace = true
-rustix = { workspace = true, features = ["event", "fs", "pty", "termios"] }
+rustix = { workspace = true, features = ["event", "fs", "process", "pty", "termios"] }
 thiserror.workspace = true
 tracing.workspace = true
 
