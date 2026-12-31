@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{MailMark, MessageId, SafehouseId, SessionId};
@@ -497,6 +498,15 @@ impl Mail {
     }
 }
 
+/// The ID of the message of this daemon with the `number`.
+async fn with_number(
+    store: &MemoryMailStore,
+    number: NonZeroU64,
+) -> Result<Option<MessageId>, MailStoreError> {
+    let book = store.book().await?;
+    Ok(book.map(|MailBook { mark, .. }| MessageId::new(mark, number)))
+}
+
 async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailStoreError> {
     Ok(match wanted {
         Wanted::Page { scope, since, most } => Loaded::Page(store.page(&scope, since, most).await?),
@@ -546,6 +556,16 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
         Wanted::Replies { to } => Loaded::Replies(store.replies_to(&to).await?),
+        Wanted::OpenToReply { named, reader } => {
+            let message = match named {
+                MessageReference::Id(id) => Some(id),
+                MessageReference::Number(number) => with_number(store, number).await?,
+            };
+            Loaded::OpenToReply(match message {
+                Some(id) => store.open_to_reply(&id, &reader).await?.map(Box::new),
+                None => None,
+            })
+        }
         Wanted::Safehouse { named, reader } => {
             let message = match named {
                 Reference::Safehouse(id) => {
@@ -553,10 +573,7 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
                     return Ok(Loaded::Safehouse(safehouse.map(Box::new)));
                 }
                 Reference::Message(id) => Some(id),
-                Reference::Number(number) => {
-                    let book = store.book().await?;
-                    book.map(|MailBook { mark, .. }| komrade_kernel::MessageId::new(mark, number))
-                }
+                Reference::Number(number) => with_number(store, number).await?,
             };
             let safehouse = match message {
                 Some(id) => store.safehouse_of(&id, &reader).await?,
