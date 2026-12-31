@@ -156,7 +156,7 @@ async fn rows(
 
 /// Where a message is, and who sent and received it.
 struct Place {
-    safehouse: String,
+    safehouse: SafehouseId,
     from: Address,
     by: Writer,
     to: Address,
@@ -175,7 +175,7 @@ impl Place {
             columns.ok_or_else(|| unreadable(what(), NO_TEXT))?;
         let address = |it: &str| it.parse().map_err(|error| unreadable(what(), error));
         Ok(Self {
-            safehouse,
+            safehouse: (safehouse.parse()).map_err(|error| unreadable(what(), error))?,
             from: address(&from)?,
             by: kept_message::read_writer(&by).map_err(|error| unreadable(what(), error))?,
             to: address(&to)?,
@@ -208,7 +208,7 @@ async fn open_to_reply(
     }
     let place = Place::read(id, columns)?;
     let query = "SELECT writer, holder FROM mail_messages WHERE safehouse = ?1";
-    let all = connection.query(query, [place.safehouse.clone()]).await;
+    let all = connection.query(query, [place.safehouse.to_string()]).await;
     let mut all = all.map_err(failed)?;
     let (mut messages, mut holders) = (0, BTreeSet::new());
     while let Some(row) = all.next().await.map_err(failed)? {
@@ -216,11 +216,9 @@ async fn open_to_reply(
         let ends = texts(&row, 2)?.into_iter().flatten();
         holders.extend(ends.filter_map(|it| kept_message::read_holder(&it)));
     }
-    let safehouse = place.safehouse.parse();
     Ok(Some(OpenToReply {
         id: id.clone(),
-        safehouse: safehouse
-            .map_err(|error| unreadable(the_message(Some(id.to_string())), error))?,
+        safehouse: place.safehouse,
         from: place.from,
         by: place.by,
         to: place.to,
@@ -1201,10 +1199,37 @@ mod tests {
             assert_eq!(open.is_ok(), is_text, "{column}");
             assert_eq!(replies.is_ok(), column != "writer", "{column}");
             if let Ok(Some(replies)) = replies {
-                assert_eq!(replies.more == MoreReplies::MayCome, is_text, "{column}");
+                let may_come = match replies.more {
+                    MoreReplies::MayCome => true,
+                    MoreReplies::NoneCan { .. } => false,
+                };
+                assert_eq!(may_come, is_text, "{column}");
             }
             let unharmed = store.message(&second).await;
             assert_eq!(unharmed, Ok(note(2).sent.map(|it| it.message)), "{column}");
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_waits_for_a_reply_to_a_message_in_a_safehouse_that_is_none() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("it opens");
+        let store = archive.mail();
+        store.save(&note(1)).await.expect("kept");
+        let damage = "UPDATE mail_messages SET safehouse = 'nowhere' WHERE position = 1";
+        write(store, damage).await;
+        let sent: MessageId = "msg-7f3a9c-1".parse().unwrap();
+
+        let open = store.open_to_reply(&sent, &Reader::Everything).await;
+        let replies = store.replies_to(&sent).await;
+
+        assert!(matches!(open, Err(MailStoreError::Unreadable { .. })));
+        let replies = replies.expect("the store reads").expect("it is there");
+        match replies.more {
+            MoreReplies::NoneCan { reason } => assert!(reason.contains("msg-7f3a9c-1")),
+            MoreReplies::MayCome => panic!("no reply can come"),
         }
     }
 
