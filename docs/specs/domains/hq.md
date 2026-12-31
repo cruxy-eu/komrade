@@ -1533,6 +1533,7 @@ On a pull request the code on my screen changes with the push, so a stamp can be
 - **A row names the stamp, the part it is on, my words and the place**, and how it stands.
   Of several lines it has the first one.
   When the text is another one now, or gone, the old one is crossed out.
+  When the diff is too large to show, it says that in place of the lines.
   The number of the stamp is at the end of the line with the place, as `#4`.
 - **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, or resolves it once it was sent, `C` changes my words, and `esc` closes it.
   A click next to it closes it too, and so does going to another row of the inbox.
