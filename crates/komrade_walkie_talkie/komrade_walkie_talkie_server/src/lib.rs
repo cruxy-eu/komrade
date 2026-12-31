@@ -26,6 +26,7 @@
 mod wire;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -37,14 +38,14 @@ use komrade_control_server::{
     FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
     SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
 };
-use komrade_kernel::{MailMark, SessionAddress, SessionId};
+use komrade_kernel::{MailMark, MessageId, SessionAddress, SessionId};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
     DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, KnownWake, Loaded,
     LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MailStores, NotWoken, Output, Reference, Request, Resting, Rests, SendError, SendMessage, Sent,
-    Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
-    WalkieTalkieEvent, Wanted, WhoLooks, Writer,
+    MailStores, MessageReference, NotWoken, Output, Reference, Request, Resting, Rests, SendError,
+    SendMessage, Sent, Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake,
+    Wake, WalkieTalkie, WalkieTalkieEvent, Wanted, WhoLooks, Writer,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
@@ -890,6 +891,15 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
     }
 }
 
+/// The ID of the message of this daemon with the `number`.
+async fn with_number(
+    store: &impl MailStore,
+    number: NonZeroU64,
+) -> Result<Option<MessageId>, MailStoreError> {
+    let book = store.book().await?;
+    Ok(book.map(|MailBook { mark, .. }| MessageId::new(mark, number)))
+}
+
 async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStoreError> {
     Ok(match wanted {
         Wanted::Page { scope, since, most } => Loaded::Page(store.page(&scope, since, most).await?),
@@ -948,6 +958,16 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
         Wanted::Replies { to } => Loaded::Replies(store.replies_to(&to).await?),
+        Wanted::OpenToReply { named, reader } => {
+            let message = match named {
+                MessageReference::Id(id) => Some(id),
+                MessageReference::Number(number) => with_number(store, number).await?,
+            };
+            Loaded::OpenToReply(match message {
+                Some(id) => store.open_to_reply(&id, &reader).await?.map(Box::new),
+                None => None,
+            })
+        }
         Wanted::Safehouse { named, reader } => {
             let message = match named {
                 Reference::Safehouse(id) => {
@@ -955,10 +975,7 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
                     return Ok(Loaded::Safehouse(safehouse.map(Box::new)));
                 }
                 Reference::Message(id) => Some(id),
-                Reference::Number(number) => {
-                    let book = store.book().await?;
-                    book.map(|MailBook { mark, .. }| komrade_kernel::MessageId::new(mark, number))
-                }
+                Reference::Number(number) => with_number(store, number).await?,
             };
             let safehouse = match message {
                 Some(id) => store.safehouse_of(&id, &reader).await?,

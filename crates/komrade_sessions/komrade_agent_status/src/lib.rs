@@ -211,27 +211,31 @@ impl AgentStanding {
             wants,
             event,
         } = report;
-        let is_known = before.as_ref().is_some_and(|it| it.run == run);
-        if event == AgentEvent::Started && !is_known {
-            return Some(Self::started_after(before, cli, run, moment.order));
-        }
-        // On a slow disk the start of an agent may be nowhere. One that says something once no other agent is there did
-        // start, and all that it says comes after that.
-        let is_there = before
-            .as_ref()
-            .is_none_or(|it| it.ended.is_some_and(|end| moment.order > end));
-        let (before, is_known) = match !is_known && is_there && event != AgentEvent::Ended {
-            true => {
-                let start = moment.order.saturating_sub(1);
-                let started = Self::started_after(before, cli, run, start);
-                (Some(started), true)
-            }
-            false => (before, is_known),
+        let mut standing = match before {
+            Some(known) if known.run == run => known,
+            before => match &event {
+                AgentEvent::Started => {
+                    return Some(Self::started_after(before, cli, run, moment.order));
+                }
+                // It said nothing before its end, so no agent is made up for it.
+                AgentEvent::Ended => return before,
+                AgentEvent::Opened | AgentEvent::Waits { .. } | AgentEvent::Became { .. } => {
+                    let is_over = |it: &Self| it.ended.is_some_and(|end| moment.order > end);
+                    match before {
+                        Some(another) if !is_over(&another) => return Some(another),
+                        // On a slow disk the start of an agent may be nowhere. One that says something once no other agent
+                        // is there did start, and all that it says comes after that.
+                        before => {
+                            let start = moment.order.saturating_sub(1);
+                            Self::started_after(before, cli, run, start)
+                        }
+                    }
+                }
+            },
         };
-        let mut standing = before?;
         // The last hook of an agent may be overtaken by its exit, and still says what the agent finished.
         let is_late = standing.ended.is_some_and(|end| moment.order > end);
-        if !is_known || is_late || !standing.is_said_by(process) {
+        if is_late || !standing.is_said_by(process) {
             return Some(standing);
         }
         if let Some(id) = conversation

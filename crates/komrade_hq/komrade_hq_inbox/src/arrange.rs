@@ -481,6 +481,15 @@ pub enum Folding {
     Collapsed,
 }
 
+impl Folding {
+    pub(crate) fn is_collapsed(self) -> bool {
+        match self {
+            Self::Expanded => false,
+            Self::Collapsed => true,
+        }
+    }
+}
+
 /// A heading with the listed items that are directly in its folder. The ones in a folder below that have a heading of
 /// their own.
 #[derive(Debug, Clone)]

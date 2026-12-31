@@ -1400,23 +1400,20 @@ impl ToGiveUp {
         }
     }
 
-    /// Whether anything but the work of agents goes with it. The files that are `without_git` stay.
+    /// Whether anything but the work of agents goes with it. The files that are `without_git` stay, and what was not found
+    /// is forgotten: whoever finds it again has it as it was.
     pub fn loses_work(&self) -> bool {
         let Self {
             work,
             nested,
             worktrees,
             not_read,
-            not_found,
+            not_found: _,
             without_git: _,
             working: _,
             may_work: _,
         } = self;
-        !(work.is_empty()
-            && nested.is_empty()
-            && worktrees.is_empty()
-            && not_read.is_empty()
-            && not_found.is_empty())
+        !(work.is_empty() && nested.is_empty() && worktrees.is_empty() && not_read.is_empty())
     }
 
     /// Whether everything that a workspace has to give up `now` is among this, which I agreed to. Files and commits are
@@ -1626,6 +1623,25 @@ mod tests {
         assert!(not_read.covers(&not_read));
         assert!(!read(1).covers(&not_read));
         assert!(!not_read.covers(&read(0)));
+    }
+
+    #[test]
+    fn what_was_not_found_is_forgotten_and_what_could_not_be_read_would_be_lost() {
+        let unknown = || {
+            vec![Unknown {
+                path: "/git/kp/authz".into(),
+                reason: "denied".to_owned(),
+            }]
+        };
+        let not_found = ToGiveUp {
+            not_found: unknown(),
+            ..ToGiveUp::default()
+        };
+        let not_read = ToGiveUp {
+            not_read: unknown(),
+            ..ToGiveUp::default()
+        };
+        assert!(!not_found.loses_work() && not_read.loses_work());
     }
 
     #[test]

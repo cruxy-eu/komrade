@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use komrade_questions_api::{PartGiven, QuestionText};
 
-use crate::question::{Kind, Part, Pick, Question};
+use crate::question::{Part, Pick, Question};
 
 /// What I began to say to one question.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +175,7 @@ impl Writing {
     pub fn enter_takes(&self, question: &Question) -> Option<usize> {
         let part = question.parts().get(self.part)?;
         let here = self.here()?;
-        let is_open = here.is_empty() && !here.has_a_draft() && question.kind() != Kind::Final;
+        let is_open = here.is_empty() && !here.has_a_draft() && !question.kind().is_final();
         let (number, _) = part.recommends()?;
         is_open.then_some(number)
     }
@@ -223,7 +223,7 @@ impl Writing {
         let [part] = question.parts() else {
             return None;
         };
-        if saying == Saying::YouDecide && question.kind() == Kind::Final {
+        if saying == Saying::YouDecide && question.kind().is_final() {
             return None;
         }
         Some(vec![PartGiven {

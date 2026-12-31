@@ -99,6 +99,18 @@ pub enum Kind {
     SomethingElse,
 }
 
+impl Kind {
+    /// Whether nothing takes its answer back, or may not.
+    pub fn is_final(self) -> bool {
+        match self {
+            Self::Final => true,
+            Self::Question | Self::Plan | Self::Permission | Self::Alarm | Self::SomethingElse => {
+                false
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
     /// A few words for it, which tell several parts apart.

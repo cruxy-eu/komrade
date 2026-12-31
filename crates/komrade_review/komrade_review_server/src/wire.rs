@@ -8,10 +8,10 @@ use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
     ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Checks, Commit, CommitId,
     CommitRange, Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus,
-    FilesAtHead, HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkMoves, MarkSeenError,
-    MarkViewedError, PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen,
-    SinceVerdict, Source, SourceKind, SourceStatus, StackPlace, StackedChange, Timestamp,
-    UnmergedState, Verdict, VerdictNow, ViewState,
+    FilesAtHead, HeadAt, ItemText, ItemTextError, LineRange, Looked, MarkError, MarkMoves,
+    MarkSeenError, MarkViewedError, PullRequestSummary, ReadError, ReadState, RefreshError,
+    Request, SinceSeen, SinceVerdict, Source, SourceKind, SourceStatus, StackPlace, StackedChange,
+    Timestamp, UnmergedState, Verdict, VerdictNow, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -555,7 +555,12 @@ fn source(source: &Source) -> api::Source {
         id: source.id.to_string(),
         title: source.title.clone(),
         kind: match source.kind {
-            SourceKind::Checkouts => api::SourceKind::Rows,
+            SourceKind::Checkouts { looked } => api::SourceKind::Rows {
+                looked: match looked {
+                    Looked::NotEverywhere => api::Looked::NotEverywhere,
+                    Looked::Everywhere => api::Looked::Everywhere,
+                },
+            },
             SourceKind::Forge => api::SourceKind::Forge,
         },
         status: status(&source.status),

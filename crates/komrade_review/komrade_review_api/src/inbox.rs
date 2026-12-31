@@ -56,6 +56,7 @@ pub struct Source {
     pub id: String,
     /// What it is called: `Sessions`, `GitHub`.
     pub title: String,
+    #[serde(flatten)]
     pub kind: SourceKind,
     pub status: SourceStatus,
 }
@@ -65,24 +66,35 @@ impl Source {
     pub fn is_forge(&self) -> bool {
         match self.kind {
             SourceKind::Forge => true,
-            SourceKind::Rows | SourceKind::Unknown => false,
+            SourceKind::Rows { .. } | SourceKind::Unknown => false,
         }
     }
 }
 
 /// What a source knows of.
 ///
-/// With `serde`, it is its name in kebab-case: `"forge"`.
+/// With `serde`, its `kind` key names it, among the keys of its source: `{ "kind": "rows", "looked": "everywhere" }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum SourceKind {
     /// It states rows, as the workspaces and the sessions do.
-    Rows,
+    Rows { looked: Looked },
     /// It knows the pull requests of a host.
     Forge,
     /// A kind of source that this client does not know.
     #[serde(other)]
     Unknown,
+}
+
+/// How far a source of rows is with looking for what it has rows for.
+///
+/// With `serde`, it is its name in kebab-case: `"not-everywhere"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Looked {
+    /// It did not look yet in this run, or looks in a new place: a row that is missing is not gone.
+    NotEverywhere,
+    Everywhere,
 }
 
 /// How current what a source said is.

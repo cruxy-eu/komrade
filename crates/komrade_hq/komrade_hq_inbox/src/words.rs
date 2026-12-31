@@ -296,18 +296,20 @@ pub(crate) fn asks(workspace: &WorkspaceAddress, stage: &Stage, end: WorkspaceEn
 pub(crate) fn becomes(stage: &Stage, end: WorkspaceEnd, sessions: SessionsAreSaid) -> Vec<String> {
     let mut says = match (stage, end) {
         (Stage::Runs, _) => return vec!["It goes on when you close this.".to_owned()],
-        (Stage::Holds(holding), _) if holding.because() == Because::ItChanged => vec![
-            "Something changed since you agreed, so it did not end. Its sessions and some of its worktrees may be \
-             gone already.",
-            "What you did not agree to is marked as new, and all of this would go with it.",
-        ],
-        (Stage::Holds(holding), _) if holding.because() == Because::MoreCame => vec![
-            "More came since you agreed, so it did not end. What is new is marked, and all of this would go with it.",
-        ],
-        (Stage::Holds(holding), _) if holding.loses_work() => {
-            vec!["It did not end yet. This would go with it."]
-        }
-        (Stage::Holds(_), _) => vec!["It did not end yet."],
+        (Stage::Holds(holding), _) => match holding.because() {
+            Because::ItChanged => vec![
+                "Something changed since you agreed, so it did not end. Its sessions and some of its worktrees may be \
+                 gone already.",
+                "What you did not agree to is marked as new, and all of this would go with it.",
+            ],
+            Because::MoreCame => vec![
+                "More came since you agreed, so it did not end. What is new is marked, and all of this would go with it.",
+            ],
+            Because::ItHolds if holding.loses_work() => {
+                vec!["It did not end yet. This would go with it."]
+            }
+            Because::ItHolds => vec!["It did not end yet."],
+        },
         (Stage::Asks, WorkspaceEnd::Archive) => vec![
             "Its worktrees go, with the files that git ignores. Its branches stay, and komrade keeps its record.",
             "When work would be lost, or an agent works, you are asked about that before anything goes.",
@@ -400,17 +402,28 @@ pub(crate) fn answer(answer: Answer, stage: &Stage, end: WorkspaceEnd, holds: us
 
 /// At how many paths of `holds` something would be lost.
 pub(crate) fn lost(holds: &[Held]) -> usize {
-    holds.iter().filter(|it| it.goes == Goes::Lost).count()
+    holds.iter().filter(|it| it.goes.is_lost()).count()
 }
 
 /// What the question says over `holds`: how many there are, and how many of them are new.
 pub(crate) fn loses(holds: &[Held]) -> Option<String> {
     let paths = count(holds.len(), "path", "paths");
-    let new = holds.iter().filter(|it| it.came == Came::Since).count();
-    let what = match (lost(holds), holds.len()) {
-        (0, _) => "What stays",
-        (lost, all) if lost == all => "What would be lost",
-        (_, _) => "What would be lost, and what stays",
+    let new = holds.iter().filter(|it| it.came.is_new()).count();
+    let (mut lost, mut stays, mut forgotten) = (false, false, false);
+    for it in holds {
+        match it.goes {
+            Goes::Lost => lost = true,
+            Goes::Stays => stays = true,
+            Goes::Forgotten => forgotten = true,
+        }
+    }
+    // What stays is forgotten too.
+    let what = match (lost, stays, forgotten) {
+        (true, false, false) => "What would be lost",
+        (true, true, false) => "What would be lost, and what stays",
+        (true, _, true) => "What would be lost, and what Komrade forgets",
+        (false, _, false) => "What stays",
+        (false, _, true) => "What Komrade forgets",
     };
     match (holds.len(), new) {
         (0, _) => None,
@@ -505,7 +518,10 @@ pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
         .map(|it| held(&it.path, format!("Cannot be read: {}", it.reason)));
     let not_found = not_found.iter().map(|it| {
         let what = format!("Was not found, and is forgotten: {}", it.reason);
-        held(&it.path, what)
+        Held {
+            goes: Goes::Forgotten,
+            ..held(&it.path, what)
+        }
     });
     let without_git = without_git.iter().map(|path| Held {
         goes: Goes::Stays,
@@ -545,6 +561,7 @@ pub(crate) fn holds_back(
         (true, true) => "It holds work that would be lost",
         (true, false) => "It holds work that would be lost, and an agent works in it",
         (false, false) => "An agent works in it",
+        (false, true) if to_give_up.without_git.is_empty() => "A worktree in it was not found",
         (false, true) => "The .git of a worktree in it is gone",
     };
     let mut reason = format!("{holds}. Ask for it again to see more.");
@@ -714,7 +731,7 @@ pub fn left_out(left_out: LeftOut) -> String {
 
 #[cfg(test)]
 mod tests {
-    use komrade_review_api::SourceKind;
+    use komrade_review_api::{Looked, SourceKind};
 
     use super::*;
 
@@ -739,7 +756,9 @@ mod tests {
         Source {
             id: "sessions".to_owned(),
             title: "Sessions".to_owned(),
-            kind: SourceKind::Rows,
+            kind: SourceKind::Rows {
+                looked: Looked::Everywhere,
+            },
             status,
         }
     }
