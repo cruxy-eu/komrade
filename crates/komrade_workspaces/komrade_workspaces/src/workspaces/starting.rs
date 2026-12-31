@@ -900,14 +900,19 @@ impl Workspaces {
     /// Why nothing can be started in `project`, which has no repository: with its clones, when there are some and
     /// nothing says of which repository.
     pub(super) fn no_repository(&self, project: &ProjectName) -> StartWorkspaceError {
-        let found = self.found.worktrees.iter();
-        let clones: Vec<PathBuf> = found
+        let whole = self.found.worktrees.iter();
+        let whole = whole
             .filter(|it| it.kind == WorktreeKind::Clone && it.origin.is_none())
-            .filter(|it| {
-                self.project_at(&it.path)
+            .map(|it| &it.path);
+        let bare = self.found.bare_clones.iter();
+        let bare = bare.filter(|it| it.origin.is_none()).map(|it| &it.path);
+        let clones: Vec<PathBuf> = whole
+            .chain(bare)
+            .filter(|path| {
+                self.project_at(path)
                     .is_some_and(|(name, _, _)| name == project)
             })
-            .map(|it| it.path.clone())
+            .cloned()
             .collect();
         let project = project.clone();
         match clones.is_empty() {
@@ -962,11 +967,10 @@ impl Workspaces {
         &self,
         project: &ProjectName,
     ) -> impl Iterator<Item = (&Path, WorktreeKind, &RemoteUrl)> {
-        let bare = self
-            .found
-            .bare_clones
-            .iter()
-            .map(|clone| (clone.path.as_path(), WorktreeKind::Clone, &clone.origin));
+        let bare = self.found.bare_clones.iter().filter_map(|clone| {
+            let origin = clone.origin.as_ref()?;
+            Some((clone.path.as_path(), WorktreeKind::Clone, origin))
+        });
         let whole = |worktree: &&FoundWorktree| worktree.kind != WorktreeKind::HalfMade;
         let worktrees = self
             .found
@@ -1043,7 +1047,8 @@ impl Workspaces {
     /// elsewhere on this machine. Otherwise one in the form that most checkouts of its host have here, or over SSH.
     pub(super) fn url_of(&self, project: &Project, repository: &Repository) -> RemoteUrl {
         let origins = || {
-            let bare = self.found.bare_clones.iter().map(|clone| &clone.origin);
+            let bare = self.found.bare_clones.iter();
+            let bare = bare.filter_map(|clone| clone.origin.as_ref());
             let worktrees = self.found.worktrees.iter();
             bare.chain(worktrees.filter_map(|worktree| worktree.origin.as_ref()))
         };

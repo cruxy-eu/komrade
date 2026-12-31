@@ -112,7 +112,11 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
     git(&machine.project, &["init", "--quiet", "--bare", "bare.git"]);
     let bare = machine.at("bare.git");
     let found = GitCheckouts.find(&machine.project, &[]).await;
-    assert_eq!(found.bare_clones, [], "one that names no repository");
+    let names_no_repository = FoundBareClone {
+        path: bare.clone(),
+        origin: None,
+    };
+    assert_eq!(found.bare_clones, [names_no_repository]);
     git(&bare, &["remote", "add", "origin", origin]);
 
     let found = GitCheckouts.find(&machine.project, &[]).await;
@@ -131,7 +135,7 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
         found.bare_clones,
         [FoundBareClone {
             path: bare,
-            origin: origin.parse().expect("a URL"),
+            origin: Some(origin.parse().expect("a URL")),
         }]
     );
     assert_eq!(
