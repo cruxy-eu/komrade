@@ -91,6 +91,11 @@ pub trait PullRequestFeed: Send + Sync {
 pub enum FeedError {
     #[error("not signed in to the forge")]
     NotSignedIn,
+    /// The daemon signs in to the forge with `program`, and does not find it.
+    #[error(
+        "`{program}` was not found on the `PATH` of the daemon: install it, and sign in to the forge with it"
+    )]
+    ProgramMissing { program: String },
     #[error("the forge asks to wait until {until}")]
     AskedToWait { until: Timestamp },
     #[error("the forge cannot be reached: {reason}")]

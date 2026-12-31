@@ -23,7 +23,7 @@ pub(crate) fn outcome<T>(answer: &Answer<T>) -> Option<AskOutcome> {
     Some(match **error {
         AskError::NotSignedIn => AskOutcome::NotSignedIn,
         AskError::AskedToWait { until } => AskOutcome::MustWait { until },
-        AskError::Unreachable { .. } => AskOutcome::Unreachable { points },
+        AskError::NoGh | AskError::Unreachable { .. } => AskOutcome::Unreachable { points },
     })
 }
 
@@ -31,6 +31,9 @@ pub(crate) fn outcome<T>(answer: &Answer<T>) -> Option<AskOutcome> {
 pub(crate) fn feed_error(error: AskError) -> FeedError {
     match error {
         AskError::NotSignedIn => FeedError::NotSignedIn,
+        AskError::NoGh => FeedError::ProgramMissing {
+            program: "gh".to_owned(),
+        },
         AskError::AskedToWait { until } => FeedError::AskedToWait { until },
         AskError::Unreachable { reason } => FeedError::Unreachable { reason },
     }
@@ -103,8 +106,22 @@ mod tests {
     }
 
     #[test]
+    fn a_gh_that_is_not_there_is_not_a_forge_that_cannot_be_reached() {
+        let program = "gh".to_owned();
+        assert_eq!(
+            feed_error(AskError::NoGh),
+            FeedError::ProgramMissing { program }
+        );
+    }
+
+    #[test]
     fn what_github_was_not_asked_is_no_question_whatever_is_known_or_wrong() {
-        for error in [None, Some(AskError::NotSignedIn), Some(unreachable())] {
+        for error in [
+            None,
+            Some(AskError::NotSignedIn),
+            Some(AskError::NoGh),
+            Some(unreachable()),
+        ] {
             assert_eq!(outcome_of(error, Spent::Nothing), None);
         }
     }

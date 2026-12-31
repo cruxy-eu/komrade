@@ -46,6 +46,10 @@ pub fn source(source: &Source, now: Timestamp, zone: Zone) -> String {
                     format!("{title} · not signed in since {since}: `gh auth login` does it")
                 }
                 ForgeError::NotSignedIn => format!("{title} · not signed in since {since}"),
+                ForgeError::ProgramMissing { program } => format!(
+                    "{title} · the daemon has not found `{program}` on its `PATH` since {since}: install it, and sign in \
+                     with it"
+                ),
                 ForgeError::SwitchedOff => format!("{title} · switched off, as of {since}"),
                 ForgeError::AskedToWait { until } => {
                     format!("{title} · asked to wait until {}", at(until))
@@ -839,6 +843,15 @@ mod tests {
                 },
             }),
             "A forge · unreachable since 09:00: timed out"
+        );
+        assert_eq!(
+            line(SourceStatus::Old {
+                since: nine,
+                error: ForgeError::ProgramMissing {
+                    program: "gh".to_owned(),
+                },
+            }),
+            "A forge · the daemon has not found `gh` on its `PATH` since 09:00: install it, and sign in with it"
         );
         assert_eq!(
             line(SourceStatus::Old {

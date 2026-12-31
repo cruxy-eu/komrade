@@ -100,6 +100,9 @@ async fn how_the_last_question_to_a_forge_ended_is_kept<T: StoresUnderTest>() {
         SourceStatus::Waiting,
         SourceStatus::Current { at: moment(0) },
         old(FeedError::NotSignedIn),
+        old(FeedError::ProgramMissing {
+            program: "gh".to_owned(),
+        }),
         old(FeedError::AskedToWait { until: moment(10) }),
         old(unreachable),
     ] {

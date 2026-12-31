@@ -272,8 +272,16 @@ impl KeptStatus {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum KeptFeedError {
     NotSignedIn,
-    AskedToWait { until: DateTime<Utc> },
-    Unreachable { reason: String },
+    /// A build from before leaves out a forge with this, and asks it anew.
+    ProgramMissing {
+        program: String,
+    },
+    AskedToWait {
+        until: DateTime<Utc>,
+    },
+    Unreachable {
+        reason: String,
+    },
     SwitchedOff,
 }
 
@@ -281,6 +289,9 @@ impl KeptFeedError {
     fn of(error: &FeedError) -> Self {
         match error {
             FeedError::NotSignedIn => Self::NotSignedIn,
+            FeedError::ProgramMissing { program } => Self::ProgramMissing {
+                program: program.clone(),
+            },
             FeedError::SwitchedOff => Self::SwitchedOff,
             FeedError::AskedToWait { until } => Self::AskedToWait { until: *until },
             FeedError::Unreachable { reason } => Self::Unreachable {
@@ -292,6 +303,7 @@ impl KeptFeedError {
     fn into_error(self) -> FeedError {
         match self {
             Self::NotSignedIn => FeedError::NotSignedIn,
+            Self::ProgramMissing { program } => FeedError::ProgramMissing { program },
             Self::SwitchedOff => FeedError::SwitchedOff,
             Self::AskedToWait { until } => FeedError::AskedToWait { until },
             Self::Unreachable { reason } => FeedError::Unreachable { reason },
@@ -652,6 +664,18 @@ mod tests {
         assert_eq!(
             read(FORGE, &document.to_string()).expect("the document reads"),
             known
+        );
+    }
+
+    #[test]
+    fn a_forge_whose_program_is_missing_is_kept_with_its_name() {
+        let error = KeptFeedError::of(&FeedError::ProgramMissing {
+            program: "gh".to_owned(),
+        });
+        let document = serde_json::to_value(error).expect("it is written");
+        assert_eq!(
+            document,
+            json!({ "kind": "program-missing", "program": "gh" })
         );
     }
 

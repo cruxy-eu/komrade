@@ -581,6 +581,9 @@ fn status(status: &SourceStatus) -> api::SourceStatus {
 fn forge_error(error: &FeedError) -> api::ForgeError {
     match error {
         FeedError::NotSignedIn => api::ForgeError::NotSignedIn,
+        FeedError::ProgramMissing { program } => api::ForgeError::ProgramMissing {
+            program: program.clone(),
+        },
         FeedError::SwitchedOff => api::ForgeError::SwitchedOff,
         FeedError::AskedToWait { until } => api::ForgeError::AskedToWait { until: *until },
         FeedError::Unreachable { reason } => api::ForgeError::Unreachable {
