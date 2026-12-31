@@ -6,6 +6,8 @@
 use chrono::TimeDelta;
 use komrade_hq_shell::Timestamp;
 
+use crate::clock::is_over;
+
 /// So far on the screen, in hundredths of a pixel.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Distance(i32);
@@ -200,9 +202,4 @@ impl Wheel {
     fn can_go(&self, now: Timestamp) -> bool {
         self.went_at.is_none_or(|at| is_over(at, NEXT_AFTER, now))
     }
-}
-
-/// Whether `span` is over since then. A clock that was set back holds the wheel for no longer than it should.
-fn is_over(since: Timestamp, span: TimeDelta, now: Timestamp) -> bool {
-    now < since || now - since > span
 }
