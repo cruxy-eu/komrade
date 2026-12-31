@@ -496,20 +496,17 @@ impl ChangeCommand {
 
     /// Whether I did something among the files with it, so that they stay as they are from then on.
     fn is_mine_among_the_files(&self) -> bool {
-        !matches!(
+        // The overview covers the files.
+        let is_about_the_overview = matches!(
             self,
-            // These the view says by itself.
-            Self::InView { .. }
-                | Self::ChangeInView { .. }
-                | Self::WholeInSight { .. }
-                // These are about the overview, which covers the files.
-                | Self::ToggleOverview
+            Self::ToggleOverview
                 | Self::LeaveTheOverview
                 | Self::GoToTheStack
                 | Self::InTheOverview(_)
                 | Self::LayOutTheOverview { .. }
                 | Self::OpenChangesOn { .. }
-        )
+        );
+        self.sent_by() == SentBy::Me && !is_about_the_overview
     }
 
     fn says_that_i_look(&self) -> bool {
