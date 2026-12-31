@@ -27,6 +27,7 @@ flowchart LR
 
 All of it is the state of one factory, and its [hub](fleet.md#hub) is its one writer.
 The hub hands out the ID of every mission, task, dispatch and gate.
+*Assumed*: it draws it, as `mis-`, `task-`, `dis-` or `gate-` and 16 characters of `a-z` and `0-9`, and I am shown the first eight.
 
 ## Mission
 
@@ -34,9 +35,9 @@ A mission is an objective that groups tasks.
 
 | Field | Meaning | Example |
 |---|---|---|
-| ID | A `MissionId`, from the hub. | `mis-3c1d…` |
+| ID | A `MissionId`, from the hub. | `mis-3c1d9x7a…` |
 | Factory | The factory it belongs to. | `komrade` |
-| Objective | One line that says what is wanted. | `Search in the inbox` |
+| Objective | One line that says what is wanted, *assumed*: of 200 characters at most. | `Search in the inbox` |
 | Coordinator | The address that coordinates it. | `yuri`, `claude@komrade/hq-search`, `tom` |
 | Workspace | Where its workers are shown: the coordinator's workspace, when it has one. | `komrade/hq-search` |
 | State | Open, or closed. | |
@@ -70,6 +71,7 @@ A task is a brief with dependencies and a status.
 | Source | Local, or the issue of a tracker it is linked to: see [where a task comes from](#where-a-task-comes-from). |
 
 - **A brief stands alone.**
+  *Assumed*: it has 64 KiB at most.
   A worker gets the brief and nothing of the coordinator's context, so the brief says everything.
 - **Dependencies stay inside one mission, and have no cycle.**
 - **A task whose dependencies are all done is ready.**
