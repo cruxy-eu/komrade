@@ -576,6 +576,8 @@ stateDiagram-v2
   In an adopted clone, [which is not removed](#the-primary-workspace), it ends only the session.
 - **`komrade session rm`, and `d` on a session in the picker, end only the session**, and the workspace stays.
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
+  A rebase that is under way counts as such a change, also when it stopped with every file as it is committed: the files that `--autostash` put aside count, and at least one does.
+  The commits of the branch that is rebased count too, though HEAD is not on it.
   It says what would be lost, worktree by worktree, and goes ahead once I agree to lose [exactly that](#what-was-cut-off).
   Forcing it skips the question, and covers only the paths that komrade just reported.
   Consent is per path: what changes later in a path that I named is covered, and a path that I did not name never is.
@@ -842,7 +844,7 @@ Its identity is its machine and its path.
 |---|---|
 | Path | Where it is on its machine. |
 | Repository | The [repository](#repository) of its clone. |
-| Branch | What it has checked out. Absent when HEAD is detached. |
+| Branch | What it has checked out, or the branch that is rebased in it, for which git detaches HEAD. Absent when HEAD is detached for anything else. |
 
 - **A worktree is found, never kept.**
   Git and the file system are where it lives, and its machine reads it again when asked.

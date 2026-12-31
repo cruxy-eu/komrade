@@ -114,7 +114,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::test_program::write_program;
+    use komrade_git::write_program;
 
     /// What starts the app that is installed next to `komrade` in `directory`.
     fn command(directory: &TempDir, socket: Option<&str>) -> Command {

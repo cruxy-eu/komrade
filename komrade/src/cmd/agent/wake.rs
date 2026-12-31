@@ -90,7 +90,7 @@ mod tests {
     use super::*;
     use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, TOKEN_OF_THE_SESSION, session_in};
     use crate::local_daemon::tests::soon;
-    use crate::test_program::write_program;
+    use komrade_git::write_program;
 
     /// What an agent is woken with by a daemon that answers `wakes`, one after the other, and what that was asked.
     async fn woken(
