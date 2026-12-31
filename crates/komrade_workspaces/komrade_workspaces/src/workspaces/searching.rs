@@ -215,17 +215,18 @@ impl Workspaces {
         outputs
     }
 
-    /// Searches every directory of a project that is not being searched.
-    pub(super) fn search_projects(&mut self) -> Vec<Output> {
+    /// Searches every directory of a project that is not being searched, and reads again what was kept of a project
+    /// when that failed.
+    pub(super) fn look_again(&mut self) -> Vec<Output> {
+        let mut outputs = self.read_again();
         let directories = self.searched().into_iter();
-        directories
-            .filter_map(|directory| self.search(directory))
-            .collect()
+        outputs.extend(directories.filter_map(|directory| self.search(directory)));
+        outputs
     }
 
     /// Searches those, and looks for the worktrees in no project, unless that is being done.
     pub(super) fn search_all(&mut self) -> Vec<Output> {
-        let mut outputs = self.search_projects();
+        let mut outputs = self.look_again();
         outputs.extend(self.search_outside());
         outputs
     }

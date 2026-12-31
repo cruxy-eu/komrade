@@ -833,6 +833,7 @@ The live state of `workspaces` is the tree of every project: its folders, and in
 - **A project says whether what is listed is everything.**
   Until its workspaces were read and its directory was searched, nothing in it is started, adopted or removed.
   One that is unavailable lists what was known last.
+  When what was kept of its workspaces could not be read, it is read again with each search, also with the one for somebody who begins to look.
 
 The operations and the form are in [the control plane](../architecture/control-plane.md#workspaces-on-the-control-plane).
 
