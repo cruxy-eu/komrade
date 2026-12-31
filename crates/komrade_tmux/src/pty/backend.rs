@@ -14,6 +14,8 @@ use super::{TmuxPty, TmuxSession};
 /// server, so it shows up next to the user's own sessions.
 pub struct TmuxPtyBackend<C: Context> {
     pub(super) ctx: Arc<C>,
+    /// What a user is told to do when there is no tmux, after that it was not found.
+    when_missing: &'static str,
 }
 
 impl TmuxPtyBackend<TmuxContext> {
@@ -25,7 +27,37 @@ impl TmuxPtyBackend<TmuxContext> {
 
 impl<C: Context> TmuxPtyBackend<C> {
     pub fn new(ctx: Arc<C>) -> Self {
-        Self { ctx }
+        Self {
+            ctx,
+            when_missing: "",
+        }
+    }
+
+    /// The same, which tells a user to do `advice` when there is no tmux: that depends on who runs this.
+    pub fn advising_when_missing(self, advice: &'static str) -> Self {
+        Self {
+            when_missing: advice,
+            ..self
+        }
+    }
+
+    /// What a user is told to do when there is no tmux.
+    pub fn when_missing(&self) -> &'static str {
+        self.when_missing
+    }
+
+    /// What a user reads of a listing that failed: that tmux could not be run, when it could not.
+    fn listing_failed(&self, error: &TmuxError) -> String {
+        match error {
+            TmuxError::IoError(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let said = format!("tmux was not found on the `PATH`. {}", self.when_missing);
+                said.trim_end().to_owned()
+            }
+            TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
+            TmuxError::NotAvailable => "tmux could not be found".to_owned(),
+            TmuxError::NoAnswer { .. } | TmuxError::NotAsked => error.to_string(),
+            other => format!("tmux failed: {}", other.to_string().trim()),
+        }
     }
 
     pub(super) fn client(&self) -> Client<&C::Backend> {
@@ -156,7 +188,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             Ok(sessions) => sessions,
             Err(error) if says_no_server(&error) => bail!(ConnectError::NotFound),
             Err(error) => bail!(ConnectError::NotListed {
-                reason: listing_failed(&error),
+                reason: self.listing_failed(&error),
             }),
         };
         let Some(found) = sessions
@@ -194,24 +226,9 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
                 .collect()),
             Err(error) if says_no_server(&error) => Ok(Vec::new()),
             Err(error) => bail!(ConnectError::NotListed {
-                reason: listing_failed(&error),
+                reason: self.listing_failed(&error),
             }),
         }
-    }
-}
-
-/// What a user reads of a listing that failed: that tmux could not be run, when it could not.
-fn listing_failed(error: &TmuxError) -> String {
-    match error {
-        TmuxError::IoError(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            "tmux was not found on the `PATH`. A daemon that runs as a service keeps the one of its install: once tmux \
-             is there, run `komrade daemon install` again"
-                .to_owned()
-        }
-        TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
-        TmuxError::NotAvailable => "tmux could not be found".to_owned(),
-        TmuxError::NoAnswer { .. } | TmuxError::NotAsked => error.to_string(),
-        other => format!("tmux failed: {}", other.to_string().trim()),
     }
 }
 
@@ -283,12 +300,17 @@ mod tests {
     fn a_listing_that_failed_says_when_tmux_could_not_be_run() {
         let missing = TmuxError::IoError(std::io::Error::from(std::io::ErrorKind::NotFound));
 
-        let said = listing_failed(&missing);
-        assert!(
-            said.starts_with("tmux was not found on the `PATH`"),
-            "{said}"
+        let backend = mock_backend(MockBackend::new());
+        let listing_failed = |error: &TmuxError| backend.listing_failed(error);
+        assert_eq!(
+            listing_failed(&missing),
+            "tmux was not found on the `PATH`."
         );
-        assert!(said.contains("`komrade daemon install`"), "{said}");
+        let advised = mock_backend(MockBackend::new()).advising_when_missing("Ask the cook");
+        assert_eq!(
+            advised.listing_failed(&missing),
+            "tmux was not found on the `PATH`. Ask the cook"
+        );
         let denied = TmuxError::IoError(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         assert!(listing_failed(&denied).starts_with("tmux could not be run: "));
         assert_eq!(
