@@ -2035,6 +2035,7 @@ Review's are the first two kinds:
   "Asking…" goes after 1.6 seconds at the latest, since nothing is waited for.
   "Asking GitHub" goes after 15 seconds at the latest: a source that has nothing new to say changes nothing on the stream, so the app cannot tell that it answered.
 - **While the stream is not live the command is not offered**, and the app sends nothing: a stream that opens makes its daemon ask by itself.
+  One that said too much at once is the exception: the command is offered, and opens it again.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
 - **The app asks for nothing by the clock.**
 
@@ -2044,6 +2045,7 @@ Review's are the first two kinds:
 | Connecting | What it held last, marked as old, while it tries again. |
 | No daemon | That no daemon answers, and how to start one. |
 | Not served | That the daemon is older than the app and does not serve review. |
+| Too large | That the daemon says [more at once](../architecture/control-plane.md#followers) than the app takes, and that a refresh tries again. |
 | Not known | For the stream of a change alone: that review does not know a change of that branch. |
 
 Where the files of the selected row would be, the window says why there are none:
