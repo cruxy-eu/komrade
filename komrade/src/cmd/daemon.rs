@@ -426,6 +426,9 @@ async fn open_archive(
 ) -> Result<Archive, CmdError> {
     match Archive::open_moving(database, former, backups, left).await {
         Err(OpenArchiveError::FormerInUse { former, .. }) => bail!(another_daemon_has(&former)),
+        Err(error @ OpenArchiveError::Newer { .. }) => bail!(CmdError::ArchiveIsNewer(format!(
+            "The daemon cannot start: {error}. Install the newer komrade again"
+        ))),
         opened => opened.or_raise(|| CmdError::failed("The archive cannot be opened")),
     }
 }
@@ -652,6 +655,42 @@ mod tests {
             assert!(said.contains("with the options it had"), "{said}");
         }
         assert!(open_store(&file("komrade.db")).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_daemon_whose_archive_a_later_komrade_wrote_ends_for_good() {
+        let data = tempfile::tempdir().unwrap();
+        let file = |name: &str| data.path().join(name);
+        // SQLite keeps the version of its user at byte 60 of a database.
+        let mut later = Vec::from(*b"SQLite format 3\0");
+        later.extend([16, 0, 1, 1, 0, 64, 32, 32, 0, 0, 0, 1, 0, 0, 0, 1]);
+        later.resize(4096, 0);
+        later[44..48].copy_from_slice(&4_u32.to_be_bytes());
+        later[56..60].copy_from_slice(&1_u32.to_be_bytes());
+        later[60..64].copy_from_slice(&9_999_u32.to_be_bytes());
+        // The first page is an empty table of what the database has.
+        later[100] = 13;
+        later[105..107].copy_from_slice(&4096_u16.to_be_bytes());
+        std::fs::write(file("archive.db"), later).unwrap();
+
+        let refused = open_archive(
+            &file("archive.db"),
+            &file("workspace.db"),
+            &file("backups"),
+            &LeftFiles {
+                sessions: file("sessions"),
+                polling: file("polling.toml"),
+            },
+        )
+        .await;
+
+        let refused = refused.err().unwrap();
+        assert!(
+            matches!(&*refused, CmdError::ArchiveIsNewer(_)),
+            "{refused:?}"
+        );
+        let said = refused.to_string();
+        assert!(said.contains("Install the newer komrade again"), "{said}");
     }
 
     #[test]

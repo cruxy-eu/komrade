@@ -266,7 +266,7 @@ async fn start_from(
 fn without_session(address: &WorkspaceAddress, error: &StartSessionError) -> String {
     match error {
         StartSessionError::AgentNotStarted { .. } => {
-            let CmdError::Failed(why) = not_started(error);
+            let why = not_started(error);
             format!("The workspace `{address}` is there, with a terminal: {why}")
         }
         StartSessionError::CommandNotStarted { .. } => {

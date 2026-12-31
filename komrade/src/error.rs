@@ -6,6 +6,9 @@ use thiserror::Error;
 pub enum CmdError {
     #[error("{0}")]
     Failed(String),
+    /// A later komrade wrote the archive, so this one cannot be the daemon until that one is installed again.
+    #[error("{0}")]
+    ArchiveIsNewer(String),
 }
 
 impl CmdError {

@@ -80,6 +80,14 @@ impl ServiceKind {
         }
     }
 
+    /// The exit codes after which systemd does not start the service again, because it would end in the same way.
+    fn systemd_stays_ended(self) -> String {
+        match self {
+            Self::Daemon => format!("RestartPreventExitStatus={}\n", Service::ARCHIVE_IS_NEWER),
+            Self::MenuBar => String::new(),
+        }
+    }
+
     /// What systemd does with the other processes of the service when it ends one or loses one.
     ///
     /// The first terminal of a machine starts the tmux server, and when the daemon opens it, the server is in the control
@@ -110,6 +118,10 @@ pub struct Service {
 }
 
 impl Service {
+    /// The exit code of a daemon whose archive a later komrade wrote. Only a later komrade can open that one, so nothing is
+    /// won by starting this one again. It is `EX_DATAERR` of `sysexits.h`, and systemd shows it as `DATAERR`.
+    pub const ARCHIVE_IS_NEWER: u8 = 65;
+
     /// The launchd agent definition.
     pub fn launchd_plist(&self) -> String {
         let arguments: String = std::iter::once(self.program.to_string_lossy().into_owned())
@@ -181,6 +193,7 @@ impl Service {
              {environment}\
              Restart={restart}\n\
              RestartSec={RESTART_SECONDS}\n\
+             {stays_ended}\
              {other_processes}\
              \n\
              [Install]\n\
@@ -188,6 +201,7 @@ impl Service {
             command = command.join(" "),
             description = self.kind.description(),
             restart = self.kind.systemd_restart(),
+            stays_ended = self.kind.systemd_stays_ended(),
             other_processes = self.kind.systemd_other_processes(),
         )
     }
@@ -563,6 +577,7 @@ ExecStart="/home/me/.cargo/bin/komrade" "daemon" "--listen" "127.0.0.1:5667"
 Environment="PATH=/opt/bin:/usr/bin"
 Restart=always
 RestartSec=5
+RestartPreventExitStatus=65
 KillMode=process
 OOMPolicy=continue
 
