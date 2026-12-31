@@ -30,8 +30,10 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::ToggleBriefing,
-        |it: &QuestionsState| {
-            it.shown() == Shown::Briefing || it.view().filter == Filter::Open && has_rows(it)
+        |it: &QuestionsState| match (it.shown(), it.view().filter) {
+            (Shown::Briefing, _) => true,
+            (Shown::List | Shown::BehindAnotherPlace | Shown::Away, Filter::Open) => has_rows(it),
+            (Shown::List | Shown::BehindAnotherPlace | Shown::Away, Filter::Decided) => false,
         },
     )
     .with_keys("B", &["b"]),
@@ -115,7 +117,7 @@ fn takes_an_answer(state: &QuestionsState) -> bool {
 
 fn can_say(state: &QuestionsState, saying: Saying) -> bool {
     let selected = state.selected().filter(|_| takes_an_answer(state));
-    selected.is_some_and(|it| it.question.parts().len() == 1 && it.question.kind().takes(saying))
+    selected.is_some_and(|it| it.question.takes(saying))
 }
 
 /// The number that `key` answers with.

@@ -291,7 +291,7 @@ fn to_answer(
             .child(kbd("↵", theme))
     });
     let say = |name: &'static str, saying| {
-        (!several && row.question.kind().takes(saying)).then(|| {
+        row.question.takes(saying).then(|| {
             button(name, QuestionsCommand::Say(saying), theme, run).child(name_of(saying, part))
         })
     };

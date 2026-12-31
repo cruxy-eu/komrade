@@ -296,12 +296,17 @@ impl Narrowing {
         if goes_by_itself {
             return Goes::ToTheFirstNew;
         }
-        let i_was_at_all_of_them = match (was, self.since_it_opened) {
-            (Shows::All, SinceItOpened::IDidSomething) => true,
-            (Shows::All, SinceItOpened::Waiting | SinceItOpened::Known) | (Shows::New, _) => false,
-        };
-        if my_file == MyFile::NotAmongTheNew || i_was_at_all_of_them {
-            self.wanted = Shows::All;
+        match (my_file, was, self.since_it_opened) {
+            // What I am at stays in the list.
+            (MyFile::NotAmongTheNew, _, _) | (_, Shows::All, SinceItOpened::IDidSomething) => {
+                self.wanted = Shows::All;
+            }
+            (
+                MyFile::AmongTheNew | MyFile::Nowhere | MyFile::NotSaid,
+                Shows::All,
+                SinceItOpened::Waiting | SinceItOpened::Known,
+            )
+            | (MyFile::AmongTheNew | MyFile::Nowhere | MyFile::NotSaid, Shows::New, _) => {}
         }
         Goes::Nowhere
     }
