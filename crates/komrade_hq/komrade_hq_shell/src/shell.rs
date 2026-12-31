@@ -87,6 +87,9 @@ pub enum Refusal {
     /// The daemon serves the stream and cannot read what it is about now, so it closed it before it said anything. The app
     /// tries again. Only the streams of the questions and of my mailbox are refused so.
     Closed,
+    /// The daemon says more at once than the app takes. It would say as much again, so the app does not try again by
+    /// itself.
+    TooLarge,
 }
 
 /// How a live stream stands.
@@ -102,6 +105,8 @@ pub enum Connection {
     NotServed,
     /// The daemon does not know what the stream is about: a change that the window looks at.
     NotKnown,
+    /// The daemon says more at once than the app takes.
+    TooLarge,
 }
 
 /// Which head of a change counts as unread: the option "Unread counts" of Display options.
@@ -357,7 +362,13 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Workspace,
         Kind::Often,
         ShellCommand::Refresh,
-        |shell: &Shell| shell.connection(&Stream::Inbox) == Connection::Live,
+        |shell: &Shell| match shell.connection(&Stream::Inbox) {
+            Connection::Live | Connection::TooLarge => true,
+            Connection::Connecting
+            | Connection::NoDaemon
+            | Connection::NotServed
+            | Connection::NotKnown => false,
+        },
     )
     .with_symbol(Symbol::Refresh)
     .with_keys("⌘R", &["cmd-r"])
@@ -1212,6 +1223,13 @@ impl Shell {
             ],
             // I did not ask for this one, so nothing says that it waits.
             ShellInput::WindowActivated => self.refresh(),
+            // What was too large may be smaller by now. A stream that opens makes its daemon ask by itself.
+            ShellInput::Command(ShellCommand::Refresh)
+                if self.inbox.connection == Connection::TooLarge =>
+            {
+                self.inbox.ended(now);
+                vec![ShellEffect::Follow(Stream::Inbox)]
+            }
             ShellInput::Command(ShellCommand::Refresh) => {
                 let asked = self.refresh();
                 if !asked.is_empty() {
@@ -1258,6 +1276,7 @@ impl Shell {
                         Refusal::NotServed => Connection::NotServed,
                         Refusal::NotKnown => Connection::NotKnown,
                         Refusal::Closed => Connection::Connecting,
+                        Refusal::TooLarge => Connection::TooLarge,
                     };
                 }
                 if stream == Stream::Layouts && refusal != Refusal::Unreachable {
@@ -1265,7 +1284,7 @@ impl Shell {
                     return self.tell(done);
                 }
                 let answers = match refusal {
-                    Refusal::NotKnown | Refusal::NotServed => true,
+                    Refusal::NotKnown | Refusal::NotServed | Refusal::TooLarge => true,
                     // It is tried again.
                     Refusal::Unreachable | Refusal::Closed => false,
                 };
@@ -1683,7 +1702,8 @@ impl Shell {
             Connection::Connecting
             | Connection::NoDaemon
             | Connection::NotServed
-            | Connection::NotKnown => Vec::new(),
+            | Connection::NotKnown
+            | Connection::TooLarge => Vec::new(),
         }
     }
 

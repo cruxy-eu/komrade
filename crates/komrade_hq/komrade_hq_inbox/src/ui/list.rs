@@ -259,9 +259,10 @@ pub fn notice(around: Around<'_>, theme: &Theme) -> Option<AnyElement> {
     )?;
     let (colour, soft) = match around.connection {
         Connection::Live | Connection::Connecting => (theme.orange, theme.orange_soft),
-        Connection::NoDaemon | Connection::NotServed | Connection::NotKnown => {
-            (theme.red, theme.red_soft)
-        }
+        Connection::NoDaemon
+        | Connection::NotServed
+        | Connection::NotKnown
+        | Connection::TooLarge => (theme.red, theme.red_soft),
     };
     let notice = div()
         .flex_none()

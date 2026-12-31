@@ -27,6 +27,10 @@ pub fn notice(connection: Connection, as_of: Option<&str>, socket: &str) -> Opti
         Connection::NotKnown => {
             "The daemon does not know what the app asked to follow.".to_owned()
         }
+        Connection::TooLarge => {
+            "The inbox is not followed: the daemon says more of it at once than this app takes. A refresh tries again."
+                .to_owned()
+        }
     };
     Some(match as_of {
         Some(as_of) => format!("{why} The inbox is as of {as_of}."),
@@ -249,6 +253,13 @@ mod tests {
             notice(Connection::NotServed, None, SOCKET).as_deref(),
             Some(
                 "The daemon does not serve review as this app reads it: the two are of different versions."
+            )
+        );
+        assert_eq!(
+            notice(Connection::TooLarge, Some("09:00"), SOCKET).as_deref(),
+            Some(
+                "The inbox is not followed: the daemon says more of it at once than this app takes. \
+                 A refresh tries again. The inbox is as of 09:00."
             )
         );
     }

@@ -105,6 +105,9 @@ pub fn notice(connection: Connection, as_of: Option<&str>) -> Option<String> {
         Connection::NoDaemon => {
             "The daemon cannot be asked for your mail now. What came since is not shown."
         }
+        Connection::TooLarge => {
+            "The daemon says more of your mail at once than this app takes. What came since is not shown."
+        }
     };
     Some(match as_of {
         Some(as_of) => format!("{why} Your mail is as of {as_of}."),

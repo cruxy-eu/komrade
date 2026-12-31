@@ -1329,8 +1329,7 @@ async fn follow_layouts(
         Ok((stream, first))
     })
     .retry(configuration.waits())
-    // It would say as much again.
-    .when(|error: &SubjectStreamError| *error != SubjectStreamError::TooLarge)
+    .when(|error: &SubjectStreamError| may_open_again(change_refusal(error)))
     .notify(|error: &SubjectStreamError, _| {
         tracing::debug!("the layouts of the workspaces are not served: {error}");
         say(Input::LayoutsRefused(change_refusal(error)));
@@ -1350,9 +1349,10 @@ async fn follow_layouts(
             Ok(message) => say(Input::Layouts(message)),
             Err(error) => {
                 tracing::info!("the stream of the layouts ended: {error:?}");
-                say(match *error == SubjectStreamError::TooLarge {
-                    true => Input::LayoutsRefused(change_refusal(&error)),
-                    false => Input::LayoutsEnded,
+                let refusal = change_refusal(&error);
+                say(match may_open_again(refusal) {
+                    true => Input::LayoutsEnded,
+                    false => Input::LayoutsRefused(refusal),
                 });
                 return;
             }
@@ -1388,7 +1388,10 @@ async fn follow_files(
     loop {
         let opened = (|| open_files(&workspaces, &files))
             .retry(configuration.waits())
-            .when(|error: &SubjectStreamError| change_refusal(error) != Refusal::NotServed)
+            .when(|error: &SubjectStreamError| {
+                let refusal = change_refusal(error);
+                refusal != Refusal::NotServed && may_open_again(refusal)
+            })
             .notify(|error: &SubjectStreamError, _| {
                 tracing::debug!(
                     worktree,
@@ -1402,7 +1405,7 @@ async fn follow_files(
             Err(error) => {
                 tracing::debug!(worktree, "the files of a worktree are not served: {error}");
                 say(refused(&error));
-                if error == SubjectStreamError::TooLarge {
+                if !may_open_again(change_refusal(&error)) {
                     return;
                 }
                 tokio::time::sleep(configuration.longest_wait).await;
@@ -1415,7 +1418,7 @@ async fn follow_files(
                 Ok(message) => say(said(message)),
                 Err(error) => {
                     tracing::info!(worktree, "the stream of the files ended: {error:?}");
-                    if *error == SubjectStreamError::TooLarge {
+                    if !may_open_again(change_refusal(&error)) {
                         say(refused(&error));
                         return;
                     }
@@ -1654,6 +1657,14 @@ async fn open_files(
     Ok((stream, first))
 }
 
+/// Whether a stream that was refused so is worth opening again. One that said too much would say as much again.
+fn may_open_again(refusal: Refusal) -> bool {
+    match refusal {
+        Refusal::TooLarge => false,
+        Refusal::Unreachable | Refusal::NotServed | Refusal::NotKnown | Refusal::Closed => true,
+    }
+}
+
 /// Why the stream of a change did not open, as the state reads it.
 fn change_refusal(error: &SubjectStreamError) -> Refusal {
     match error {
@@ -1663,8 +1674,8 @@ fn change_refusal(error: &SubjectStreamError) -> Refusal {
         | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::Closed { .. }
-        | SubjectStreamError::TooLarge
         | SubjectStreamError::Unreadable => Refusal::NotServed,
+        SubjectStreamError::TooLarge => Refusal::TooLarge,
     }
 }
 
@@ -1683,8 +1694,7 @@ async fn follow(
     let waits = configuration.waits();
     let opened = (|| open(&review, counts))
         .retry(waits)
-        // It would say as much again.
-        .when(|error: &Exn<SubjectStreamError>| **error != SubjectStreamError::TooLarge)
+        .when(|error: &Exn<SubjectStreamError>| may_open_again(refusal(error)))
         .notify(|error: &Exn<SubjectStreamError>, _| {
             tracing::debug!("the stream of review did not open: {error:?}");
             say(Input::StreamRefused(refusal(error)));
@@ -1704,9 +1714,10 @@ async fn follow(
             Ok(message) => say(Input::Review(message)),
             Err(error) => {
                 tracing::info!("the stream of review ended: {error:?}");
-                say(match *error == SubjectStreamError::TooLarge {
-                    true => Input::StreamRefused(refusal(&error)),
-                    false => Input::StreamEnded,
+                let refusal = refusal(&error);
+                say(match may_open_again(refusal) {
+                    true => Input::StreamEnded,
+                    false => Input::StreamRefused(refusal),
                 });
                 return;
             }
@@ -1729,7 +1740,10 @@ async fn open(
 fn refusal(error: &SubjectStreamError) -> Refusal {
     match change_refusal(error) {
         Refusal::NotKnown => Refusal::NotServed,
-        refusal @ (Refusal::Unreachable | Refusal::NotServed | Refusal::Closed) => refusal,
+        refusal @ (Refusal::Unreachable
+        | Refusal::NotServed
+        | Refusal::Closed
+        | Refusal::TooLarge) => refusal,
     }
 }
 
@@ -1761,8 +1775,7 @@ async fn follow_state<F: Feature, Opening>(
         Ok((stream, first))
     })
     .retry(waits)
-    // It would say as much again.
-    .when(|error: &Exn<StreamError>| **error != StreamError::TooLarge)
+    .when(|error: &Exn<StreamError>| may_open_again(state_refusal(error)))
     .notify(|error: &Exn<StreamError>, _| {
         tracing::debug!(feature = F::NAME, "a stream did not open: {error:?}");
         say((says.refused)(error));
@@ -1782,9 +1795,9 @@ async fn follow_state<F: Feature, Opening>(
             Ok(message) => say((says.message)(message)),
             Err(error) => {
                 tracing::info!(feature = F::NAME, "a stream ended: {error:?}");
-                say(match *error == StreamError::TooLarge {
-                    true => (says.refused)(&error),
-                    false => says.ended,
+                say(match may_open_again(state_refusal(&error)) {
+                    true => says.ended,
+                    false => (says.refused)(&error),
                 });
                 return;
             }
@@ -1802,8 +1815,8 @@ fn state_refusal(error: &StreamError) -> Refusal {
         | StreamError::NotProven
         | StreamError::NotAllowed
         | StreamError::Closed { .. }
-        | StreamError::TooLarge
         | StreamError::Unreadable => Refusal::NotServed,
+        StreamError::TooLarge => Refusal::TooLarge,
     }
 }
 
@@ -1912,7 +1925,7 @@ mod tests {
         );
         assert_eq!(
             change_refusal(&SubjectStreamError::TooLarge),
-            Refusal::NotServed,
+            Refusal::TooLarge,
             "the next try would bring the same"
         );
     }

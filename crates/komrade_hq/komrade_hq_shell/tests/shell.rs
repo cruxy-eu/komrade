@@ -199,6 +199,27 @@ fn a_refresh_asks_review_while_the_inbox_is_live_and_not_before() {
 }
 
 #[test]
+fn an_inbox_that_was_too_large_is_followed_again_by_a_refresh_of_mine_alone() {
+    let mut shell = Shell::new();
+    shell.handle(ShellInput::Heard(Stream::Inbox), morning());
+    let too_large = ShellInput::Refused {
+        stream: Stream::Inbox,
+        refusal: Refusal::TooLarge,
+    };
+    assert_eq!(shell.handle(too_large, morning()), []);
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::TooLarge);
+    assert_eq!(shell.handle(ShellInput::WindowActivated, morning()), []);
+
+    assert!(shell.offers_in_a_menu(&ShellCommand::Refresh));
+    assert_eq!(
+        shell.handle(REFRESH, morning()),
+        [ShellEffect::Follow(Stream::Inbox)]
+    );
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
+    assert_eq!(shell.handle(REFRESH, morning()), [], "it is on its way");
+}
+
+#[test]
 fn a_refresh_asks_until_the_sources_say_how_current_they_are() {
     let mut shell = live();
     shell.handle(REFRESH, morning());

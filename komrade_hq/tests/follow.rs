@@ -3241,7 +3241,7 @@ async fn a_stream_that_opens_with_too_much_is_said_and_not_opened_again() {
     for effect in streams() {
         let (_effects, mut inputs) = daemon.follow(effect.clone(), 16);
         let first = next_input(&mut inputs).await;
-        assert_eq!(refused(&first), Some(Refusal::NotServed), "{effect:?}");
+        assert_eq!(refused(&first), Some(Refusal::TooLarge), "{effect:?}");
         is_not_opened_again(&mut inputs).await;
     }
     daemon.server.stop().await;
@@ -3267,15 +3267,14 @@ async fn an_open_stream_that_says_too_much_is_said_and_not_opened_again() {
                 }
             }
         };
-        assert_eq!(refusal, Refusal::NotServed, "{effect:?}");
+        assert_eq!(refusal, Refusal::TooLarge, "{effect:?}");
         is_not_opened_again(&mut inputs).await;
     }
     daemon.server.stop().await;
 }
 
-#[tokio::test]
-async fn an_inbox_that_said_too_much_is_followed_again_when_i_choose_the_other_head() {
-    let daemon = Talking::start();
+/// An app whose inbox said too much, and would say little now.
+async fn app_that_heard_too_much(daemon: &Talking) -> App {
     let mut app = App::follow(FollowConfiguration {
         largest_message: 4096,
         ..at_once(&daemon.socket)
@@ -3285,13 +3284,32 @@ async fn an_inbox_that_said_too_much_is_followed_again_when_i_choose_the_other_h
         unread: UnreadCounts::default(),
     };
     daemon.says_too_much(&follows);
-    app.until(|view| view.connection == Connection::NotServed)
+    app.until(|view| view.connection == Connection::TooLarge)
         .await;
-
     daemon.rows.state(stated(vec![row("two")]));
+    app
+}
+
+#[tokio::test]
+async fn an_inbox_that_said_too_much_is_followed_again_when_i_choose_the_other_head() {
+    let daemon = Talking::start();
+    let mut app = app_that_heard_too_much(&daemon).await;
     let counts = UnreadCounts::Here;
     let chooses = InboxCommand::CountUnread { counts };
     app.take(Input::Command(Command::Inbox(chooses)), nine());
+    let view = app.until(|view| titles(view) == ["two"]).await;
+    assert_eq!(view.connection, Connection::Live);
+    daemon.server.stop().await;
+}
+
+#[tokio::test]
+async fn an_inbox_that_said_too_much_is_followed_again_when_i_refresh() {
+    let daemon = Talking::start();
+    let mut app = app_that_heard_too_much(&daemon).await;
+    app.take(
+        Input::Command(Command::Shell(ShellCommand::Refresh)),
+        nine(),
+    );
     let view = app.until(|view| titles(view) == ["two"]).await;
     assert_eq!(view.connection, Connection::Live);
     daemon.server.stop().await;

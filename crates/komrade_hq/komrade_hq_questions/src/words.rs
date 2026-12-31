@@ -463,6 +463,10 @@ pub fn not_known(what: NotKnown, now: Timestamp, zone: Zone) -> (&'static str, S
         NotKnown::NotServed => ("This daemon does not serve questions yet.", String::new()),
         NotKnown::Connecting { as_of } => ("Connecting to the daemon.", since(as_of)),
         NotKnown::NoDaemon { as_of } => ("No daemon answers now.", since(as_of)),
+        NotKnown::TooLarge { as_of } => (
+            "The daemon says more questions at once than this app takes.",
+            since(as_of),
+        ),
     }
 }
 
