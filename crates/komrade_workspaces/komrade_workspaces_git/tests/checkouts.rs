@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use komrade_git::write_program;
 use komrade_kernel::BranchName;
 use komrade_workspaces::{
     AtPath, BranchOfMade, BranchStart, BuildDirectory, Checkouts, Cleaned, CloneToRemove,
@@ -81,18 +82,6 @@ fn git(directory: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
-
-/// Writes the program `text` to `path`, from a process of its own: one that another test starts would have a file that is
-/// open here for a moment, and Linux runs no program that is open for writing.
-fn write_program(path: &Path, text: &str) {
-    let written = Command::new("sh")
-        .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
-        .arg(path)
-        .arg(text)
-        .status()
-        .expect("sh runs");
-    assert!(written.success(), "`{}` was not written", path.display());
 }
 
 fn commit(directory: &Path, message: &str) {

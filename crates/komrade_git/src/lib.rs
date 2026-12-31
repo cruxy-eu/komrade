@@ -15,17 +15,19 @@ mod head_watch;
 mod index_watch;
 mod repo_url;
 mod search;
-#[cfg(test)]
-mod test_program;
 
 #[cfg(any(test, feature = "test-support"))]
 mod mock;
 #[cfg(any(test, feature = "test-support"))]
 mod mock_clone;
 #[cfg(any(test, feature = "test-support"))]
+mod test_program;
+#[cfg(any(test, feature = "test-support"))]
 pub use mock::MockGitBackend;
 #[cfg(any(test, feature = "test-support"))]
 pub use mock_clone::{MockFetch, MockGitClone};
+#[cfg(any(test, feature = "test-support"))]
+pub use test_program::write_program;
 
 pub use around::{is_checkout, repository_around};
 pub use branches::{BranchHead, BranchHeadsError};
