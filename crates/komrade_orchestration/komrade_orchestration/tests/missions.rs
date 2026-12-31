@@ -1,57 +1,13 @@
 //! What holds within a mission.
 
-use komrade_kernel::{MissionId, SessionId, TaskId};
+mod common;
+
+use common::{coordinator, id, mission_id, opened, session, task, with_two};
+use komrade_kernel::SessionId;
 use komrade_orchestration::{
-    Actor, AddTaskError, Brief, CloseMissionError, Coordinator, GiveUpError, HandOverError,
-    Mission, MissionError, MissionState, NewMission, NewTask, Objective, ReopenError, TaskStatus,
+    Actor, AddTaskError, CloseMissionError, Coordinator, GiveUpError, HandOverError, Mission,
+    MissionError, MissionState, ReopenError, TaskStatus,
 };
-
-fn mission_id() -> MissionId {
-    MissionId::new("mis-aaaaaaaaaaaaaaaa").unwrap()
-}
-
-/// The ID of the task that a test calls `letter`.
-fn id(letter: char) -> TaskId {
-    TaskId::new(&format!("task-{}", letter.to_string().repeat(16))).unwrap()
-}
-
-fn session(id: &str) -> Actor {
-    let id = SessionId::from(id);
-    Actor::Session { id }
-}
-
-fn coordinator() -> Actor {
-    session("a1b2c3d4")
-}
-
-fn opened() -> Mission {
-    Mission::opened(NewMission {
-        id: mission_id(),
-        factory: "komrade".parse().unwrap(),
-        objective: Objective::new("Search in the inbox").unwrap(),
-        coordinator: Coordinator::Session {
-            id: SessionId::from("a1b2c3d4"),
-            workspace: None,
-        },
-    })
-}
-
-fn task(letter: char, after: &[char]) -> NewTask {
-    NewTask {
-        id: id(letter),
-        project: "komrade".parse().unwrap(),
-        brief: Brief::new("Write the search.").unwrap(),
-        after: after.iter().copied().map(id).collect(),
-    }
-}
-
-/// A mission with the task `a`, and `b`, which depends on it.
-fn with_two() -> Mission {
-    let mut mission = opened();
-    mission.add_task(task('a', &[]), &coordinator()).unwrap();
-    mission.add_task(task('b', &['a']), &coordinator()).unwrap();
-    mission
-}
 
 #[test]
 fn a_task_that_depends_on_nothing_is_ready_and_another_one_waits() {
@@ -145,6 +101,10 @@ fn a_task_that_was_given_up_failed_until_i_open_it_again() {
     mission.reopen(&id('a'), &Actor::Me).unwrap();
     mission.reopen(&id('b'), &Actor::Me).unwrap();
     assert_eq!(mission, with_two());
+
+    let reopened = mission.reopen(&id('b'), &Actor::Me);
+    let (task, status) = (id('b'), TaskStatus::Pending);
+    assert_eq!(reopened, Err(ReopenError::NotFailed { task, status }));
 }
 
 #[test]

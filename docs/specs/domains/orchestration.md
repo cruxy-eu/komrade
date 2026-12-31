@@ -46,10 +46,12 @@ A mission is an objective that groups tasks.
 - **A mission is the inbox of its coordinator.**
   A `done` or an `escalation` about one of its dispatches is sent to its coordinator.
 - **A mission is closed by its coordinator, or by me.**
+  *Assumed*: not while one of its tasks is worked on.
   A closed mission keeps its tasks as they were, and none of them is dispatched again.
 - *Assumed*: **only its coordinator and I add a task to it, or give one up.**
 - **A mission can be handed over**, to another session or to me, by its coordinator or by me.
-  Its workers are then shown in the workspace of the new coordinator.
+  A worker that starts from then on is shown in the workspace of the new coordinator.
+  *Assumed*: those that are at work already stay where they are shown.
   A session that ended coordinates nothing any more, so I take the mission from it.
 - **A mission belongs to one factory.**
   This is proposed: see [a mission belongs to one factory](../open-questions.md#a-mission-belongs-to-one-factory).
@@ -178,6 +180,7 @@ A dispatch is one attempt at a task, by one worker session in one workspace.
 
 - **A failed dispatch is one failed attempt.**
   A dispatch fails when its worker reports `failed`, when its agent never started, and when its coordinator or I stop it as failed.
+  *Assumed*: they can also stop it without saying that it failed, and that does not count.
 - **A failed attempt sends the task back to `ready`.**
   Whoever works the board dispatches it again: a retry, which is a new dispatch of the same task.
   A retry starts in the same workspace, unless the coordinator names another one.
