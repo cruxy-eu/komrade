@@ -218,6 +218,7 @@ They are behind one line at the end of the project, "96 not adopted", whatever f
   It goes when I choose that worktree again, or when it was adopted after all, and stays when the worktree only left its project.
   When its name is taken, the toast has a button that copies `komrade workspace adopt <path> --name `, for the name I write after it.
   When no daemon answers, or an older one that cannot adopt, it says that.
+  When the answer was lost, it is not known whether the worktree was adopted, and the toast says so until the list shows that it was, or has the worktree no more.
   An adoption whose sessions were not kept yet did happen, and its toast is a warning.
 - **The line counts all of them, whatever their age.**
   "Only with a pull request" leaves the line out.
@@ -366,6 +367,7 @@ The main area is the open workspace, as tabs.
 - **"Add widgets" [adds that repository](workspaces.md#adding-a-repository) to the workspace**, on the branch of the workspace.
   The card then has a line for it, and the files at the side a folder.
   While it is made the line says so, and when it cannot be made a [toast](#toasts) says why, in the words of the daemon.
+  When the answer was lost, the toast says that it is not known, until the repository is there.
   It is a command of the palette too.
 - *Assumed*: **it is not offered where it would be [refused](workspaces.md#adding-a-repository)**: for a pull request with no workspace, and for a workspace whose directory is a worktree itself, that is archived, or whose worktrees are not all made.
   The daemon says [which can join](../architecture/control-plane.md#the-live-state-of-workspaces).
@@ -557,6 +559,8 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 - **What I type while a terminal is connecting is dropped**, and never typed later.
 - **A terminal that ended stays ended**, and its tab says why, until I run "Show the terminal again".
   A stream that was lost is followed again by itself, ever later while it breaks off soon after it opened.
+  A terminal that could not be attached to just now, as when tmux does not answer in time, is tried five more times by itself, and only then waits for "Show again".
+  A session that is gone, or a tmux that is not installed, is said at once.
 - **A session that writes faster than HQ draws waits**, and what I type does not wait behind what it writes.
 
 ## Changes
@@ -2031,6 +2035,7 @@ Review's are the first two kinds:
 - **The content of the open change arrives on its stream.**
   The app holds what each change said, so a change that I come back to is there at once, while its stream opens again.
 - **A stream of a change that ends by itself is opened again**, as the stream of the inbox is.
+  So is one of a change, or of any other subject, that did not open because the daemon could not find out [who asks](../architecture/control-plane.md#who-asks), ever later while that stays so.
   A change that review does not know is asked for again when the inbox says something new, and when I select its row anew.
   A daemon that just started may be asked for the change before it has read which branches are there, and the inbox says them later.
   It is one question at a time: what the inbox says while there is no answer yet asks once more after that answer, and only when it is "not known".

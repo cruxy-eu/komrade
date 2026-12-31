@@ -658,7 +658,8 @@ mod tests {
         let mounted = with_no_project();
         let feed = MemoryFeed::new(forge(), []);
         mounted.review.get_or_init(|| review_with(feed.clone()));
-        let sessions = sessions_in(dir.path()).next_to(mounted);
+        let sessions = sessions_in(dir.path()).waiting_for_a_forge(A_WHILE);
+        let sessions = sessions.next_to(mounted);
         let started = sessions
             .start_in_worktree(AskedBy::Me, start(main, "the login", Some("login")))
             .await

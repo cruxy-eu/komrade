@@ -134,6 +134,8 @@ pub enum Passed {
 /// What a forge said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
+    /// The number of the pull request that it is about.
+    number: Option<u64>,
     head_commit: String,
     pub description: Writing,
     pub checks: ChecksSaid,
@@ -316,11 +318,15 @@ pub struct Overview {
 impl Overview {
     /// The stream of the change begins, or begins again, with `content`.
     pub fn begin(&mut self, content: PullRequestContent, summary: &ChangeSummary) {
-        let last = match content.last {
-            Some(last) => LastSaid::Another(last),
-            None => LastSaid::Nothing,
-        };
         let state = content.state;
+        let held = self.last.as_ref();
+        let held = held.filter(|(_, said)| said.is_of(summary));
+        let last = match (content.last, held) {
+            (Some(last), _) => LastSaid::Another(last),
+            // A daemon that just started still reads what the one before it knew.
+            (None, Some((at, _))) if state == ContentState::Reading => LastSaid::Same { at: *at },
+            (None, _) => LastSaid::Nothing,
+        };
         self.take(ContentNow { state, last }, summary);
     }
 
@@ -546,6 +552,7 @@ impl Said {
         let page = summary.pull_request.as_ref();
         let numbers = page.map_or_else(Numbers::default, |it| Numbers::next_to(it.number, &it.url));
         Self {
+            number: page.map(|it| it.number),
             description: Writing::of(content.description, &numbers),
             checks: ChecksSaid::read(content.checks),
             entries_left_out: content.timeline.left_out,
@@ -560,6 +567,12 @@ impl Said {
             },
             head_commit: content.head_commit,
         }
+    }
+
+    /// Whether it is about the pull request of `summary`. A branch has another one once its first one is closed.
+    fn is_of(&self, summary: &ChangeSummary) -> bool {
+        let now = summary.pull_request.as_ref().map(|it| it.number);
+        now.is_some() && now == self.number
     }
 
     /// Where the check `name` is now: at its line, or at the one that counts it when it passed.

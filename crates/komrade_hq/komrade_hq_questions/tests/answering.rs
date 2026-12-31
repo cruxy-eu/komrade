@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use chrono::TimeDelta;
 use komrade_hq_questions::{
-    Field, Filter, ItemId, Kind, LEAVES_AFTER, Look, PartGiven, Pick, QuestionText,
+    AnswerOutcome, Field, Filter, ItemId, Kind, LEAVES_AFTER, Look, PartGiven, Pick, QuestionText,
     QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, Saying, Shown, Stands,
     fixtures, words,
 };
@@ -740,6 +740,40 @@ fn undo_is_mine_from_anywhere_for_a_moment_after_an_answer_left() {
     let events = desk.questions.handle(undo, at(left + 100));
     assert!(matches!(events[..], [QuestionsEvent::TooLate { .. }]));
 
+    desk.questions
+        .handle(QuestionsInput::TimePassed, at(left + 5_000));
+    assert_eq!(desk.questions.answers_to_take_back(), []);
+}
+
+#[test]
+fn the_parts_of_an_answer_that_was_sent_are_nothing_to_take_back_any_more() {
+    let mut desk = Desk::new(Shown::List);
+    desk.goes_to(has_several_parts, 0);
+    let here = desk.questions.selected().expect("I am at it");
+    let parts = here.question.parts().to_vec();
+    let mut now = 1_000;
+    let mut sent = None;
+    for part in &parts {
+        now += 1_000;
+        sent = desk.key("1", now);
+        if part.pick == Pick::Several {
+            sent = desk.key("enter", now);
+        }
+    }
+    assert!(sent.is_some());
+    let steps = desk.questions.answers_to_take_back();
+    assert!(steps.len() > 1, "undo goes from the answer into its parts");
+
+    let left = now + 8_000;
+    let events = desk.questions.handle(QuestionsInput::TimePassed, at(left));
+    let [QuestionsEvent::Answer { question, .. }] = &events[..] else {
+        panic!("the answer leaves: {events:?}");
+    };
+    let came = QuestionsInput::Came {
+        question: question.clone(),
+        outcome: AnswerOutcome::Sent,
+    };
+    desk.questions.handle(came, at(left));
     desk.questions
         .handle(QuestionsInput::TimePassed, at(left + 5_000));
     assert_eq!(desk.questions.answers_to_take_back(), []);

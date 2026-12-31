@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -53,9 +53,9 @@ use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, 
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use komrade_sessions_client::{
-    AgentCli, AgentToStart, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened,
-    SessionId, Sizing, StartSession, StartSessionWithAgent, TerminalEnd, TerminalOf, TerminalSize,
-    TerminalView,
+    AgentCli, AgentToStart, EndSession, EndSessionError, Lasts, OpenTerminal, OpenTerminalError,
+    Opened, SessionId, Sizing, StartSession, StartSessionWithAgent, TerminalEnd, TerminalOf,
+    TerminalSize, TerminalView,
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_start_api::{
@@ -69,11 +69,11 @@ use komrade_walkie_talkie_client::{
 };
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
-    CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FileListChange, FilesIn, ForgeItem,
-    IssueState, ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId, PaneTab,
-    PaneTree, Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
-    StartWorkspaceError, Tree, TreeChange, Workspace, WorkspaceLayout, WorkspaceLayouts,
-    Workspaces, WorkspacesOperation, WorktreeFiles,
+    CloseTab, Consent, EndWorkspaceError, EveryWorkspace, FileList, FileListChange, FilesIn,
+    ForgeItem, IssueState, ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId,
+    PaneTab, PaneTree, Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace,
+    StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace, WorkspaceLayout,
+    WorkspaceLayouts, Workspaces, WorkspacesOperation, WorktreeFiles,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -94,6 +94,25 @@ impl Proofs for NoAgentAsks {
 
     async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
         Ok(None)
+    }
+}
+
+/// No agent runs the app, which cannot be found out the first two times. It holds how often that was asked.
+#[derive(Default)]
+struct NotKnownAtFirst(AtomicUsize);
+
+impl Proofs for NotKnownAtFirst {
+    async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+        NoAgentAsks.prove(token).await
+    }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        match self.0.fetch_add(1, Ordering::SeqCst) {
+            0 | 1 => Err(NotProven::NotKnown {
+                reason: "`ps` did not answer in time".to_owned(),
+            }),
+            _ => Ok(None),
+        }
     }
 }
 
@@ -883,6 +902,8 @@ enum Did {
 #[derive(Clone)]
 struct Echoing {
     runs: Arc<AtomicBool>,
+    /// For how long it cannot be shown, for each of the next times that somebody attaches to it.
+    not_shown: Arc<Mutex<VecDeque<Lasts>>>,
     did: tokio::sync::mpsc::UnboundedSender<Did>,
 }
 
@@ -891,7 +912,19 @@ impl Echoing {
     fn start() -> (Self, tokio::sync::mpsc::UnboundedReceiver<Did>) {
         let (did, told) = tokio::sync::mpsc::unbounded_channel();
         let runs = Arc::new(AtomicBool::new(true));
-        (Self { runs, did }, told)
+        let not_shown = Arc::default();
+        (
+            Self {
+                runs,
+                not_shown,
+                did,
+            },
+            told,
+        )
+    }
+
+    fn is_not_shown(&self, for_each: impl IntoIterator<Item = Lasts>) {
+        self.not_shown.lock().unwrap().extend(for_each);
     }
 
     fn tell(&self, did: Did) {
@@ -958,6 +991,8 @@ struct Opening {
     rows: Option<MemoryRows>,
 }
 
+const TMUX_HANGS: &str = "tmux did not answer within 5 seconds";
+
 /// The session that [`Opening`] starts.
 const ANOTHER: &str = "b2c3d4e5";
 
@@ -999,6 +1034,11 @@ impl SessionsContext for Opening {
             return Err(AttachError::Ended { end });
         }
         self.session.tell(Did::Attached(view));
+        if let Some(lasts) = self.session.not_shown.lock().unwrap().pop_front() {
+            let reason = TMUX_HANGS.to_owned();
+            let end = TerminalEnd::NotShown { reason, lasts };
+            return Err(AttachError::Ended { end });
+        }
         Ok(Echo {
             session: self.session.clone(),
             drawn: Mutex::new(VecDeque::from([Output::Bytes(b"$ ".to_vec())])),
@@ -1420,9 +1460,11 @@ async fn attached(
     let mut app = App::open(socket);
     app.until(|view| view.tabs.front().is_some()).await;
     let size = resize(&mut app, 90, 30);
-    // The window attaches once the session was in front for a moment.
-    let at = app.hq.wakes_at().expect("it waits for that moment");
-    app.take(Input::TimePassed, at);
+    // The window attaches once the session was in front for a moment. The inbox waits for one of its own, so the
+    // earliest that the window waits for may not be that of the session.
+    app.hq.wakes_at().expect("it waits for that moment");
+    let after_it = chrono::Utc::now() + chrono::TimeDelta::seconds(1);
+    app.take(Input::TimePassed, after_it);
     let sizing = Sizing::Fits;
     assert_eq!(
         next(did).await,
@@ -1566,6 +1608,55 @@ async fn a_terminal_whose_stream_breaks_off_is_opened_again_as_it_was_last_drawn
     }
     app.until(shows("$", Stand::Live)).await;
     server.stop().await;
+}
+
+/// An app at a session that cannot be shown for as long as each of `not_shown` says, how the window says that it stands
+/// once that `is_over`, and how often it was attached to until then.
+async fn at_a_session_that_is_not_shown(
+    not_shown: impl IntoIterator<Item = Lasts>,
+    is_over: impl Fn(&Stand) -> bool,
+) -> (Stand, usize) {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (opened, _asked) = tokio::sync::mpsc::unbounded_channel();
+    let (session, mut did) = Echoing::start();
+    session.is_not_shown(not_shown);
+    let server = serve_a_session(&socket, FIRST_RUN, session, opened);
+    let mut app = App::open(&socket);
+    app.until(|view| view.tabs.front().is_some()).await;
+    resize(&mut app, 90, 30);
+    let at = app.hq.wakes_at().expect("it waits for a moment");
+    app.take(Input::TimePassed, at);
+
+    let stands = |view: &View| view.terminals.mine().map(|it| it.stand.clone());
+    let view = app.until(|view| stands(view).is_some_and(|it| is_over(&it)));
+    let stand = stands(&view.await).expect("it is shown");
+    let mut tries = 0;
+    while let Ok(did) = did.try_recv() {
+        tries += usize::from(matches!(did, Did::Attached(_)));
+    }
+    server.stop().await;
+    (stand, tries)
+}
+
+#[tokio::test]
+async fn a_terminal_that_cannot_be_attached_to_for_a_moment_is_tried_again_by_itself() {
+    let is_live = |stand: &Stand| *stand == Stand::Live;
+    let is_over = |stand: &Stand| matches!(stand, Stand::Ended(_));
+    let twice = [Lasts::ForNow; 2];
+    let shown = at_a_session_that_is_not_shown(twice, is_live).await;
+    assert_eq!(shown, (Stand::Live, 3));
+
+    let reason = TMUX_HANGS.to_owned();
+    let not_shown = Stand::Ended(End::NotShown { reason });
+    let has_an_end = at_a_session_that_is_not_shown([Lasts::ForNow; 100], is_over).await;
+    assert_eq!(
+        has_an_end,
+        (not_shown.clone(), 6),
+        "the first and five more"
+    );
+    let not_installed = at_a_session_that_is_not_shown([Lasts::ForGood], is_over).await;
+    assert_eq!(not_installed, (not_shown, 1), "it is said at once");
 }
 
 #[tokio::test]
@@ -1820,6 +1911,76 @@ async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_se
             "the daemon proposes the name"
         );
     }
+}
+
+/// Workspaces whose answers the app cannot read, so it does not know what came of what it asked.
+struct Unreadable {
+    changes: Publisher<TreeChange>,
+}
+
+impl FeatureServer for Unreadable {
+    type Feature = Workspaces;
+
+    async fn carry_out(&self, _: Actor, _: WorkspacesOperation) -> Reply {
+        let remove = RemoveWorkspace {
+            workspace: "platform/login".parse().unwrap(),
+            consent: Consent::default(),
+            caller: None,
+        };
+        Reply::of::<RemoveWorkspace>(Err(is_clone(&remove)))
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<Tree> {
+        panic!("the app follows no workspaces: the inbox brings what it shows");
+    }
+
+    fn publisher(&self) -> &Publisher<TreeChange> {
+        &self.changes
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+fn plane_that_nobody_can_read() -> ControlPlane {
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let changes = Publisher::new();
+    plane.mount(Unreadable { changes }).unwrap();
+    plane
+}
+
+#[tokio::test]
+async fn when_the_answer_is_lost_nobody_knows_whether_a_worktree_was_adopted() {
+    let adopting = said_of_an_adoption(plane_that_nobody_can_read()).await;
+    assert_eq!(
+        adopting.title,
+        "It is not known whether fix_retry was adopted"
+    );
+}
+
+#[tokio::test]
+async fn when_the_answer_is_lost_nobody_knows_whether_a_repository_was_added() {
+    let command = InboxCommand::AddRepository {
+        workspace: "platform/login".parse().unwrap(),
+        repository: widgets(),
+    };
+    let login = StatedRow {
+        full_title: Some("platform/login".to_owned()),
+        can_join: vec![widgets()],
+        ..row("login")
+    };
+    let lists_it = |view: &View| view.inbox.groups.iter().any(|it| it.tiles().count() > 0);
+    let adding = said_over(plane_that_nobody_can_read(), login, lists_it, |app| {
+        app.take(Input::Command(Command::Inbox(command)), nine());
+    })
+    .await;
+    assert_eq!(
+        adding.title,
+        "It is not known whether widgets was added to platform/login"
+    );
 }
 
 #[tokio::test]
@@ -2656,12 +2817,17 @@ async fn a_number_that_i_type_on_from_is_never_asked_about_and_why_words_give_no
     app.take(Input::Command(command), nine());
     app.until(|view| dialog(view).is_some()).await;
 
+    // All of it is typed before anything of it is asked, however slow this machine is.
+    let mut effects = Vec::new();
     for text in ["#1", "#12", "#123"] {
         let typed = StartCommand::Type {
             field: Field::StartFrom,
             text: text.to_owned(),
         };
-        app.take(Input::Command(Command::Start(typed)), nine());
+        effects.extend(app.hq.handle(Input::Command(Command::Start(typed)), nine()));
+    }
+    for effect in effects {
+        app.effects.run(effect);
     }
     let is_answered = |view: &View| {
         let line = dialog(view).and_then(|it| it.results.lines.first());
@@ -3288,6 +3454,41 @@ async fn next_input(inputs: &mut UnboundedReceiver<Arrived>) -> Input {
     }
 }
 
+#[tokio::test]
+async fn a_change_is_asked_for_again_until_the_daemon_knows_who_asks() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one")]));
+    let feed = MemoryFeed::new(forge(), [pull_request()]);
+    let review = review_over(FIRST_RUN, &rows, &feed, &MemoryClones::default());
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.prove_with(NotKnownAtFirst::default());
+    plane.mount(review.clone()).unwrap();
+    plane.mount_subject(review.inboxes()).unwrap();
+    plane.mount_subject(review).unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let (effects, mut inputs) = follow::start(at_once(&socket)).unwrap();
+
+    effects.run(Effect::LookAt {
+        changes: vec![ChangeRef {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+        }],
+        unread: UnreadCounts::default(),
+    });
+
+    for _ in 0..2 {
+        let said = next_input(&mut inputs).await;
+        let Input::ChangeRefused { refusal, .. } = said else {
+            panic!("the daemon does not know who asks: {said:?}");
+        };
+        assert_eq!(refusal, Refusal::Closed, "it is tried again");
+    }
+    let said = next_input(&mut inputs).await;
+    assert!(matches!(said, Input::Change { .. }), "{said:?}");
+    server.stop().await;
+}
+
 /// The app would try again after a millisecond.
 async fn is_not_opened_again(inputs: &mut UnboundedReceiver<Arrived>) {
     let again = tokio::time::timeout(Duration::from_millis(200), inputs.next()).await;
@@ -3330,6 +3531,77 @@ async fn an_open_stream_that_says_too_much_is_said_and_not_opened_again() {
         is_not_opened_again(&mut inputs).await;
     }
     daemon.server.stop().await;
+}
+
+/// Has `server` stop once the stream of `effect` opened, and checks when that is said to have ended.
+async fn ends_after_the_first_wait(server: ControlServer, socket: &Path, effect: Effect) {
+    let first_wait = Duration::from_millis(300);
+    let configuration = FollowConfiguration {
+        first_wait,
+        ..at_once(socket)
+    };
+    let (effects, mut inputs) = follow::start(configuration).unwrap();
+    effects.run(effect.clone());
+    let mut next = async || {
+        let arrived = tokio::time::timeout(PATIENCE, inputs.next()).await;
+        let arrived = arrived.expect("in time").expect("the tasks run");
+        match arrived.input {
+            Input::With { said, .. } => (*said, arrived.at),
+            said => (said, arrived.at),
+        }
+    };
+    let (first, opened) = next().await;
+    let is_open = matches!(
+        first,
+        Input::Review(_) | Input::Fleet(_) | Input::Layouts(_) | Input::Change { .. }
+    );
+    assert!(is_open, "{first:?}");
+    server.stop().await;
+    let ended = loop {
+        let (said, at) = next().await;
+        if let Input::StreamEnded
+        | Input::FleetEnded
+        | Input::LayoutsEnded
+        | Input::ChangeEnded { .. } = said
+        {
+            break at;
+        }
+    };
+    let after = (ended - opened).to_std().unwrap();
+    assert!(after >= first_wait, "{after:?}: {effect:?}");
+}
+
+/// The window opens one that ended again at once, and a daemon that stops brings each its whole state before it ends it.
+#[tokio::test]
+async fn a_stream_that_ends_as_soon_as_it_is_open_is_not_opened_over_and_over() {
+    let [inbox, fleet, layouts, _] = streams();
+    for effect in [inbox, fleet, layouts] {
+        let daemon = Talking::start();
+        ends_after_the_first_wait(daemon.server, &daemon.socket, effect).await;
+    }
+}
+
+#[tokio::test]
+async fn the_stream_of_a_change_that_ends_as_soon_as_it_is_open_is_not_opened_over_and_over() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one")]));
+    let feed = MemoryFeed::new(forge(), [pull_request()]);
+    let clones = MemoryClones::new([held_head()]);
+    let server = serve_with_clones(&socket, FIRST_RUN, &rows, &feed, &clones);
+    // Once it is on the screen, review knows it.
+    let mut app = App::open(&socket);
+    app.until(|view| matches!(view.change, ChangeView::Files(_)))
+        .await;
+
+    let looks = Effect::LookAt {
+        changes: vec![ChangeRef {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+        }],
+        unread: UnreadCounts::default(),
+    };
+    ends_after_the_first_wait(server, &socket, looks).await;
 }
 
 /// An app whose inbox said too much, and would say little now.

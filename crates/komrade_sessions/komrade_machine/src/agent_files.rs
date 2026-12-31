@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write as _};
+use std::os::fd::AsFd as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -47,6 +48,17 @@ impl AgentRuns {
     /// Hands this to another process, as its standard input. The agent runs until that process is gone.
     pub fn into_input(mut self) -> Stdio {
         self.lock.take().map_or_else(Stdio::null, Stdio::from)
+    }
+
+    /// What another process [handed](Self::into_input) to this one. The agent runs until this is dropped.
+    pub fn from_input() -> Self {
+        let input = std::io::stdin().as_fd().try_clone_to_owned();
+        let input = input.inspect_err(|error| {
+            tracing::warn!(%error, "the agent counts as running until this process is gone");
+        });
+        Self {
+            lock: input.ok().map(File::from),
+        }
     }
 }
 
@@ -632,6 +644,7 @@ fn on_from(on: WrittenOn) -> BlockedOn {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
+    use std::time::{Duration, Instant};
 
     use komrade_agents::{AgentEvent, Speaker};
 
@@ -681,7 +694,12 @@ mod tests {
 
         other.kill().unwrap();
         other.wait().unwrap();
-        assert_eq!(files.is_running(&id()), Ok(false));
+        // A process that another test starts holds whatever is open here, until it runs its own program.
+        let in_time = Instant::now() + Duration::from_secs(20);
+        while files.is_running(&id()).unwrap() {
+            assert!(Instant::now() < in_time, "nobody holds it any more");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

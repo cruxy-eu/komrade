@@ -10,7 +10,7 @@ use exn::Exn;
 use futures::channel::mpsc as to_the_window;
 use komrade_hq_terminal::{AttachId, End, Size, SizeWeight, StreamSaid, TerminalInput, WhenDown};
 use komrade_sessions_client::{
-    Received, SessionId, SessionsClient, Sizing, StartTerminal, StartTerminalError,
+    Lasts, Received, SessionId, SessionsClient, Sizing, StartTerminal, StartTerminalError,
     SubjectStreamError, TerminalEnd, TerminalReader, TerminalSize, TerminalView, TerminalWriter,
 };
 use tokio::sync::{Semaphore, mpsc as from_the_window};
@@ -141,6 +141,18 @@ enum Over {
     LetGo,
 }
 
+/// A stream that is open, with the first that it brought.
+type Opened = (TerminalReader, TerminalWriter, Received<TerminalEnd>);
+
+/// Why there is no stream yet.
+enum NotOpened {
+    /// The daemon could not attach to the terminal just now, which passes by itself.
+    ForNow {
+        reason: String,
+    },
+    Ended(End),
+}
+
 /// How long to wait before a stream that broke off is opened again. Each attach runs the hooks that I gave tmux, so the
 /// wait grows while the streams do not stay open.
 struct Reopening {
@@ -196,10 +208,7 @@ impl Following {
             };
             let (reader, writer, first) = match opened {
                 Ok(opened) => opened,
-                Err(error) => {
-                    tracing::info!(session = %self.session, "a terminal is not followed: {error:?}");
-                    return self.say(StreamSaid::Ended(why_not(&error)));
-                }
+                Err(end) => return self.say(StreamSaid::Ended(end)),
             };
             // What I typed while nothing was open went nowhere, and is not typed now.
             while let Ok(asked) = asked.try_recv() {
@@ -259,13 +268,50 @@ impl Following {
         }
     }
 
-    /// Opens the stream, trying until it brings its first bytes or its end: a daemon that takes the stream and says
-    /// nothing has not opened it.
-    async fn open(
-        &self,
-        view: TerminalView,
-    ) -> exn::Result<(TerminalReader, TerminalWriter, Received<TerminalEnd>), SubjectStreamError>
-    {
+    /// Opens the stream. While the terminal cannot be shown for now it tries again, as often as the configuration says.
+    async fn open(&self, view: TerminalView) -> Result<Opened, End> {
+        let opened = (|| self.attaches(view))
+            .retry(self.configuration.waits_to_attach())
+            .when(|not_opened: &NotOpened| match not_opened {
+                NotOpened::ForNow { .. } => true,
+                NotOpened::Ended(_) => false,
+            })
+            .notify(|not_opened: &NotOpened, _| match not_opened {
+                NotOpened::ForNow { reason } => {
+                    tracing::debug!(session = %self.session, "a terminal is not shown: {reason}");
+                    let reason = reason.clone();
+                    self.say(StreamSaid::Lost { reason });
+                }
+                NotOpened::Ended(_) => {}
+            })
+            .await;
+        opened.map_err(|not_opened| match not_opened {
+            NotOpened::ForNow { reason } => End::NotShown { reason },
+            NotOpened::Ended(end) => end,
+        })
+    }
+
+    async fn attaches(&self, view: TerminalView) -> Result<Opened, NotOpened> {
+        match self.reach(view).await {
+            Ok((
+                _,
+                _,
+                Received::Ended(TerminalEnd::NotShown {
+                    reason,
+                    lasts: Lasts::ForNow,
+                }),
+            )) => Err(NotOpened::ForNow { reason }),
+            Ok(opened) => Ok(opened),
+            Err(error) => {
+                tracing::info!(session = %self.session, "a terminal is not followed: {error:?}");
+                Err(NotOpened::Ended(why_not(&error)))
+            }
+        }
+    }
+
+    /// Tries until the stream brings its first bytes or its end: a daemon that takes the stream and says nothing has not
+    /// opened it.
+    async fn reach(&self, view: TerminalView) -> exn::Result<Opened, SubjectStreamError> {
         (|| async {
             let id = self.session.clone();
             let (mut reader, writer) = self.sessions.follow_terminal(id, view).await?;
@@ -404,9 +450,9 @@ fn is_tried_again(error: &SubjectStreamError) -> bool {
     match error {
         SubjectStreamError::Unreachable
         | SubjectStreamError::Stopped
+        | SubjectStreamError::NotProven
         | SubjectStreamError::Closed { .. } => true,
         SubjectStreamError::NotKnown
-        | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::NotServed { .. }
         | SubjectStreamError::TooLarge
@@ -448,13 +494,21 @@ fn ended(end: TerminalEnd) -> End {
     match end {
         TerminalEnd::SessionEnded => End::SessionEnded,
         TerminalEnd::Detached => End::Detached,
-        TerminalEnd::NotShown { reason } => End::NotShown { reason },
+        // How long it lasts counts only until the terminal is shown, in `attaches`. One that broke off later waits for me.
+        TerminalEnd::NotShown { reason, lasts: _ } => End::NotShown { reason },
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_terminal_is_tried_again_when_the_daemon_does_not_know_who_asks_and_not_when_it_is_for_others()
+     {
+        assert!(is_tried_again(&SubjectStreamError::NotProven));
+        assert!(!is_tried_again(&SubjectStreamError::NotAllowed));
+    }
 
     #[test]
     fn of_the_sizes_that_wait_after_each_other_the_last_one_counts_and_what_i_typed_keeps_its_place()

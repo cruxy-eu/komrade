@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{TimeDelta, Utc};
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
     FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
@@ -41,10 +41,10 @@ use komrade_kernel::{MailMark, SessionAddress, SessionId};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
     DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, KnownWake, Loaded,
-    LoadedMailbox, LoadedMessage, LooksAgain, MailBook, MailConfig, MailOf, MailStore,
-    MailStoreError, MailStores, Output, Reference, Request, Resting, Rests, SendError, SendMessage,
-    Sent, Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake,
-    WalkieTalkie, WalkieTalkieEvent, Wanted, Writer,
+    LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
+    MailStores, NotWoken, Output, Reference, Request, Resting, Rests, SendError, SendMessage, Sent,
+    Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
+    WalkieTalkieEvent, Wanted, WhoLooks, Writer,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
@@ -91,7 +91,7 @@ pub struct WalkieTalkieServer<A> {
     listened_to: ListenedTo,
     addresses: Arc<A>,
     /// Who of those who wait for mail has to look again. It ends with the task.
-    news: broadcast::Receiver<LooksAgain>,
+    news: broadcast::Receiver<WhoLooks>,
     waits_within: Duration,
     run: RunId,
 }
@@ -120,7 +120,7 @@ enum Paused {
 }
 
 /// Pauses until there is `news` for `who`, or until the time is `over`.
-async fn pause(news: &mut broadcast::Receiver<LooksAgain>, who: &Writer, over: Instant) -> Paused {
+async fn pause(news: &mut broadcast::Receiver<WhoLooks>, who: &Writer, over: Instant) -> Paused {
     loop {
         match tokio::time::timeout_at(over, news.recv()).await {
             Ok(Ok(looks)) if !looks.holds(who) => {}
@@ -129,15 +129,6 @@ async fn pause(news: &mut broadcast::Receiver<LooksAgain>, who: &Writer, over: I
             Err(_) => return Paused::TimeIsOver,
         }
     }
-}
-
-/// The agents that could not be woken for their mail.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct NotWoken {
-    /// Each with since when.
-    pub all: Vec<(Resting, DateTime<Utc>)>,
-    /// The sessions whose mail could not be read.
-    pub not_known: BTreeSet<SessionId>,
 }
 
 /// A session that asks for its own mail, which its token proved.
@@ -285,22 +276,14 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         let Answer::CannotBeWoken(cannot_be) = answered.await.ok()? else {
             return None;
         };
-        let mut not_woken = NotWoken::default();
-        for (agent, since) in cannot_be {
-            let actor = komrade_walkie_talkie::Actor::Session {
-                id: agent.session.clone(),
-                address: Some(agent.address.clone()),
-            };
-            let answer = self.ask(actor, Request::IsWorthATurn).await?;
-            match answer {
-                Answer::IsWorthATurn(Ok(true)) => not_woken.all.push((agent, since)),
-                Answer::IsWorthATurn(Ok(false)) => {}
-                _ => {
-                    not_woken.not_known.insert(agent.session);
-                }
-            }
+        if cannot_be.is_empty() {
+            return Some(NotWoken::default());
         }
-        Some(not_woken)
+        let request = Request::WhoIsNotWoken { silent: cannot_be };
+        match self.ask(komrade_walkie_talkie::Actor::Me, request).await? {
+            Answer::NotWoken(not_woken) => Some(not_woken),
+            _ => None,
+        }
     }
 
     /// The session `id` ended, and its record is gone.
@@ -673,7 +656,7 @@ struct Task<C, A> {
     context: Arc<C>,
     addresses: Arc<A>,
     emitted: mpsc::UnboundedSender<WalkieTalkieEvent>,
-    tells: broadcast::Sender<LooksAgain>,
+    tells: broadcast::Sender<WhoLooks>,
     publisher: Arc<Publisher<MyMailChange>>,
     is_followed: Arc<AtomicBool>,
     heard: SubjectPublisher<Messages>,
@@ -757,8 +740,8 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
             }
             Message::Snapshot(wanted) => self.look(Some(wanted)),
             Message::Look => self.look(None),
-            Message::AddressesChanged => self.other_addresses(Input::AddressesChanged),
-            Message::SessionEnded(session) => self.other_addresses(Input::SessionEnded { session }),
+            Message::AddressesChanged => self.handle(Input::AddressesChanged),
+            Message::SessionEnded(session) => self.handle(Input::SessionEnded { session }),
         }
     }
 
@@ -771,14 +754,6 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
         let left: Vec<_> = left.map(|(&ticket, _)| ticket).collect();
         for ticket in left {
             self.handle(Input::AskerLeft { ticket });
-        }
-    }
-
-    /// Who reads what may be another one, as `input` says.
-    fn other_addresses(&mut self, input: Input) {
-        self.handle(input);
-        if self.is_followed.load(Ordering::SeqCst) {
-            self.look(None);
         }
     }
 

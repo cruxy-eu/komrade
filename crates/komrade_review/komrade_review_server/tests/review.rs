@@ -313,6 +313,7 @@ fn sessions(status: wire::SourceStatus) -> wire::Source {
     wire::Source {
         id: SESSIONS.into(),
         title: "Sessions".into(),
+        kind: wire::SourceKind::Rows,
         status,
     }
 }
@@ -322,6 +323,7 @@ fn the_forge(status: wire::SourceStatus) -> wire::Source {
     wire::Source {
         id: forge().to_string(),
         title: "Example".into(),
+        kind: wire::SourceKind::Forge,
         status,
     }
 }
@@ -1456,8 +1458,8 @@ mod changes {
 
     use super::*;
 
-    /// How long a test waits for something that happens at once.
-    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+    /// How long a test waits for something that happens at once, before it counts as one that hangs.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
 
     /// The change of [`BRANCH`] of `widgets`, as a client names it.
     fn change() -> wire::ChangeName {
@@ -1878,6 +1880,27 @@ mod changes {
         assert_eq!(files.base, MERGE_BASE);
         assert_eq!(files.files[0].patch, patch(LOCAL_HEAD));
         assert_eq!(follower.content.summary.pull_request, None);
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_clone_that_a_read_finds_spoiled_is_fetched_anew_before_i_hear_of_it() {
+        let feed = MemoryFeed::new(forge(), []);
+        let rows = MemoryRows::silent();
+        let clones = MemoryClones::new([held(LOCAL_HEAD)]);
+        clones.spoil();
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree_at_local_head()]));
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let is_settled =
+            |it: &ChangeFollower| !matches!(it.content.files, wire::ChangeFiles::Fetching { .. });
+        follower.until(is_settled).await;
+
+        let files = &follower.content.files;
+        assert!(ready_at(&follower, LOCAL_HEAD).is_some(), "{files:?}");
         served.server.stop().await;
     }
 

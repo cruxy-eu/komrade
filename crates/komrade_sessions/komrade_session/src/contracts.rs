@@ -282,8 +282,12 @@ pub enum StartTerminalError {
 pub enum AttachTerminalError {
     #[error("no terminal is called `{name}`")]
     NotThere { name: TerminalName },
+    /// It may pass by itself, as when what runs the terminals does not answer in time.
     #[error("the terminal `{name}` could not be attached to: {reason}")]
     NotAttached { name: TerminalName, reason: String },
+    /// Nothing on this machine runs terminals, so there is no use in another try.
+    #[error("the terminal `{name}` could not be attached to: {reason}")]
+    NoRuntime { name: TerminalName, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

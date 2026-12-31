@@ -12,13 +12,14 @@ use komrade_walkie_talkie::{
     CheckedMail, Delivery, DeliveryError, DeliveryPrinted, Ended, Filed, HandedMail, HearError,
     HearMail, HeardMail, Input, Kind, KnownMail, KnownProject, KnownWake, KnownWorkspace,
     KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
-    LoadedMessage, LooksAgain, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError,
-    MarkRead, MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
+    LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError, MarkRead,
+    MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
     ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Rests,
     Scope, SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Takes,
-    Then, Ticket, ToSend, Turn, WaitToWake, Wake, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
-    Writer,
+    Then, Ticket, ToSend, Turn, WaitToWake, Wake, WalkieTalkie, WalkieTalkieEvent, Wanted,
+    WhoLooks, Whose, Writer,
 };
+use komrade_walkie_talkie::{NotWoken, Silent};
 
 pub const API: &str = "claude@kp/0.19/api";
 pub const MAIN: &str = "claude@kp/0.19/main";
@@ -253,7 +254,7 @@ impl Mail {
                     }),
                 },
                 Output::LookAgain { who } => {
-                    let LooksAgain::These(who) = who else {
+                    let WhoLooks::These(who) = who else {
                         panic!("not everybody has to look for one message");
                     };
                     self.look_again.push(who);
@@ -381,10 +382,10 @@ impl Mail {
         }
     }
 
-    /// Whether mail that is worth a turn waits for `actor`.
-    pub async fn is_worth_a_turn(&mut self, actor: Actor) -> bool {
-        match self.ask(actor, Request::IsWorthATurn).await {
-            Answer::IsWorthATurn(is_worth_it) => is_worth_it.unwrap(),
+    /// For which of the `silent` agents mail waits that is worth a turn.
+    pub async fn who_is_not_woken(&mut self, silent: Vec<Silent>) -> NotWoken {
+        match self.ask(Actor::Me, Request::WhoIsNotWoken { silent }).await {
+            Answer::NotWoken(not_woken) => not_woken,
             other => panic!("{other:?}"),
         }
     }

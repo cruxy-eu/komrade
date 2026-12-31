@@ -278,7 +278,8 @@ async fn become_agent(
         asks,
         ..reports.clone()
     };
-    reports.send(session.clone(), started).await;
+    // What still writes it ends as this becomes the agent, whose first hook then says that it started.
+    let _ = reports.send_start_or_end(session.clone(), started).await;
     let mut watch = Command::new(&komrade);
     prove_with(&mut watch, proof.as_ref());
     let watch = watch
@@ -486,8 +487,11 @@ fn not_watched() -> CmdError {
     CmdError::failed("Nothing would say when the agent exits, so it was not started")
 }
 
+/// How long what watched an agent stays for a slow disk to take that the agent exited. Nobody waits for it.
+const KEPT_WITHIN: Duration = Duration::from_secs(60);
+
 /// Waits until the agent exited, and says so. Its standard input is the lock that says that the agent runs, which it
-/// holds for as long as it is there.
+/// holds until it said so.
 ///
 /// As a child of the agent it only starts itself again and leaves. The second one is a child of the system, which clears
 /// it away when it exits: the agent would not, since it does not know that it has a child.
@@ -499,6 +503,7 @@ pub async fn agent_watch(args: AgentWatchArgs) -> Result<(), CmdError> {
         again.spawn().or_raise(not_watched)?;
         return Ok(());
     }
+    let runs = AgentRuns::from_input();
     // It leaves the terminal, so closing that is neither held up by it nor its end.
     let _ = setsid();
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
@@ -514,7 +519,14 @@ pub async fn agent_watch(args: AgentWatchArgs) -> Result<(), CmdError> {
         wants: None,
         event: AgentEvent::Ended,
     };
-    reports.send(SessionId::from(args.session), ended).await;
+    let writing = reports
+        .send_start_or_end(SessionId::from(args.session), ended)
+        .await;
+    // Another agent may start here now, however slow the disk is: what is written of this one changes nothing of that.
+    drop(runs);
+    if let Some(writing) = writing {
+        let _ = tokio::time::timeout(KEPT_WITHIN, writing).await;
+    }
     // The end of `main` would wait for a disk that does not answer.
     std::process::exit(0)
 }

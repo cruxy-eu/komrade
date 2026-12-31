@@ -166,7 +166,7 @@ pub struct WorkspaceRepository {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unfinished {
     pub work: UnfinishedWork,
-    /// Why the last try did not finish it. The next start of the daemon tries it once more.
+    /// Why the last try did not finish it. The daemon tries it once more by itself, at the latest at its next start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

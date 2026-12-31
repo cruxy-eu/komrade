@@ -29,7 +29,7 @@ use crate::requests::{
     ReadError, Reference, Request, SendError, Sent,
 };
 use crate::scope::{Filed, Scope};
-use crate::waking::{Resting, Rests, WaitToWake, Waiter, Wake};
+use crate::waking::{NotWoken, Resting, Rests, WaitToWake, Waiter, Wake};
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_replies};
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
@@ -41,8 +41,8 @@ use sending::{
     Replying, Sending, Unsent, Writes, begin_send, refused, reply_in, send_new, sent_before, writer,
 };
 use waiting::LookedAt;
-pub use waiting::LooksAgain;
-use waking::{Sleeps, Waking, begin_waking, begin_whether_it_is_worth_a_turn, weighed};
+pub use waiting::WhoLooks;
+use waking::{Sleeps, Waking, Weighing, begin_waking, begin_who_is_not_woken};
 
 /// How much there may be of what. I am held by none of the counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,8 +118,8 @@ pub enum Input {
     },
     /// Whoever asked with `ticket` left, and nobody hears the answer.
     ///
-    /// A [`Request::Wake`] is answered with [`Wake::NotYet`] then, and counts for nothing: the agent does not hear of it.
-    /// Every other one is carried out all the same.
+    /// A [`Request::Wake`] is answered with [`Wake::NotYet`] then, and counts for nothing: the agent does not hear of it. A
+    /// [`Request::WhoIsNotWoken`] is answered with nobody. Every other one is carried out all the same.
     AskerLeft { ticket: Ticket },
     /// Somebody waits to wake the agent of `session`, which `rests` or not. Answered with [`Answer::KnownWake`].
     ///
@@ -173,7 +173,7 @@ pub enum Output {
     /// Those of `who` that wait look again, and nobody else has to: for mail, or to wake an agent. A message that they
     /// look for may be there although its save failed.
     LookAgain {
-        who: LooksAgain,
+        who: WhoLooks,
     },
     /// What [`Request::Mine`] is answered may be another one now.
     MyMailChanged,
@@ -326,9 +326,7 @@ enum Stage {
     ToLook {
         by: Writer,
     },
-    ToWeigh {
-        by: Writer,
-    },
+    ToWeigh(Weighing),
     ToLookForReplies {
         message: MessageId,
         by: Writer,
@@ -483,7 +481,7 @@ impl WalkieTalkie {
                 outputs.push(Output::Answer { ticket, answer });
             }
             Input::AgentChanged { session } => outputs.push(Output::LookAgain {
-                who: LooksAgain::These(vec![Writer::Session { id: session }]),
+                who: WhoLooks::These(vec![Writer::Session { id: session }]),
             }),
             Input::SessionEnded { session } => {
                 self.given.remove(&session);
@@ -491,9 +489,9 @@ impl WalkieTalkie {
                 self.heard.remove(&session);
                 self.cannot_be_woken.remove(&session);
                 self.sends.remove(&session);
-                outputs.push(self.other_addresses());
+                outputs.extend(self.other_addresses());
             }
-            Input::AddressesChanged => outputs.push(self.other_addresses()),
+            Input::AddressesChanged => outputs.extend(self.other_addresses()),
         }
         while self.doing.is_none()
             && let Some(asked) = self.waiting.pop_front()
@@ -506,17 +504,27 @@ impl WalkieTalkie {
     }
 
     fn asker_left(&mut self, ticket: Ticket, outputs: &mut Vec<Output>) {
-        let is_its_wake =
-            |it: &Asked| it.ticket == ticket && matches!(it.request, Request::Wake { .. });
-        let waiting = self.waiting.iter().position(is_its_wake);
-        let waited = waiting.and_then(|at| self.waiting.remove(at));
-        let was_looking = self
-            .doing
-            .take_if(|(doing, stage)| *doing == ticket && matches!(**stage, Stage::ToWake(_)));
-        if waited.is_some() || was_looking.is_some() {
-            let answer = Answer::Woken(Ok(Wake::NotYet));
-            outputs.push(Output::Answer { ticket, answer });
-        }
+        let woken = || Answer::Woken(Ok(Wake::NotYet));
+        let nobody = || Answer::NotWoken(NotWoken::default());
+        let mut asked = self.waiting.iter().enumerate();
+        let waited = asked.find_map(|(at, it)| match it.request {
+            Request::Wake { .. } if it.ticket == ticket => Some((at, woken())),
+            Request::WhoIsNotWoken { .. } if it.ticket == ticket => Some((at, nobody())),
+            _ => None,
+        });
+        let looking = self.doing.take_if(|(doing, stage)| {
+            *doing == ticket && matches!(**stage, Stage::ToWake(_) | Stage::ToWeigh(_))
+        });
+        let answer = match (waited, looking.map(|(_, stage)| *stage)) {
+            (Some((at, answer)), _) => {
+                self.waiting.remove(at);
+                Some(answer)
+            }
+            (None, Some(Stage::ToWeigh(_))) => Some(nobody()),
+            (None, Some(_)) => Some(woken()),
+            (None, None) => None,
+        };
+        outputs.extend(answer.map(|answer| Output::Answer { ticket, answer }));
     }
 
     /// What the request of `ticket` waits for, when it is the one that is carried out.
@@ -589,7 +597,7 @@ impl WalkieTalkie {
                 self.looks_at(&actor, &addresses);
                 begin_waking(actor, addresses, wait, as_of)
             }
-            Request::IsWorthATurn => begin_whether_it_is_worth_a_turn(&actor, addresses),
+            Request::WhoIsNotWoken { silent } => begin_who_is_not_woken(silent, &addresses),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
             Request::Hear(hear) => self.begin_hear(actor, addresses, hear),
@@ -639,7 +647,9 @@ impl WalkieTalkie {
             (Stage::ToWake(waking), Loaded::Mailboxes(mailboxes)) => {
                 self.wake(waking, mailboxes, now)
             }
-            (Stage::ToWeigh { by }, Loaded::Mailboxes(mailboxes)) => weighed(&by, mailboxes),
+            (Stage::ToWeigh(weighing), Loaded::Mailboxes(mailboxes)) => {
+                Step::done(Answer::NotWoken(self.weighed(weighing, &mailboxes)))
+            }
             (Stage::ToLook { by }, Loaded::Mailboxes(mailboxes)) => {
                 let given = match &by {
                     Writer::Me => None,
@@ -716,7 +726,7 @@ impl WalkieTalkie {
         let mine = stage.mine();
         let look_again = if let Stage::KeepSent { filed, .. } = &stage {
             let [_, to] = &filed.ends;
-            let who = LooksAgain::These(self.who_reads(to));
+            let who = WhoLooks::These(self.who_reads(to));
             Some(Output::LookAgain { who })
         } else {
             None
@@ -824,7 +834,7 @@ impl Stage {
             | Self::ToCheck(_)
             | Self::ToHandOverReplies { .. }
             | Self::ToLook { .. }
-            | Self::ToWeigh { .. }
+            | Self::ToWeigh(_)
             | Self::ToLookForReplies { .. }
             | Self::ToHandOver { .. }
             | Self::ToDeliver(_)
@@ -889,7 +899,7 @@ impl Stage {
             Self::ToLook { .. } | Self::ToLookForReplies { .. } => {
                 Answer::LookedFor(Err(not_checked(reason)))
             }
-            Self::ToWeigh { .. } => Answer::IsWorthATurn(Err(not_checked(reason))),
+            Self::ToWeigh(weighing) => Answer::NotWoken(weighing.not_read()),
             Self::ToList(_) | Self::List { .. } => {
                 Answer::Listed(Err(ListError::NotRead { reason }))
             }

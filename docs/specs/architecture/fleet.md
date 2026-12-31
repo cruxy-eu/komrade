@@ -40,6 +40,9 @@ A daemon runs as its own user, like tmux, and never as `root`.
 There is one per machine and per user, so two users on one machine run two daemons.
 `komrade daemon install` runs it as a launchd agent or a systemd user unit.
 Stopping, restarting or removing the service ends the daemon alone: the tmux server and its terminals go on, on Linux by `KillMode=process`.
+A service whose daemon ends is started again after five seconds, on and on, so a daemon whose disk is away for a while comes back by itself.
+Only one whose archive a later komrade wrote ends for good on Linux, by an exit code of its own, 65: it would end in the same way each time.
+launchd knows no such code, and starts it again all the same.
 A stop has one end for all that it still waits for, 17 seconds after the daemon was told to: launchd kills a service that takes 20.
 
 On Linux, systemd ends the services of a user after the last logout, with the terminals that the daemon opened, and starts them at the next login.
@@ -135,6 +138,8 @@ A session is a tmux session with my shell, in the directory of its [place](../do
   Today it says its directory and that komrade started it, and once it was renamed also the ID of its session.
   Its name is only what it is listed as.
   This replaces `@komrade_worktree`, which named a directory.
+- **A directory and a name reach tmux as they are**, also with a `#` in them, which tmux reads as the beginning of a format there.
+  komrade escapes it at the one place where such a value becomes an argument.
 - **The session keeps running while I am elsewhere**, detached or disconnected, and with no daemon running.
   Killing that tmux session, or the tmux server, ends it.
 - **tmux has ten seconds to answer a command**, but for one that waits for me: a question in a popup, and a terminal that I attached to.
@@ -385,6 +390,7 @@ Each daemon keeps a trust list and rejects unknown keys at connection time.
 What is built, pairing by ticket:
 
 1. `komrade machine pair` on the new machine prints a short-lived, single-use ticket containing its machine ID, its relay URL and a pairing secret.
+   It lasts ten minutes, also when the machine sleeps meanwhile.
 2. `komrade machine add <name> <ticket>` on another machine connects and proves the secret.
    The new machine then lets the adding machine in, and knows it under its host name (`inbound` in its `machines.toml`).
    The adding machine knows the new machine under `<name>` as one it reaches (`outbound`), and does not let it in.

@@ -2,11 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_hq_shell::{Group, Kind, Offer, Symbol, Then, Toast, ToastSubject};
+use komrade_hq_shell::{Failure, Group, Kind, Offer, Symbol, Then, Timestamp, Toast, ToastSubject};
 use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_review_api::{Inbox, Row};
 
 use crate::arrange::{self, Attached};
+use crate::homes::{NotKnown, Settling};
 use crate::state::{InboxCommand, InboxState};
 use crate::tiles;
 use crate::words;
@@ -16,8 +17,10 @@ use crate::words;
 pub enum AdditionOutcome {
     /// Its worktree is there.
     Added,
-    /// It is not. `reason` is why, in the words of the daemon, or why the daemon did not say.
+    /// It is not. `reason` is why, in the words of the daemon, or why the daemon was not asked.
     Refused { reason: String },
+    /// No answer came, so it may be there, or come still.
+    NotKnown { reason: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,8 +37,10 @@ type Asked = (WorkspaceAddress, Repository);
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Additions {
     asked: BTreeMap<Asked, Progress>,
-    /// Those whose refusal is said in a toast.
+    /// Those of which a toast says that they were not added, or that nobody knows.
     refused: BTreeSet<Asked>,
+    /// Those of `refused` that nobody knows of.
+    not_known: NotKnown<Asked>,
 }
 
 fn subject((workspace, repository): &Asked) -> ToastSubject {
@@ -50,6 +55,7 @@ impl Additions {
         repository: Repository,
     ) -> Option<ToastSubject> {
         let asked = (workspace, repository);
+        self.not_known.forget(&asked);
         let over = self.refused.remove(&asked).then(|| subject(&asked));
         self.asked.insert(asked, Progress::Running);
         over
@@ -64,29 +70,32 @@ impl Additions {
     ) -> Option<Toast> {
         let asked = (workspace, repository);
         let progress = self.asked.get_mut(&asked)?;
-        match outcome {
+        let failure = match outcome {
             AdditionOutcome::Added => {
                 *progress = Progress::Added;
-                None
+                return None;
             }
-            AdditionOutcome::Refused { reason } => {
-                self.asked.remove(&asked);
-                let (workspace, repository) = &asked;
-                let toast = words::not_added_because(
-                    subject(&asked),
-                    repository.name(),
-                    &workspace.to_string(),
-                    &reason,
-                );
-                self.refused.insert(asked);
-                Some(toast)
+            AdditionOutcome::Refused { reason } => Failure::NotDone { reason },
+            AdditionOutcome::NotKnown { reason } => {
+                self.not_known.insert(asked.clone());
+                Failure::NotKnown { reason }
             }
-        }
+        };
+        self.asked.remove(&asked);
+        let (workspace, repository) = &asked;
+        let toast = words::was_not_added(subject(&asked), repository.name(), workspace, failure);
+        self.refused.insert(asked);
+        Some(toast)
     }
 
     /// Lets go of what `inbox` settles, and returns the refusals that are over: the daemon may have made after all what
-    /// it could not, and I may have added it on the command line.
-    pub(crate) fn settle(&mut self, inbox: &Inbox) -> Vec<ToastSubject> {
+    /// it could not, and I may have added it on the command line. That nobody knows is over with the workspace too.
+    pub(crate) fn settle(
+        &mut self,
+        inbox: &Inbox,
+        settling: &Settling,
+        now: Timestamp,
+    ) -> Vec<ToastSubject> {
         if self.asked.is_empty() && self.refused.is_empty() {
             return Vec::new();
         }
@@ -101,8 +110,19 @@ impl Additions {
                 own.is_some_and(|own| own.badges.is_empty()) && !row.can_join.contains(repository)
             })
         };
-        let over = self.refused.extract_if(.., |asked| is_there(asked));
-        over.map(|asked| subject(&asked)).collect()
+        let has_a_row = |(workspace, _): &Asked| row_of(inbox, workspace).is_some();
+        let gone = self.not_known.follow(has_a_row, settling, now);
+        let is_over = |asked: &Asked| is_there(asked) || gone.contains(asked);
+        let over: Vec<_> = self.refused.extract_if(.., |it| is_over(it)).collect();
+        for asked in &over {
+            self.not_known.forget(asked);
+        }
+        over.iter().map(subject).collect()
+    }
+
+    /// When the first of those that nobody knows of is gone with its workspace.
+    pub(crate) fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
+        self.not_known.wakes_at(settling)
     }
 
     pub(crate) fn is_running(&self, workspace: &WorkspaceAddress, repository: &Repository) -> bool {

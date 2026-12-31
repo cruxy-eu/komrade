@@ -48,7 +48,7 @@ use crate::pull_request::{
 };
 use crate::request::{Answer, RefreshError, Request, Ticket};
 use crate::review_log::{Caller, Places, ReviewLog, ReviewLogError};
-use crate::source::{Source, SourceStatus};
+use crate::source::{Source, SourceKind, SourceStatus};
 use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::{
     BranchName, CommitId, DiffState, ForgeHost, PullRequestNumber, SourceId, Timestamp,
@@ -2789,6 +2789,7 @@ impl Review {
         Source {
             id: SourceId::new(host.as_str()),
             title: self.config.forges.get(host).cloned().unwrap_or_default(),
+            kind: SourceKind::Forge,
             status: self.status(host, known),
         }
     }

@@ -1,6 +1,7 @@
 //! Review's clones in memory.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use exn::{OptionExt, ResultExt};
@@ -38,6 +39,8 @@ pub struct MemoryClones {
     /// Every head that they were to fetch, also one that they do not have.
     fetches: Arc<Mutex<Vec<CommitId>>>,
     another_fetch: Arc<watch::Sender<AnotherFetch>>,
+    /// Whether the next read finds them spoiled.
+    spoiled: Arc<AtomicBool>,
 }
 
 /// Whether a fetch of something else is on its way into the clones.
@@ -92,6 +95,11 @@ impl MemoryClones {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(at, file);
+    }
+
+    /// The next read finds the clone spoiled, so it says that nothing is fetched. A fetch after that makes a new one.
+    pub fn spoil(&self) {
+        self.spoiled.store(true, Ordering::Relaxed);
     }
 
     /// Whether something else is being fetched from now on.
@@ -157,9 +165,10 @@ impl Clones for MemoryClones {
         repository: &Repository,
         range: &CommitRange,
     ) -> exn::Result<ChangeDiff, ReadError> {
+        let is_spoiled = self.spoiled.swap(false, Ordering::Relaxed);
         let held = self
             .held(repository, &range.head)
-            .filter(|held| held.range == *range)
+            .filter(|held| held.range == *range && !is_spoiled)
             .ok_or_raise(|| ReadError::NotFetched)?;
         Ok(held.diff)
     }

@@ -1,10 +1,9 @@
 //! Whether the shell of a pane is what I type to, or a program that it runs.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::Command;
 
-use komrade_pty::said_by;
+use komrade_pty::listed_by;
 
 use crate::client::ANSWERS_WITHIN;
 
@@ -34,6 +33,7 @@ pub(super) fn in_front(tty: &Path, shell: u32) -> Result<InFront, InFrontError> 
         .arg(tty.strip_prefix("/dev").unwrap_or(tty))
         .args(["-o", "pid=,ppid=,pgid=,tpgid="]);
     listed_by(ps, ANSWERS_WITHIN)
+        .map_err(|error| error.to_string())
         .and_then(|processes| {
             among(&processes, shell).ok_or_else(|| format!("the shell {shell} is not in it"))
         })
@@ -41,14 +41,6 @@ pub(super) fn in_front(tty: &Path, shell: u32) -> Result<InFront, InFrontError> 
             tty: tty.display().to_string(),
             reason,
         })
-}
-
-/// What `ps` lists, or why it is not known.
-fn listed_by(mut ps: Command, within: Duration) -> Result<String, String> {
-    let ps = ps.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-    let ps = ps.map_err(|error| error.to_string())?;
-    let said = said_by(ps, within).map_err(|error| format!("`ps`: {error}"));
-    said.map(|(_, [listed, _])| String::from_utf8_lossy(&listed).into_owned())
 }
 
 /// Who is in front among `processes`: lines of a process, its parent, its group and the group in front.
@@ -105,16 +97,5 @@ mod tests {
         assert_eq!(among("", 40), None);
         assert_eq!(among("41 1 41 41\n", 40), None);
         assert!(in_front(Path::new("/dev/no-such-tty"), 40).is_err());
-    }
-
-    #[test]
-    fn a_list_that_does_not_come_in_time_is_not_known_also_when_some_of_it_came() {
-        let mut ps = Command::new("sh");
-        ps.args(["-c", "echo 40 1 40 40; exec sleep 3"]);
-        let listed = listed_by(ps, Duration::from_millis(300));
-        assert_eq!(
-            listed,
-            Err("`ps`: it did not end within 0.3 seconds".to_owned())
-        );
     }
 }

@@ -414,8 +414,9 @@ A command can [wait](../cli.md#the-walkie-talkie) for mail, or for a reply to th
   A session of which it is not known whose main session it is looks for a message to any workspace.
   Those whose mail it is look also when keeping it failed, because it may be there all the same.
   What an agent does has whoever waits to wake that agent look again, and everybody looks again when the addresses change.
-- **A look reads no text, and nothing at all while the daemon knows that nothing is unread.**
-  For a reply it asks which messages reply to that one.
+- **A look reads no text.**
+  Whoever waits for any mail has nothing read at all while the daemon knows that nothing is unread for them.
+  Whoever waits for a reply has the daemon ask each time which messages reply to that one.
   A text is read when it is handed over.
 - **Whoever waits for a reply is handed the replies to that message alone.**
   The other mail stays unread, and how much there is of it is said.
@@ -423,6 +424,8 @@ A command can [wait](../cli.md#the-walkie-talkie) for mail, or for a reply to th
 - **Mail that cannot be read ends a wait too**, because it is there, and more waiting does not mend it.
   For whoever waits for a reply, that is a reply, or a later message to them in that safehouse of which nobody can say any more whether it is one.
   Any other damaged message there ends no wait.
+  A wait for a reply also ends when nobody can reply, because it cannot be read who sent or received your message.
+  A reply that came before is handed over still.
   Mail that cannot be read now, or addresses that are not known now, end none: the daemon is asked again.
 - **A read that failed is never said to be no mail.**
   A command says that it is not known whether mail came.

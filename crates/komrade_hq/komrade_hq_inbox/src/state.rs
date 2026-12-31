@@ -591,11 +591,11 @@ impl InboxState {
                 }
             }
         }
-        let added = self.additions.settle(&self.inbox);
+        let added = self.additions.settle(&self.inbox, &self.settling, now);
         events.extend(added.into_iter().map(InboxEvent::Unsay));
         let ended = self.endings.settle(&self.inbox, &self.settling, now);
         events.extend(ended.into_iter().map(InboxEvent::Unsay));
-        let settled = self.adoptions.settle(&self.inbox);
+        let settled = self.adoptions.settle(&self.inbox, &self.settling, now);
         events.extend(settled.unsay.into_iter().map(InboxEvent::Unsay));
         if let Some(adopted) = settled.select {
             self.select_the_chosen(adopted, &mut events);
@@ -680,6 +680,8 @@ impl InboxState {
             .chain(self.homes.wakes_at(&self.settling))
             .chain(self.changes.wakes_at(&self.settling))
             .chain(self.endings.wakes_at(&self.settling))
+            .chain(self.adoptions.wakes_at(&self.settling))
+            .chain(self.additions.wakes_at(&self.settling))
             .chain(self.rests_at())
             .chain(self.agents_hold_until)
             .min()
@@ -725,9 +727,10 @@ impl InboxState {
     }
 
     /// What the palette has of the inbox on `page` next to its commands: every workspace, session and pull request,
-    /// its lines of Display options, or the worktrees of one project to adopt.
-    pub fn offers(&self, page: &Page) -> Vec<Offer<InboxCommand>> {
-        offers::offers(self, page)
+    /// its lines of Display options, or the worktrees of one project to adopt. Ages count until `now`: the streams may have
+    /// said nothing for long.
+    pub fn offers(&self, page: &Page, now: Timestamp) -> Vec<Offer<InboxCommand>> {
+        offers::offers(self, page, now)
     }
 
     /// What a line of the palette says of the session `id`: what runs in it, and how it stands, in a word.
@@ -776,11 +779,6 @@ impl InboxState {
     /// Display options, as they are now.
     pub fn display(&self) -> DisplayOptions {
         self.display
-    }
-
-    /// The moment of the last input.
-    pub(crate) fn now(&self) -> Timestamp {
-        self.now
     }
 
     pub(crate) fn adoptions(&self) -> &Adoptions {

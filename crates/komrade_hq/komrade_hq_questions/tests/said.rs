@@ -229,6 +229,14 @@ fn a_final_question_of_the_daemon_is_answered_by_its_number_and_never_by_enter()
 }
 
 #[test]
+fn a_clock_that_is_set_back_holds_no_number_of_a_final_question() {
+    let mut questions = with(all(vec![undone(api::Undoing::Final)]));
+    let choose = QuestionsInput::Command(QuestionsCommand::Choose(2));
+    questions.handle(choose, at(-600));
+    assert!(questions.view().rows[0].mine.is_some());
+}
+
+#[test]
 fn what_a_newer_daemon_says_and_this_app_does_not_know_is_not_guessed() {
     let mut open = asked("a", 0);
     open.question.standing = api::Standing::Unknown;

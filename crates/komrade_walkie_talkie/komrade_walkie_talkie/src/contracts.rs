@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, RequestId, SafehouseId};
 
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
+use crate::message::{Holder, Message, MessageSummary, OpenToReply, Reader, Safehouse, Writer};
 use crate::scope::Scope;
 use crate::text::{Body, Subject};
 
@@ -168,6 +168,17 @@ pub struct KeptReplies {
     pub to: Writer,
     /// The first one first.
     pub replies: Vec<KeptReply>,
+    pub more: MoreReplies,
+}
+
+/// Whether one more reply to a message can be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoreReplies {
+    MayCome,
+    /// Nobody can reply to it, as [`MailStore::open_to_reply`] says.
+    NoneCan {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,8 +187,8 @@ pub enum KeptReply {
         id: MessageId,
         by: Writer,
     },
-    /// It came later in the same safehouse, and this build cannot read whether it is a reply. Who wrote it and whose mail
-    /// it is are none when that cannot be read either.
+    /// It came later in the same safehouse, and this build cannot read whether it is a reply, or by whom. What can be read of
+    /// its writer and its holder is there.
     Unreadable {
         id: MessageId,
         by: Option<Writer>,
@@ -215,6 +226,18 @@ pub trait MailStore: Send + Sync {
         reader: &Reader,
     ) -> impl Future<Output = Result<Option<SafehouseId>, MailStoreError>> + Send;
 
+    /// The message `id` as whoever replies to it needs it, when `reader` sees that message. It reads no text, so a damaged one
+    /// keeps nobody from replying, whether it is that message or another one of its safehouse.
+    ///
+    /// # Errors
+    ///
+    /// [`MailStoreError::Unreadable`] when it cannot be read who sent or received it, or where.
+    fn open_to_reply(
+        &self,
+        id: &MessageId,
+        reader: &Reader,
+    ) -> impl Future<Output = Result<Option<OpenToReply>, MailStoreError>> + Send;
+
     /// The safehouse with every message in it, when `reader` sees one of them, also one that cannot be read.
     ///
     /// # Errors
@@ -234,6 +257,10 @@ pub trait MailStore: Send + Sync {
     ) -> impl Future<Output = Result<Option<Message>, MailStoreError>> + Send;
 
     /// Who sent the message `id`, and what replies to it. `None` when it is not there. It reads no body.
+    ///
+    /// # Errors
+    ///
+    /// [`MailStoreError::Unreadable`] when it cannot be read who sent it, or where.
     fn replies_to(
         &self,
         id: &MessageId,

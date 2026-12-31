@@ -104,7 +104,7 @@ pub use review_log::{
     ReviewLog, ReviewLogError, ReviewLogParts, ReviewText, ReviewedDiff, Sending, SendingEnded,
     Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend, Verdict,
 };
-pub use source::{Source, SourceStatus};
+pub use source::{Source, SourceKind, SourceStatus};
 pub use stamp::{
     Given, Says, SaysError, Stamp, StampError, StampKind, Suggestion, SuggestionError, Words,
     WordsError,

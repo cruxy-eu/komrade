@@ -84,8 +84,8 @@ pub enum Refusal {
     /// The daemon serves the stream, and does not know what the app asked to follow.
     /// Only the stream of a change is refused so, and the app asks again each time the inbox says more.
     NotKnown,
-    /// The daemon serves the stream and cannot read what it is about now, so it closed it before it said anything. The app
-    /// tries again. Only the streams of the questions and of my mailbox are refused so.
+    /// The daemon serves the stream and cannot do so now, so the app tries again: it cannot read the questions or my
+    /// mailbox, or it could not find out who asks for the stream of a subject.
     Closed,
     /// The daemon says more at once than the app takes. It would say as much again, so the app does not try again by
     /// itself.

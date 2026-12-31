@@ -487,7 +487,12 @@ fn run(result: std::result::Result<(), komrade_machine::prelude::Exn<CmdError>>)
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{}", said(&e));
-            ExitCode::FAILURE
+            match &*e {
+                CmdError::Failed(_) => ExitCode::FAILURE,
+                CmdError::ArchiveIsNewer(_) => {
+                    ExitCode::from(komrade_daemon::Service::ARCHIVE_IS_NEWER)
+                }
+            }
         }
     }
 }
@@ -654,6 +659,17 @@ mod tests {
         assert_eq!(code(Ok(cmd::Heard::Done)), is(0));
         assert_eq!(code(Err(Exn::from(CmdError::failed("no daemon")))), is(1));
         assert_eq!(code(Ok(cmd::Heard::NothingInTime)), is(3));
+    }
+
+    #[test]
+    fn a_daemon_that_cannot_open_a_newer_archive_has_the_exit_code_that_systemd_leaves_it_ended_for()
+     {
+        let newer = Exn::from(CmdError::ArchiveIsNewer("a newer one".to_owned()));
+
+        let code = format!("{:?}", run(Err(newer)));
+
+        let left_ended = ExitCode::from(komrade_daemon::Service::ARCHIVE_IS_NEWER);
+        assert_eq!(code, format!("{left_ended:?}"));
     }
 
     #[test]

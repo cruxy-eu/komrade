@@ -4,8 +4,8 @@ mod common;
 
 use common::{API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying};
 use komrade_walkie_talkie::{
-    Actor, AddressesError, Arrived, CheckError, CheckMail, Input, LooksAgain, MailStoreError,
-    Output, Reference, SendError, SendMessage, Sought, Then, Writer,
+    Actor, AddressesError, Arrived, CheckError, CheckMail, Input, MailStoreError, Output,
+    Reference, SendError, SendMessage, Sought, Then, WhoLooks, Writer,
 };
 
 fn replies_to(message: u64) -> Sought {
@@ -238,6 +238,42 @@ async fn a_reply_that_cannot_be_read_ends_the_wait_and_is_named() {
 }
 
 #[tokio::test]
+async fn a_wait_for_a_reply_that_nobody_can_send_ends() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", MAIN, "Which base?"))
+        .await
+        .unwrap();
+    mail.store.make_sender_unreadable(message_id(1));
+
+    let refused = mail.reply(agent(MAIN), replying("2", 1, "main")).await;
+    let looked = mail.look_for(agent(API), replies_to(1)).await;
+
+    assert!(matches!(refused, Err(SendError::NotRead { .. })));
+    assert!(matches!(looked, Err(CheckError::NotRead { .. })));
+    let message = message_id(1);
+    let of_another = mail.look_for(agent(REVIEWER), replies_to(1)).await;
+    assert_eq!(of_another, Err(CheckError::NotSentByYou { message }));
+}
+
+#[tokio::test]
+async fn a_reply_that_came_before_the_damage_is_handed_over_still() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", MAIN, "Which base?"))
+        .await
+        .unwrap();
+    mail.reply(agent(MAIN), replying("2", 1, "main"))
+        .await
+        .unwrap();
+    mail.store.make_sender_unreadable(message_id(1));
+
+    let looked = mail.look_for(agent(API), replies_to(1)).await;
+    let checked = mail.check(agent(API), for_replies("a", 1)).await.unwrap();
+
+    assert_eq!(looked, Ok(Arrived::Yes));
+    assert_eq!(numbers(&checked), [2]);
+}
+
+#[tokio::test]
 async fn nothing_is_read_for_whoever_waits_while_it_is_known_that_nothing_is_unread() {
     let mut mail = Mail::new();
     let end = common::at(komrade_walkie_talkie::Moment::TurnEnd, "one", 1);
@@ -363,8 +399,8 @@ fn everybody_looks_again_when_somebody_else_may_read_the_mail() {
     for input in [Input::AddressesChanged, ended] {
         let mut mail = Mail::new();
         let outputs = mail.walkie_talkie.handle(input, mail.now);
-        let who = LooksAgain::Everybody;
+        let who = WhoLooks::Everybody;
         assert!(who.holds(&session(API)) && who.holds(&Writer::Me));
-        assert_eq!(outputs, [Output::LookAgain { who }]);
+        assert_eq!(outputs, [Output::LookAgain { who }, Output::MyMailChanged]);
     }
 }

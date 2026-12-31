@@ -24,6 +24,7 @@
 //! | [`fixtures`] | Questions to show without a daemon. |
 
 mod answers;
+mod clock;
 mod commands;
 pub mod fixtures;
 mod lines;

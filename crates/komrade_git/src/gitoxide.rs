@@ -1,9 +1,11 @@
 #![allow(clippy::collapsible_if)]
 
 use crate::command::{self, run_git_at};
-use crate::gitoxide_clone::GitoxideClone;
-use crate::gitoxide_clone::said;
-use crate::{Access, BranchHead, BranchHeadsError, GitBackend, GitCloneError, GitError, Worktree};
+use crate::gitoxide_clone::{self, Fetching, GitoxideClone, said};
+use crate::{
+    Access, BranchHead, BranchHeadsError, CloneCondition, GitBackend, GitCloneError, GitError,
+    Worktree,
+};
 use exn::ResultExt;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,6 +15,8 @@ pub struct GitoxideBackend {
     /// The repository that it was opened in. `None` for a backend that only opens komrade's own clones.
     repo: Option<gix::ThreadSafeRepository>,
     git_options: HashMap<String, String>,
+    /// Komrade's own clones that a fetch writes in now.
+    fetching: Fetching,
 }
 
 impl GitoxideBackend {
@@ -25,6 +29,7 @@ impl GitoxideBackend {
         Self {
             repo: None,
             git_options: HashMap::new(),
+            fetching: Fetching::default(),
         }
     }
 
@@ -59,6 +64,7 @@ impl GitoxideBackend {
         Ok(Self {
             repo: Some(repo),
             git_options,
+            fetching: Fetching::default(),
         })
     }
 
@@ -150,7 +156,15 @@ impl GitBackend for GitoxideBackend {
     type Clone = GitoxideClone;
 
     fn open_clone(&self, path: &Path, access: Access) -> exn::Result<GitoxideClone, GitCloneError> {
-        GitoxideClone::open(path, access)
+        GitoxideClone::open(path, access, self.fetching.clone())
+    }
+
+    fn clone_condition(&self, path: &Path) -> CloneCondition {
+        gitoxide_clone::condition_of(path, &self.fetching)
+    }
+
+    fn put_clone_aside(&self, path: &Path) -> exn::Result<PathBuf, GitCloneError> {
+        gitoxide_clone::put_aside(path)
     }
 
     #[tracing::instrument(skip_all)]

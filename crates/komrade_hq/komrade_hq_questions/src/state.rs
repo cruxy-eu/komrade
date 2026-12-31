@@ -17,6 +17,7 @@ use crate::answers::{
     AnswerCommand, AnswerIs, AnswerOutcome, Answers, AnswersEvent, AnswersInput, Holds, Known,
     LookedUp, MyAnswer, MyAnswers, Stands, Was, is_the_same, is_under_way,
 };
+use crate::clock::is_over;
 use crate::log::{Log, LogSaid};
 use crate::motion::{COMES_IN, Motion, Moving, Side};
 use crate::open::{OpenRows, Toward};
@@ -962,6 +963,7 @@ impl QuestionsState {
                 let stays = |id: &QuestionId| was_sent(id) || !is_sent(id);
                 self.writing.retain(|id, _| stays(id));
                 self.before_the_change.retain(|id, _| stays(id));
+                self.parts.retain(|it| stays(&it.question));
                 self.answered
                     .retain(|id, _| mine.to(id).is_some() && !is_sent(id));
                 self.mine = mine;
@@ -1122,7 +1124,7 @@ impl QuestionsState {
     /// Whether I am at the question for long enough to take an answer that nothing takes back.
     fn has_stood(&self, question: &Question, now: Timestamp) -> bool {
         let since = self.stands_since.unwrap_or(now);
-        question.kind() != Kind::Final || now >= since + FINAL_STANDS_FOR
+        question.kind() != Kind::Final || is_over(since, FINAL_STANDS_FOR, now)
     }
 
     /// Changes what I have for the question that I am at, and answers it once `with` says with what.

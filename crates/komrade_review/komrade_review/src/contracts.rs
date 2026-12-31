@@ -275,7 +275,8 @@ pub enum FetchError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReadError {
     /// The clone does not hold a commit that was asked for: an end of the range, or the head of the file. It was never
-    /// fetched, or the clone was deleted since.
+    /// fetched, or the clone was deleted since, or this read found it spoiled and put it aside. A fetch brings it, so whoever
+    /// fetched just before may do so once more.
     #[error("the commits are not in review's clone")]
     NotFetched,
     /// The clone holds them, and could not be read.

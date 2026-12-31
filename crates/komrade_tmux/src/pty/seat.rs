@@ -50,9 +50,11 @@ impl<C: Context + 'static> TmuxSeat<C> {
         let found = self.sessions.connect(&pty_name(name));
         found.map_err(|error| match &*error {
             ConnectError::NotFound => SeatError::NotThere,
-            ConnectError::NotListed { reason } => SeatError::NotListed {
-                reason: reason.clone(),
-            },
+            ConnectError::NotListed { reason } | ConnectError::NotInstalled { reason } => {
+                SeatError::NotListed {
+                    reason: reason.clone(),
+                }
+            }
         })
     }
 }

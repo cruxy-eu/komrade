@@ -19,7 +19,7 @@ use komrade_hq_shell::{
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Adoption, Attachment, Checks, ForgeError, Group, Inbox, InboxChange, PullRequest, ReadState,
-    Row, Source, SourceStatus, Timestamp,
+    Row, Source, SourceKind, SourceStatus, Timestamp,
 };
 use komrade_sessions_api::{
     Agent, AgentCli, AgentState, BlockedOn, Place, Session, SessionList, SessionListChange,
@@ -1996,6 +1996,25 @@ fn a_tile_that_leaves_by_itself_stays_in_the_main_area_for_a_moment() {
 }
 
 #[test]
+fn a_forge_that_said_nothing_yet_keeps_nothing_in_the_main_area() {
+    let mut inbox = holding(a_session_of_login());
+    let forge = Source {
+        kind: SourceKind::Forge,
+        ..source("forge.example", SourceStatus::Waiting)
+    };
+    inbox.handle(sources_changed(SECOND_REVISION, vec![forge]), morning());
+
+    let rest = group(WIDGETS_GROUP, "acme/widgets", vec![row(SCRATCH)]);
+    let left = InboxInput::Review(group_changed(THIRD_REVISION, rest));
+    inbox.handle(left, morning());
+
+    assert_eq!(main_area(&inbox), Some((LOGIN, vec!["claude"])));
+    let gone_at = inbox.wakes_at().expect("it is gone some time");
+    inbox.handle(InboxInput::TimePassed, gone_at);
+    assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
+}
+
+#[test]
 fn a_change_is_gone_a_moment_after_no_row_names_it_and_not_when_it_goes_to_another_group() {
     let on_a_branch = || {
         let mut row = row(LOGIN);
@@ -2042,6 +2061,7 @@ fn a_daemon_that_starts_again_takes_nothing_out_of_the_main_area_until_it_said_i
         snapshot.state.sources = vec![Source {
             id: "sessions".to_owned(),
             title: "Sessions".to_owned(),
+            kind: SourceKind::Rows,
             status,
         }];
         InboxInput::Review(StreamMessage::Resync(snapshot))
@@ -2134,11 +2154,13 @@ fn an_inbox_with_no_row_names_every_source_and_any_other_those_that_are_not_curr
     let sessions = Source {
         id: "sessions".to_owned(),
         title: "Sessions".to_owned(),
+        kind: SourceKind::Rows,
         status: SourceStatus::Current { at: morning() },
     };
     let forge = Source {
         id: "forge.example".to_owned(),
         title: "A forge".to_owned(),
+        kind: SourceKind::Forge,
         status: SourceStatus::Waiting,
     };
     let named = |groups: Vec<Group>| {
@@ -2169,6 +2191,7 @@ fn sources_that_are_other_than_they_were_answer_a_refresh_and_the_same_ones_do_n
         vec![Source {
             id: "forge.example".to_owned(),
             title: "A forge".to_owned(),
+            kind: SourceKind::Forge,
             status: SourceStatus::Current { at },
         }]
     };
@@ -2221,6 +2244,10 @@ fn source(id: &str, status: SourceStatus) -> Source {
     Source {
         id: id.to_owned(),
         title: id.to_owned(),
+        kind: match id {
+            "github.com" => SourceKind::Forge,
+            _ => SourceKind::Rows,
+        },
         status,
     }
 }
@@ -2346,7 +2373,7 @@ fn the_filter_of_the_inbox_goes_on_and_off_by_one_command() {
 
 /// What the palette offers on the page of everything, under the caption `under`.
 fn places(inbox: &InboxState, under: &str) -> Vec<Offer<InboxCommand>> {
-    let mut offers = inbox.offers(&Page::EVERYTHING);
+    let mut offers = inbox.offers(&Page::EVERYTHING, morning());
     offers.retain(|offer| offer.under == under);
     offers
 }
@@ -2423,7 +2450,7 @@ fn no_two_lines_of_the_palette_have_one_name() {
     inbox.handle(InboxInput::Review(fixtures::snapshot()), morning());
     inbox.handle(fixtures_sessions(), morning());
     for page in [Page::EVERYTHING, Page::DISPLAY_OPTIONS] {
-        let offers = inbox.offers(&page);
+        let offers = inbox.offers(&page, morning());
         let mut ids: Vec<&str> = offers.iter().map(|offer| offer.id.as_str()).collect();
         let lines = ids.len();
         assert!(lines > 2);
@@ -2484,7 +2511,7 @@ fn a_search_that_has_the_workspace_i_go_to_stays() {
 fn display_options_are_lines_that_go_to_their_next_value() {
     let mut inbox = holding(login_and_scratch());
     let values = |inbox: &InboxState| -> Vec<String> {
-        let lines = inbox.offers(&Page::DISPLAY_OPTIONS).into_iter();
+        let lines = inbox.offers(&Page::DISPLAY_OPTIONS, morning()).into_iter();
         lines.map(|line| line.right).collect()
     };
     let start = values(&inbox);
@@ -2492,7 +2519,9 @@ fn display_options_are_lines_that_go_to_their_next_value() {
     assert_eq!(start.len(), 3);
     for (at, round) in [(0, 4), (1, 2), (2, 2)] {
         for turn in 1..=round {
-            let line = inbox.offers(&Page::DISPLAY_OPTIONS).swap_remove(at);
+            let line = inbox
+                .offers(&Page::DISPLAY_OPTIONS, morning())
+                .swap_remove(at);
             assert_eq!(line.then, Then::Stays);
             command(&mut inbox, line.command);
             assert_eq!(values(&inbox)[at] == start[at], turn == round);
@@ -3285,7 +3314,7 @@ fn the_worktrees_to_adopt_have_a_page_of_their_own_which_selects_nothing() {
     let (page, query) = asked(command(&mut inbox, InboxCommand::OpenNotAdoptedHere));
     assert_eq!(page.asks, "Adopt a worktree of platform");
     assert_eq!(query, "");
-    let worktrees = inbox.offers(&page);
+    let worktrees = inbox.offers(&page, morning());
     assert_eq!(
         titles(&worktrees),
         ["0.19/fix_retry", "0.20/spike", "notes"]
@@ -3300,7 +3329,7 @@ fn the_worktrees_to_adopt_have_a_page_of_their_own_which_selects_nothing() {
 fn choosing_a_worktree_says_its_directory() {
     let mut inbox = with_not_adopted();
     let page = page_of_the_key(&mut inbox);
-    let spike = inbox.offers(&page).swap_remove(1);
+    let spike = inbox.offers(&page, morning()).swap_remove(1);
     assert_eq!(spike.then, Then::Closes);
     assert_eq!(
         command(&mut inbox, spike.command),
@@ -3321,7 +3350,7 @@ fn a_page_is_empty_when_the_last_worktree_behind_its_line_leaves() {
         InboxInput::Review(group_changed(SECOND_REVISION, adopted)),
         morning(),
     );
-    assert_eq!(inbox.offers(&page), []);
+    assert_eq!(inbox.offers(&page, morning()), []);
     assert_eq!(line(&inbox), None);
 }
 
@@ -3424,7 +3453,7 @@ fn the_line_and_the_page_say_which_worktree_is_being_adopted_and_it_is_asked_onc
     assert_eq!(selected(inbox.view()), Some("main"));
 
     let page = page_of_the_key(&mut inbox);
-    let worktrees = inbox.offers(&page).into_iter();
+    let worktrees = inbox.offers(&page, morning()).into_iter();
     let marked: Vec<String> = worktrees.map(|it| it.right).collect();
     assert_eq!(marked, ["adopting…", "", ""]);
     let row = RowId::new(FIX_RETRY);
@@ -3479,6 +3508,65 @@ fn refused(inbox: &mut InboxState, reason: &str) -> Toast {
 }
 
 #[test]
+fn that_nobody_knows_whether_a_worktree_was_adopted_is_over_once_it_is_a_workspace() {
+    let mut inbox = adopting();
+    let reason = "the daemon gave no answer".to_owned();
+    let toast = said(answered(&mut inbox, AdoptionOutcome::NotKnown { reason }));
+    let title = "It is not known whether 0.19/fix_retry was adopted";
+    assert_eq!(toast.title, title);
+
+    let events = stated_as_adopted(&mut inbox);
+    assert!(
+        events.contains(&InboxEvent::Unsay(toast.about)),
+        "{events:?}"
+    );
+}
+
+/// Review says that the project has nothing any more, and that stays so. Returns what the rest of the app hears then.
+fn its_row_goes(inbox: &mut InboxState, unsay: &InboxEvent) -> Vec<InboxEvent> {
+    let empty = group("project:platform", "platform", Vec::new());
+    let without = InboxInput::Review(group_changed(SECOND_REVISION, empty));
+    let events = inbox.handle(without, morning());
+    assert!(!events.contains(unsay), "it may only be on its way");
+    let later = morning() + chrono::TimeDelta::seconds(1);
+    let gone_at = inbox.wakes_at().unwrap_or(later);
+    inbox.handle(InboxInput::TimePassed, gone_at)
+}
+
+#[test]
+fn that_nobody_knows_whether_a_worktree_was_adopted_is_over_once_it_is_gone_and_a_refusal_stays() {
+    let reason = || "the daemon gave no answer".to_owned();
+    for (outcome, is_over) in [
+        (AdoptionOutcome::NotKnown { reason: reason() }, true),
+        (AdoptionOutcome::Refused { reason: reason() }, false),
+    ] {
+        let mut inbox = adopting();
+        let unsay = InboxEvent::Unsay(said(answered(&mut inbox, outcome)).about);
+
+        let events = its_row_goes(&mut inbox, &unsay);
+
+        assert_eq!(events.contains(&unsay), is_over);
+        assert_eq!(inbox.wakes_at(), None);
+    }
+}
+
+#[test]
+fn a_worktree_that_i_adopt_again_leaves_nothing_of_what_nobody_knew() {
+    let mut inbox = adopting();
+    let reason = "the daemon gave no answer".to_owned();
+    let toast = said(answered(&mut inbox, AdoptionOutcome::NotKnown { reason }));
+    let row = RowId::new(FIX_RETRY);
+    command(&mut inbox, InboxCommand::ChooseWorktree { row });
+    let refused = refused(&mut inbox, "its directory is gone");
+    assert_eq!(refused.about, toast.about);
+
+    let unsay = InboxEvent::Unsay(refused.about);
+    let events = its_row_goes(&mut inbox, &unsay);
+
+    assert!(!events.contains(&unsay), "why it was refused stays");
+}
+
+#[test]
 fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_on_the_page() {
     let mut inbox = adopting();
     let toast = refused(&mut inbox, "its directory is gone");
@@ -3490,7 +3578,7 @@ fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_on_the_pa
     assert_eq!(selected(inbox.view()), Some("main"));
 
     let page = page_of_the_key(&mut inbox);
-    let refused = inbox.offers(&page).swap_remove(0);
+    let refused = inbox.offers(&page, morning()).swap_remove(0);
     assert_eq!(
         (refused.title.as_str(), refused.right.as_str()),
         ("0.19/fix_retry", "fix/retry")
@@ -3933,7 +4021,7 @@ fn a_repository_is_offered_to_the_open_workspace_that_can_take_it_and_to_no_othe
     let offers = additions(&inbox);
     assert_eq!(titles(&offers), ["Add tools", "Add widgets"]);
     assert_eq!(offers[0].beside, "to links");
-    let of_the_plus = inbox.offers(&Page::NEW_TAB);
+    let of_the_plus = inbox.offers(&Page::NEW_TAB, morning());
     assert_eq!(titles(&of_the_plus), ["Add tools", "Add widgets"]);
     assert!(
         of_the_plus
@@ -3943,7 +4031,7 @@ fn a_repository_is_offered_to_the_open_workspace_that_can_take_it_and_to_no_othe
 
     command(&mut inbox, select("other"));
     assert_eq!(additions(&inbox), []);
-    assert_eq!(inbox.offers(&Page::NEW_TAB), []);
+    assert_eq!(inbox.offers(&Page::NEW_TAB, morning()), []);
 }
 
 #[test]
@@ -4046,13 +4134,16 @@ fn a_repository_that_was_not_added_is_said_in_the_words_of_the_daemon_and_offere
 }
 
 #[test]
-fn a_refusal_to_add_is_over_once_the_repository_is_there_after_all() {
+fn that_nobody_knows_whether_a_repository_was_added_is_over_once_it_is_there() {
     let mut inbox = holding_links(links_that_can_take(&["widgets"]));
     add_the_first(&mut inbox);
-    let refused = AdditionOutcome::Refused {
-        reason: "the disk is full".to_owned(),
+    let not_known = AdditionOutcome::NotKnown {
+        reason: "the daemon gave no answer".to_owned(),
     };
-    let about = said(inbox.handle(addition(refused), morning())).about;
+    let toast = said(inbox.handle(addition(not_known), morning()));
+    let title = "It is not known whether widgets was added to platform/0.19/links";
+    assert_eq!(toast.title, title);
+    let about = toast.about;
     let with_widgets = |badges: &[&str]| {
         let widgets = Row {
             badges: badges.iter().map(|it| (*it).to_owned()).collect(),
@@ -4071,6 +4162,25 @@ fn a_refusal_to_add_is_over_once_the_repository_is_there_after_all() {
 
     let events = state_links(&mut inbox, THIRD_REVISION, with_widgets(&[]));
     assert!(events.contains(&InboxEvent::Unsay(about)));
+}
+
+#[test]
+fn that_nobody_knows_whether_a_repository_was_added_is_over_once_its_workspace_is_gone() {
+    let reason = || "the daemon gave no answer".to_owned();
+    for (outcome, is_over) in [
+        (AdditionOutcome::NotKnown { reason: reason() }, true),
+        (AdditionOutcome::Refused { reason: reason() }, false),
+    ] {
+        let mut inbox = holding_links(links_that_can_take(&["widgets"]));
+        add_the_first(&mut inbox);
+        let toast = said(inbox.handle(addition(outcome), morning()));
+        let unsay = InboxEvent::Unsay(toast.about);
+
+        let events = its_row_goes(&mut inbox, &unsay);
+
+        assert_eq!(events.contains(&unsay), is_over);
+        assert_eq!(inbox.wakes_at(), None);
+    }
 }
 
 const OTHER_PROJECT_GROUP: &str = "project:notes";
@@ -4153,7 +4263,7 @@ fn projects_with_no_workspace_have_their_headings_and_no_project_at_all_says_so(
 fn going_to_a_tile_outside_the_projects_of_the_list_says_which_project_it_is_of() {
     let mut inbox = two_projects();
     inbox.handle(within(&["notes"]), morning());
-    let everything = inbox.offers(&Page::EVERYTHING);
+    let everything = inbox.offers(&Page::EVERYTHING, morning());
     assert!(
         everything.iter().any(|it| it.id == "two"),
         "the palette has every workspace"
@@ -5019,8 +5129,8 @@ fn an_earlier_end_that_a_no_does_not_call_off_is_said_in_the_question_and_after_
             unfinished: Some(unfinished),
         };
         let goes_on = format!(
-            "It began to be {done} before, and that is not finished. The next start of the daemon goes on with it, \
-             also when you keep it now, unless work would be lost or an agent works."
+            "It began to be {done} before, and that is not finished. The daemon goes on with it by itself, at \
+             the latest at its next start, also when you keep it now, unless work would be lost or an agent works."
         );
         let mut inbox = holding_links_with_a_session();
         ask_to(&mut inbox, WorkspaceEnd::Remove);

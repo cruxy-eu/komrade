@@ -19,8 +19,9 @@ use komrade_review_api::{
     ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread,
     ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewAsText,
     ReviewOperation, ReviewedDiff, ReviewsAtMerge, Row, Says, SeenMark, Sending, SendingEnded,
-    SinceVerdict, Source, SourceStatus, StampKind, Stands, StopsMerge, TakeCommentsToSend, Thread,
-    Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, Verdict, ViewState, WrittenText,
+    SinceVerdict, Source, SourceKind, SourceStatus, StampKind, Stands, StopsMerge,
+    TakeCommentsToSend, Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread,
+    Verdict, ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -100,11 +101,13 @@ fn sources() -> Vec<Source> {
         Source {
             id: "sessions".into(),
             title: "Sessions".into(),
+            kind: SourceKind::Rows,
             status: SourceStatus::Current { at: nine_o_clock() },
         },
         Source {
             id: FORGE.into(),
             title: "Example".into(),
+            kind: SourceKind::Forge,
             status: SourceStatus::Waiting,
         },
     ]
@@ -115,14 +118,27 @@ fn sources_json() -> Value {
         {
             "id": "sessions",
             "title": "Sessions",
+            "kind": "rows",
             "status": { "status": "current", "at": NINE_O_CLOCK },
         },
         {
             "id": FORGE,
             "title": "Example",
+            "kind": "forge",
             "status": { "status": "waiting" },
         },
     ])
+}
+
+#[test]
+fn a_source_of_a_kind_that_is_not_known_is_no_forge_and_the_inbox_is_read() {
+    let mut from_a_newer_daemon = json!({ "sources": sources_json(), "groups": [] });
+    from_a_newer_daemon["sources"][0]["kind"] = "calendar".into();
+
+    let inbox: Inbox = serde_json::from_value(from_a_newer_daemon).unwrap();
+
+    let forges = inbox.sources.iter().map(Source::is_forge);
+    assert_eq!(forges.collect::<Vec<_>>(), [false, true]);
 }
 
 /// The group of a project with one row: the worktree of a session on `feature/one`, unread with two new commits,

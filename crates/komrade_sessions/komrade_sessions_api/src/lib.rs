@@ -53,8 +53,8 @@ pub use agent_start::{
     StartSessionWithAgent, StartTicket, TakeAgentStart, TakeAgentStartError,
 };
 pub use attached::{
-    SessionTerminal, SessionTerminalName, Sizing, TerminalEnd, TerminalSize, TerminalSizeError,
-    TerminalView,
+    Lasts, SessionTerminal, SessionTerminalName, Sizing, TerminalEnd, TerminalSize,
+    TerminalSizeError, TerminalView,
 };
 pub use command_line::{CommandLine, CommandLineError};
 pub use list::{

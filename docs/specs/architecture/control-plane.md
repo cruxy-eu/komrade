@@ -105,6 +105,7 @@ A session is named by its ID, and comes with the [address](../domains/workspaces
   An agent can leave its token out, and not whose child it is.
   The control server then takes the process at the other end of the socket, and asks `Proofs` whether an agent of a session is that process or one above it: such a request comes from that session.
   When that cannot be found out, the request is refused.
+  This holds for the operations of the feature, for its live stream, and for the streams and the bytes of its subjects.
   `ps` says which process is above which, and has ten seconds for that: after them it is not known, as when it fails.
   The [questions](../domains/questions.md) say so, because an agent would otherwise answer itself.
   Review says so too, because an agent would otherwise write [stamps](../domains/reviewing.md#stamps) for another one in my name.
@@ -572,7 +573,7 @@ It follows [the inbox as a subject](#the-live-state-of-the-inbox), which is the 
 
 ```mermaid
 flowchart LR
-  S["State"] --> O["Source<br/>a name, a title<br/>its status"]
+  S["State"] --> O["Source<br/>a name, a title, a kind<br/>its status"]
   S --> G["Group<br/>a name, a title"]
   G --> R["Row<br/>a name, a title, badges<br/>state · new · changed_at"]
   R --> A["Attachment<br/>a session · a worktree<br/>a branch · a pull request"]
@@ -584,6 +585,9 @@ flowchart LR
 | `sources-changed` | What the sources of the inbox are now, every one with its status. |
 | `group-changed` | What one group of the inbox is now: every row, whole. |
 | `group-removed` | A group has no row any more. |
+
+A source says its `kind`, `rows` or `forge`.
+A client reads one that it does not know as unknown, and takes it for no forge.
 
 The inbox is generic: a row has a name, a title, badges, rows under it and whatever is attached to it, and it needs nothing attached.
 An attachment says its `kind`, and a client reads one of a kind it does not know as unknown, so a newer daemon can attach more.
@@ -746,7 +750,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
     "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "head_commit": "9f86d081…" },
     "stack": { "position": 1, "size": 2, "id": null },
     "stack_changes": [{ "branch": "feature/review/104-control", "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "checks": { "passed": 6, "failed": 0, "running": 1 } } }, { "branch": "feature/review/105-client", "pull_request": null }],
-    "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
+    "forge": { "id": "github.com", "title": "GitHub", "kind": "forge", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
     "content": { "state": "reading", "last": null },
     "files": { "state": "fetching", "head": "9f86d081…" },
     "threads": { "state": "loading" } } }
@@ -917,7 +921,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths and its sessions is enough when nothing changed.
   A list that is empty is missing.
 - **`unfinished` of `consent-needed` says that an earlier end is not finished**, `archiving` or `removing`.
-  The next start of the daemon goes on with it, also when I do not agree now, so a client says that in its question.
+  The daemon goes on with it by itself, at the latest at its next start, also when I do not agree now, so a client says that in its question.
   It is missing when there is none.
 - **Every worktree is looked at before anything is removed**, and one that is refused keeps the others.
 - **No consent stands for another.**
@@ -1413,7 +1417,7 @@ The bytes that come out are what a terminal draws, and those that go in are what
 | | Holds |
 |---|---|
 | The view | The `columns` and the `rows`, at least one of each, and the `sizing`: `fits`, or `gives-way` to my terminal windows. |
-| The end | Its `kind`: `session-ended`, `detached` when the session goes on without this follower, or `not-shown` with a `reason`. |
+| The end | Its `kind`: `session-ended`, `detached` when the session goes on without this follower, or `not-shown` with a `reason` and how long that `lasts`: `for-now` when it passes by itself, as when tmux does not answer in time, or `for-good` when nobody knows that it does. |
 
 - **A new view tells the terminal what is news.**
   With `fits`, another size takes the size back from the client that I used since, because tmux takes a client that is resized for the one I use.

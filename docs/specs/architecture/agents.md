@@ -130,9 +130,14 @@ The first ends in the same command, which asks the daemon for the model and the 
 - **A small process of komrade's stays next to it, and the agent does not need it.**
   It is no child of the agent, so the agent never waits for it and it leaves no zombie there: `komrade agent` starts it through a process that exits before `claude` is there.
   It is in no terminal, so no key reaches it, and closing the pane or the session neither waits for it nor ends it before it reported.
-  It holds a lock on a file while the agent runs, sees within a fifth of a second that the agent exited, however it did, reports that, and exits itself, some two seconds later at most, also when the daemon hangs.
+  It holds a lock on a file while the agent runs, sees within a fifth of a second that the agent exited, however it did, reports that, and lets go of the lock, some two seconds later at most, also when the daemon or the disk hangs.
+  It then exits, but on a disk that is slow it stays for a minute at most, until that has the end of the agent.
   When this process dies, the agent goes on, and its session has no status until the next agent starts there.
 - **The system lets go of the lock however that process ends**, so the daemon sees that an agent is gone, also when nobody lived to say so.
+  When nothing on disk says so yet, its log does.
+- **A start that a slow disk did not take is made up for by the first hook that it does take.**
+  Whoever starts an agent waits a second for the disk at most, and the daemon is told all the same.
+  A hook of an agent that is not known counts as its start once the agent before it ended.
 - **The plugin is written before each start**, into `agent-plugins/claude` of komrade's data directory.
   It is the same for every session.
 - **Its hooks work in a directory that Claude Code trusts.**

@@ -114,5 +114,21 @@ pub enum TerminalEnd {
     /// This follower was detached, or sent to another terminal, from inside this one or by a script. The session goes on.
     Detached,
     /// The terminal could not be shown, or not any longer. The session may go on.
-    NotShown { reason: String },
+    NotShown {
+        reason: String,
+        /// Default: [`ForGood`](Lasts::ForGood).
+        #[serde(default)]
+        lasts: Lasts,
+    },
+}
+
+/// How long a terminal cannot be shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Lasts {
+    /// It passes by itself, as when tmux does not answer in time: whoever follows the terminal may try again.
+    ForNow,
+    /// Nobody knows that it passes by itself: tmux is not installed, or the terminal was shown and broke off.
+    #[default]
+    ForGood,
 }

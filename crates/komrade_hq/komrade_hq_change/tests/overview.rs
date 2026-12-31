@@ -375,6 +375,49 @@ fn what_the_forge_said_stays_with_its_age_while_it_does_not_answer() {
 }
 
 #[test]
+fn what_i_look_at_stays_while_a_daemon_that_just_started_reads_what_it_knew() {
+    let mut stage = Stage::read();
+    stage.goes_to_the_end_of_the_stack();
+    let place = stage.goes("down");
+    let before = stage.view().said.expect("said").said;
+
+    stage.hear(just_started(summary(HEAD)));
+
+    assert_eq!(stage.view().said.expect("it stays").said, before);
+    assert_eq!(stage.at(), place);
+}
+
+#[test]
+fn what_was_said_of_a_pull_request_does_not_stand_under_the_next_one_of_its_branch() {
+    let mut stage = Stage::read();
+    let mut next = summary(HEAD);
+    let pull_request = next.pull_request.as_mut().expect("it has one");
+    pull_request.number += 1;
+
+    stage.hear(just_started(next));
+
+    let view = stage.view();
+    assert_eq!(view.said, None);
+    assert_eq!(view.notice, Some(Notice::Reading));
+}
+
+/// The first message of a daemon that did not read yet what the forge said before.
+fn just_started(summary: ChangeSummary) -> ChangeMessage {
+    StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(2),
+        revision: Revision::INITIAL,
+        state: ChangeContent {
+            summary,
+            content: PullRequestContent {
+                state: ContentState::Reading,
+                last: None,
+            },
+            ..ChangeContent::default()
+        },
+    })
+}
+
+#[test]
 fn a_change_says_why_there_is_nothing_to_show() {
     let nothing = |summary, state| {
         let view = Stage::new(summary, PullRequestContent { state, last: None }).view();

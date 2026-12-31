@@ -15,9 +15,9 @@ use komrade_control_client::{
     ControlClient, ControlClientConfiguration, SendError, StreamError, SubjectStreamError,
 };
 use komrade_control_server::{
-    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow, NotProven,
-    PingInterval, Proofs, Publisher, Reply, SnapshotError, StreamBacklog, SubjectPublisher,
-    SubjectServer, SubjectSnapshotError,
+    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow, MeIs,
+    NotProven, PingInterval, Proofs, Publisher, Reply, SnapshotError, StreamBacklog,
+    SubjectPublisher, SubjectServer, SubjectSnapshotError,
 };
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -217,6 +217,7 @@ struct NotesServer {
     asked_by: Arc<Mutex<Vec<Actor>>>,
     /// Whether its live state is for a session too, and not for me alone.
     for_sessions: MayFollow,
+    me_is: MeIs,
 }
 
 impl NotesServer {
@@ -230,6 +231,7 @@ impl NotesServer {
             note_followers: Arc::new(watch::Sender::new(BTreeMap::new())),
             asked_by: Arc::default(),
             for_sessions: MayFollow::Yes,
+            me_is: MeIs::WhoeverShowsNoToken,
         }
     }
 
@@ -295,6 +297,10 @@ impl NotesServer {
 
 impl FeatureServer for NotesServer {
     type Feature = Notes;
+
+    fn me_is(&self) -> MeIs {
+        self.me_is
+    }
 
     async fn carry_out(&self, actor: Actor, operation: NoteOperation) -> Reply {
         self.asked_by.lock().expect("who asked").push(actor);
@@ -711,6 +717,56 @@ mod who_asks {
                 follow(Some("another")).await,
                 Err(SubjectStreamError::NotProven)
             );
+        }
+    }
+
+    /// Who runs whoever asks: the agent of a session, nobody's, or it is not known.
+    struct RunBy(Result<Option<Actor>, NotProven>);
+
+    impl Proofs for RunBy {
+        async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+            OneSession.prove(token).await
+        }
+
+        async fn who_runs(&self, process: u32) -> Result<Option<Actor>, NotProven> {
+            assert_eq!(process, std::process::id());
+            self.0.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_streams_of_a_subject_ask_who_follows_them_as_the_main_stream_does() {
+        let not_known = NotProven::NotKnown {
+            reason: "the sessions cannot be read".to_owned(),
+        };
+        for (runs, main, subject) in [
+            (Ok(None), Ok(()), Ok(())),
+            (
+                Ok(Some(session())),
+                Err(StreamError::NotAllowed),
+                Err(SubjectStreamError::NotAllowed),
+            ),
+            (
+                Err(not_known),
+                Err(StreamError::NotProven),
+                Err(SubjectStreamError::NotProven),
+            ),
+        ] {
+            let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+            plane.prove_with(RunBy(runs));
+            let notes = NotesServer {
+                for_sessions: MayFollow::No,
+                me_is: MeIs::NoAgent,
+                ..NotesServer::new()
+            };
+            let served = Asked::serving(notes, plane);
+            let client = served.client(None);
+
+            let opened = client.follow::<Notes>().await.map(|_| ());
+            assert_eq!(opened.map_err(|error| (*error).clone()), main);
+            let opened = client.follow_subject::<Note>(&named("first")).await;
+            let opened = opened.map(|_| ()).map_err(|error| (*error).clone());
+            assert_eq!(opened, subject);
         }
     }
 

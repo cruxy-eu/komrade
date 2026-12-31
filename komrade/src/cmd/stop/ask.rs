@@ -44,13 +44,13 @@ impl Begun {
         match self {
             Self::Archiving => {
                 "The workspace began to be archived before, and that is not finished.\n\
-                 The next start of the daemon goes on with it, also when you say no now,\n\
-                 unless work would be lost or an agent works."
+                 The daemon goes on with it by itself, at the latest at its next start,\n\
+                 also when you say no now, unless work would be lost or an agent works."
             }
             Self::Removing => {
                 "The workspace began to be removed before, and that is not finished.\n\
-                 The next start of the daemon goes on with it, also when you say no now,\n\
-                 unless work would be lost or an agent works."
+                 The daemon goes on with it by itself, at the latest at its next start,\n\
+                 also when you say no now, unless work would be lost or an agent works."
             }
         }
     }

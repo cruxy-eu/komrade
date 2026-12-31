@@ -265,6 +265,15 @@ fn a_question_that_is_taller_than_the_window_scrolls_first_and_the_next_gesture_
 }
 
 #[test]
+fn a_clock_that_is_set_back_does_not_hold_the_wheel() {
+    let mut state = briefing();
+    turns(&mut state, 50., Fingers::NotSaid, 0);
+    assert_eq!(place(&state), 1);
+    turns(&mut state, 50., Fingers::NotSaid, -600_000);
+    assert_eq!(place(&state), 2);
+}
+
+#[test]
 fn the_wheel_does_nothing_outside_the_briefing() {
     let mut state = briefing();
     state.handle(QuestionsInput::Shown(Shown::List), at(0));

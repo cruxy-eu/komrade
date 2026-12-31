@@ -12,7 +12,6 @@ use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, Source, SourceStatus};
 
 use crate::arrange::{self, Attached};
-use crate::asked::GITHUB;
 use crate::sessions::Sessions;
 use crate::view::tile_session;
 
@@ -43,7 +42,7 @@ impl Settling {
         let was_waited_for = self.is_waited_for;
         self.is_waited_for = sources
             .iter()
-            .any(|source| source.id != GITHUB && source.status == SourceStatus::Waiting);
+            .any(|source| !source.is_forge() && source.status == SourceStatus::Waiting);
         if was_waited_for || self.is_waited_for {
             self.until = self.until.max(now + GONE_AFTER);
         }
@@ -60,6 +59,59 @@ impl Settling {
 
     pub fn is_gone(&self, left: Timestamp, now: Timestamp) -> bool {
         self.gone_at(left).is_some_and(|at| now >= at)
+    }
+}
+
+/// What a toast says that nobody knows of, by what the inbox has a row for. Without that row nothing is left to know.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotKnown<Of> {
+    /// Each with since when the inbox has no row for it, while it has none.
+    missing_since: BTreeMap<Of, Option<Timestamp>>,
+}
+
+impl<Of> Default for NotKnown<Of> {
+    fn default() -> Self {
+        Self {
+            missing_since: BTreeMap::new(),
+        }
+    }
+}
+
+impl<Of: Ord> NotKnown<Of> {
+    pub fn insert(&mut self, of: Of) {
+        self.missing_since.insert(of, None);
+    }
+
+    pub fn forget(&mut self, of: &Of) {
+        self.missing_since.remove(of);
+    }
+
+    /// Goes by which of them the inbox has, and lets go of those that are gone now, which it returns.
+    pub fn follow(
+        &mut self,
+        has_a_row: impl Fn(&Of) -> bool,
+        settling: &Settling,
+        now: Timestamp,
+    ) -> Vec<Of> {
+        for (of, since) in &mut self.missing_since {
+            match has_a_row(of) {
+                true => *since = None,
+                false => {
+                    since.get_or_insert(now);
+                }
+            }
+        }
+        let is_gone = |_: &Of, since: &mut Option<Timestamp>| {
+            since.is_some_and(|since| settling.is_gone(since, now))
+        };
+        let gone = self.missing_since.extract_if(.., is_gone);
+        gone.map(|(of, _)| of).collect()
+    }
+
+    /// When the first of those that the inbox has no more is gone.
+    pub fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
+        let missing = self.missing_since.values().flatten();
+        missing.filter_map(|since| settling.gone_at(*since)).min()
     }
 }
 

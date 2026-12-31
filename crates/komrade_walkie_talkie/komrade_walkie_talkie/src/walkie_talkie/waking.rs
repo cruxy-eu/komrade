@@ -14,7 +14,7 @@ use crate::delivery::{DeliveryError, Given, Moment, Speaks, TakeDelivery};
 use crate::events::WalkieTalkieEvent;
 use crate::message::{Holder, Writer};
 use crate::requests::{Actor, Answer};
-use crate::waking::{KnownWake, Resting, Rests, WaitToWake, Waiter, Wake};
+use crate::waking::{KnownWake, NotWoken, Resting, Rests, Silent, WaitToWake, Waiter, Wake};
 
 #[derive(Debug)]
 pub(super) struct Waking {
@@ -57,24 +57,49 @@ fn refused(error: DeliveryError) -> Step {
     Step::done(Answer::Woken(Err(error)))
 }
 
-/// Whether mail that is worth a turn waits for `actor`.
-pub(super) fn begin_whether_it_is_worth_a_turn(
-    actor: &Actor,
-    addresses: Result<AddressBook, AddressesError>,
-) -> Step {
-    match looks(actor, addresses) {
-        Ok(Looks { by, holders, .. }) => {
-            let of = MailOf::Holders(holders);
-            Step::Load(Box::new(Stage::ToWeigh { by }), Wanted::Mailboxes { of })
+/// Whether mail waits for agents that cannot be woken.
+#[derive(Debug, Default)]
+pub(super) struct Weighing {
+    all: Vec<(Silent, Looks)>,
+    not_known: BTreeSet<SessionId>,
+}
+
+impl Weighing {
+    /// What is said of them when nothing is read.
+    pub(super) fn not_read(self) -> NotWoken {
+        let all = self.all.into_iter().map(|(it, _)| it.agent.session);
+        NotWoken {
+            all: Vec::new(),
+            not_known: all.chain(self.not_known).collect(),
         }
-        Err(error) => Step::done(Answer::IsWorthATurn(Err(error))),
     }
 }
 
-/// What the agent was handed counts too, until it went on with it: the turn in which it was may have failed.
-pub(super) fn weighed(by: &Writer, loaded: Vec<LoadedMailbox>) -> Step {
-    let is_worth_it = mailboxes_of(by, loaded).map(|(it, _)| !it.unread_that_wakes().is_empty());
-    Step::done(Answer::IsWorthATurn(is_worth_it))
+pub(super) fn begin_who_is_not_woken(
+    silent: Vec<Silent>,
+    addresses: &Result<AddressBook, AddressesError>,
+) -> Step {
+    let mut weighing = Weighing::default();
+    for silent in silent {
+        let session = silent.agent.session.clone();
+        let actor = Actor::Session {
+            id: session.clone(),
+            address: Some(silent.agent.address.clone()),
+        };
+        match looks(&actor, addresses) {
+            Ok(looks) => weighing.all.push((silent, looks)),
+            Err(_) => {
+                weighing.not_known.insert(session);
+            }
+        }
+    }
+    let holders = weighing.all.iter().flat_map(|(_, it)| it.holders.clone());
+    let holders: Vec<_> = holders.collect();
+    if holders.is_empty() {
+        return Step::done(Answer::NotWoken(weighing.not_read()));
+    }
+    let of = MailOf::Holders(holders);
+    Step::Load(Box::new(Stage::ToWeigh(weighing)), Wanted::Mailboxes { of })
 }
 
 pub(super) fn begin_waking(
@@ -83,7 +108,7 @@ pub(super) fn begin_waking(
     wait: WaitToWake,
     as_of: AddressesAsOf,
 ) -> Step {
-    let looks = match looks(&actor, addresses) {
+    let looks = match looks(&actor, &addresses) {
         Ok(looks) => looks,
         Err(error) => return refused(DeliveryError::Mail { error }),
     };
@@ -141,16 +166,17 @@ impl WalkieTalkie {
         }
     }
 
-    /// Those of the `resting` agents that cannot be woken, each with since when: nobody asked for it to wake, and nothing was
-    /// heard of it. Claude Code did not begin the turn that it was told to, or a turn failed, after which nobody waits. The
-    /// daemon is `up_for` so long. Nobody could ask while the machine slept, so whoever waits has its time once more after
-    /// that. Whether mail waits for them is not looked at.
+    /// Those of the `resting` agents that cannot be woken, but for those of which it is known that nothing is unread.
+    ///
+    /// Nobody asked for such an agent to wake, and nothing was heard of it: Claude Code did not begin the turn that it was
+    /// told to, or a turn failed, after which nobody waits. The daemon is `up_for` so long. Nobody could ask while the
+    /// machine slept, so whoever waits has its time once more after that.
     pub(super) fn cannot_be_woken(
         &mut self,
         resting: Vec<Resting>,
         up_for: TimeDelta,
         now: DateTime<Utc>,
-    ) -> Vec<(Resting, DateTime<Utc>)> {
+    ) -> Vec<Silent> {
         let silent_for = self.config.delivery.asks_within;
         let before = std::mem::take(&mut self.cannot_be_woken);
         self.sleeps.look(up_for, now);
@@ -172,10 +198,37 @@ impl WalkieTalkie {
             (now.signed_duration_since(silent_since) >= silent_for).then_some(last)
         };
         let all = resting.into_iter();
-        let all: Vec<_> = all.filter_map(|it| since(&it).map(|at| (it, at))).collect();
-        let sessions = all.iter().map(|(it, at)| (it.session.clone(), *at));
+        let mut all: Vec<_> = all
+            .filter_map(|agent| since(&agent).map(|since| Silent { agent, since }))
+            .collect();
+        let sessions = all.iter().map(|it| (it.agent.session.clone(), it.since));
         self.cannot_be_woken = sessions.collect();
+        // They are remembered all the same: since when they are silent is not known later.
+        all.retain(|it| !self.nothing_for.contains_key(&it.agent.session));
         all
+    }
+
+    /// What the agent was handed counts too, until it went on with it: the turn in which it was may have failed. One that
+    /// was heard since it was said to be silent is left out.
+    pub(super) fn weighed(&self, weighing: Weighing, loaded: &[LoadedMailbox]) -> NotWoken {
+        let mut not_woken = NotWoken {
+            all: Vec::new(),
+            not_known: weighing.not_known,
+        };
+        for (silent, Looks { by, holders, .. }) in weighing.all {
+            if !self.cannot_be_woken.contains_key(&silent.agent.session) {
+                continue;
+            }
+            let of_it = |holder| loaded.iter().find(|it| it.holder() == holder).cloned();
+            match mailboxes_of(&by, holders.iter().filter_map(of_it).collect()) {
+                Ok((mailboxes, _)) if mailboxes.unread_that_wakes().is_empty() => {}
+                Ok(_) => not_woken.all.push(silent),
+                Err(_) => {
+                    not_woken.not_known.insert(silent.agent.session);
+                }
+            }
+        }
+        not_woken
     }
 
     /// A hook of the agent of `session` says `take` at `now`, when it `speaks` for that agent.

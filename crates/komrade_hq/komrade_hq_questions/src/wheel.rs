@@ -6,6 +6,8 @@
 use chrono::TimeDelta;
 use komrade_hq_shell::Timestamp;
 
+use crate::clock::is_over;
+
 /// So far on the screen, in hundredths of a pixel.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Distance(i32);
@@ -185,7 +187,7 @@ impl Wheel {
             return true;
         }
         let strength = turn.by.size();
-        let rested = now - gesture.turned_at > RESTS_AFTER;
+        let rested = is_over(gesture.turned_at, RESTS_AFTER, now);
         // It fell below a third of what it was, and then rises to two and a half times that.
         let came_down = gesture.low * 3 < gesture.peak;
         let is_pushed = came_down && strength > PUSH.size() && strength * 2 > gesture.low * 5;
@@ -198,6 +200,6 @@ impl Wheel {
     }
 
     fn can_go(&self, now: Timestamp) -> bool {
-        self.went_at.is_none_or(|at| now - at > NEXT_AFTER)
+        self.went_at.is_none_or(|at| is_over(at, NEXT_AFTER, now))
     }
 }

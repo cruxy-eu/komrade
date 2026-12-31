@@ -1,3 +1,4 @@
+use super::literal::literal;
 use super::*;
 use std::io::{BufRead, BufReader, Read};
 
@@ -120,7 +121,7 @@ impl<B: Backend> Args for SplitWindow<'_, B> {
             builder.arg("-P");
         }
         if let Some(dir) = &self.start_directory {
-            builder.arg("-c").arg(dir);
+            builder.arg("-c").arg(&literal(dir));
         }
         if let Some(size) = &self.size {
             builder.arg("-l").arg(size);
