@@ -16,6 +16,22 @@ Put them in one directory on your `PATH`: `komrade hq` opens the `komrade_hq` ne
 The binaries are not signed or notarised by Apple, so macOS refuses them when a browser downloaded the archive.
 `xattr -d com.apple.quarantine komrade komrade_hq komrade-menubar` lets them run.
 
+komrade needs `git` and `tmux`, and `gh` for pull requests, signed in with `gh auth login`.
+
+## The first project
+
+```bash
+# The daemon, as a service: most commands need it
+komrade daemon install
+
+# A project belongs to a factory. Its directory is one around your clones, and no clone itself
+komrade factory add acme
+komrade project add gadgets --dir ~/git/gadgets --repo github.com/acme/gadgets
+
+# A workspace in it, with Claude in its terminal
+komrade start gadgets fix the login --agent claude
+```
+
 ## Usage
 
 ```bash
