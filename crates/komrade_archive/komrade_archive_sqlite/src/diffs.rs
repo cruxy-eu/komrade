@@ -134,7 +134,7 @@ mod tests {
         let store = archive.kept_diffs();
         assert_eq!(store.load(diff.state()).await, Ok(Some(diff.clone())));
 
-        let connection = store.database.connect_to_write().await.expect("open");
+        let connection = store.database.connect().expect("open");
         let damage = r#"UPDATE review_kept_diffs SET root = '{"patches":[]}'"#;
         connection.execute(damage, ()).await.expect("damaged");
         drop(connection);

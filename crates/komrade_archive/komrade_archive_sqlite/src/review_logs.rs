@@ -293,7 +293,7 @@ mod tests {
         store.empty(never.change()).await.expect("nothing to do");
         assert_eq!(store.load(never.change()).await, Ok(None));
 
-        let connection = store.database.connect_to_write().await.expect("open");
+        let connection = store.database.connect().expect("open");
         let answered = crate::kept_review_log::tests::with_an_answer();
         let answer = "UPDATE review_logs SET root = ?1";
         connection.execute(answer, [answered]).await.expect("kept");
@@ -319,7 +319,7 @@ mod tests {
         assert_eq!((emptied.last_thread, emptied.last_comment), (4, 6));
         assert_eq!(emptied.threads, []);
 
-        let connection = store.database.connect_to_write().await.expect("open");
+        let connection = store.database.connect().expect("open");
         let not_read = ListedReviewLog {
             log: back.clone(),
             says: None,
@@ -330,7 +330,7 @@ mod tests {
         assert!(store.load(first.change()).await.is_err());
         assert!(store.list().await.expect("listed").logs.contains(&not_read));
         // One that names no change is counted: what it names is not known, so nothing of that is removed.
-        let connection = store.database.connect_to_write().await.expect("open");
+        let connection = store.database.connect().expect("open");
         let nameless = "INSERT INTO review_logs (repository, branch, root) VALUES ('', '', '{}')";
         connection.execute(nameless, ()).await.expect("damaged");
         drop(connection);

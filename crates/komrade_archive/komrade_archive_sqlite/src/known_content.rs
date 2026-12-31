@@ -253,7 +253,7 @@ mod tests {
         );
         assert_eq!(store.load(other.pull_request()).await, Ok(None));
 
-        let connection = store.database.connect_to_write().await.expect("open");
+        let connection = store.database.connect().expect("open");
         let damage = "UPDATE review_known_content SET root = '{}'";
         connection.execute(damage, ()).await.expect("damaged");
         drop(connection);
@@ -316,7 +316,7 @@ mod tests {
         let archive = SqliteArchive::open(path).await.expect("it opens");
         let store = archive.known_content();
         store.save(&known(1, 1)).await.expect("saved");
-        let connection = store.database.connect_to_write().await.expect("open");
+        let connection = store.database.connect().expect("open");
         for (repository, number, at) in [
             ("no repository", 1, "2026-12-30T09:00:00Z"),
             ("example.com/acme/widgets", 0, "2026-12-30T09:00:00Z"),

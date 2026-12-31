@@ -1,10 +1,9 @@
 //! The connections to the database of the archive.
 
-use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, PoisonError};
 
 use tokio::runtime::Handle;
-use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
+use tokio::sync::{Mutex, oneshot};
 use turso::{Connection, Database, IntoParams, Row};
 
 /// The open database, as the stores of the archive share it. A clone is the same one, and queues with it.
@@ -39,7 +38,7 @@ impl SharedDatabase {
     {
         let database = self.clone();
         on_the_pool(move |runtime| {
-            let mut connection = database.connect()?;
+            let mut connection = database.connection()?;
             Ok(runtime.block_on(work(&mut connection)))
         })
         .await
@@ -57,43 +56,28 @@ impl SharedDatabase {
     {
         let database = self.clone();
         // Waited for here, so that the writers are in the order in which they asked, and none of them takes up a thread.
-        let turn = self.turn().await;
+        let turn = Arc::clone(&self.turns).lock_owned().await;
         on_the_pool(move |runtime| {
-            let mut writing = WritingConnection {
-                connection: database.connect()?,
-                _turn: turn,
-            };
-            Ok(runtime.block_on(work(&mut writing)))
+            // Dropped after the connection, which lets go of the lock of a write that broke off.
+            let _turn = turn;
+            let mut connection = database.connection()?;
+            Ok(runtime.block_on(work(&mut connection)))
         })
         .await
     }
 
-    async fn turn(&self) -> OwnedMutexGuard<()> {
-        Arc::clone(&self.turns).lock_owned().await
-    }
-
-    /// A connection to read with.
-    pub(crate) fn connect(&self) -> turso::Result<Connection> {
+    fn connection(&self) -> turso::Result<Connection> {
         #[cfg(test)]
         self.disk.is_asked();
         self.database.connect()
-    }
-
-    /// A connection to write with, once every writer that asked before is done. Whoever holds one and asks for another
-    /// waits for ever.
-    pub(crate) async fn connect_to_write(&self) -> turso::Result<WritingConnection> {
-        let turn = self.turn().await;
-        Ok(WritingConnection {
-            connection: self.connect()?,
-            _turn: turn,
-        })
     }
 }
 
 /// Does `job` on the threads that may be blocked.
 ///
 /// A runtime that stops begins no other job there, and still waits for those that have begun. What one of these asks for
-/// is done on a thread of its own then: a session that is being ended is ended to the end.
+/// is done on a thread of its own then: a session that is being ended is ended to the end. That thread can go once the
+/// work on the sessions is no job on the pool itself any more.
 async fn on_the_pool<T: Send + 'static>(
     job: impl FnOnce(Handle) -> turso::Result<T> + Send + 'static,
 ) -> turso::Result<T> {
@@ -144,27 +128,6 @@ pub(crate) async fn first_row(
     Ok(first)
 }
 
-/// The one connection that writes, until it is dropped.
-pub(crate) struct WritingConnection {
-    // Dropped before the turn ends, which lets go of the lock of a write that was cut off.
-    connection: Connection,
-    _turn: OwnedMutexGuard<()>,
-}
-
-impl Deref for WritingConnection {
-    type Target = Connection;
-
-    fn deref(&self) -> &Connection {
-        &self.connection
-    }
-}
-
-impl DerefMut for WritingConnection {
-    fn deref_mut(&mut self) -> &mut Connection {
-        &mut self.connection
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::mpsc;
@@ -175,6 +138,14 @@ pub(crate) mod tests {
     use turso::transaction::TransactionBehavior;
 
     use super::*;
+
+    impl SharedDatabase {
+        /// A connection for a test alone, which stands in no queue: a store has [`read`](Self::read) and
+        /// [`write`](Self::write), so that it holds up no thread.
+        pub(crate) fn connect(&self) -> turso::Result<Connection> {
+            self.database.connect()
+        }
+    }
 
     /// Where the database is, which a test can have stand still. Whoever asks it then blocks their thread.
     #[derive(Clone, Default)]
@@ -251,23 +222,13 @@ pub(crate) mod tests {
         assert_eq!(added.await.expect("written"), 1);
     }
 
-    /// Some stores still write with a connection that they ask for.
     #[tokio::test]
-    async fn those_that_write_in_either_way_take_turns() {
+    async fn those_that_write_take_turns_and_whoever_reads_waits_for_none() {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let database = database(&directory).await;
-
-        let writing = database.connect_to_write().await.expect("a connection");
-        let second = database.write(async |connection| add(connection).await);
-        let mut second = std::pin::pin!(second);
-        let waits = tokio::time::timeout(Duration::from_millis(50), &mut second).await;
-        assert!(waits.is_err(), "another one writes");
-        drop(writing);
-        second.await.expect("written");
-
-        let (begins, has_begun) = tokio::sync::oneshot::channel();
-        let (ends, may_end) = tokio::sync::oneshot::channel::<()>();
-        let writing = tokio::spawn({
+        let (begins, has_begun) = oneshot::channel();
+        let (ends, may_end) = oneshot::channel::<()>();
+        let first = tokio::spawn({
             let database = database.clone();
             async move {
                 let written = database.write(async move |connection| {
@@ -279,13 +240,20 @@ pub(crate) mod tests {
             }
         });
         has_begun.await.expect("it begins");
-        let mut third = std::pin::pin!(database.connect_to_write());
-        let waits = tokio::time::timeout(Duration::from_millis(50), &mut third).await;
+
+        let second = database.write(async |connection| {
+            add(connection).await;
+            count(connection).await
+        });
+        let mut second = std::pin::pin!(second);
+        let waits = tokio::time::timeout(Duration::from_millis(50), &mut second).await;
         assert!(waits.is_err(), "another one writes");
+        let read = database.read(async |connection| count(connection).await);
+        assert_eq!(read.await.expect("read"), 3);
+
         ends.send(()).expect("it waits for this");
-        let third = third.await.expect("a connection");
-        writing.await.expect("no panic").expect("written");
-        assert_eq!(count(&third).await, 5);
+        assert_eq!(second.await.expect("written"), 5);
+        first.await.expect("no panic").expect("written");
     }
 
     #[test]
@@ -364,7 +332,7 @@ pub(crate) mod tests {
         let transaction = reading.transaction().await.expect("a transaction");
 
         let first = first_row(&transaction, "SELECT number FROM numbers", ()).await;
-        let writing = database.connect_to_write().await.expect("a connection");
+        let writing = database.connect().expect("a connection");
         let written = writing.execute("INSERT INTO numbers VALUES (4)", ()).await;
 
         assert_eq!(first.unwrap().unwrap().get::<i64>(0).unwrap(), 1);
@@ -380,7 +348,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let database = database(&directory).await;
         for (commits, then) in [(false, 3), (true, 4)] {
-            let mut writing = database.connect_to_write().await.expect("a connection");
+            let mut writing = database.connect().expect("a connection");
             let transaction = writing
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .await
