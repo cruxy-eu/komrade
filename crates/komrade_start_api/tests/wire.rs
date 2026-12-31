@@ -122,6 +122,13 @@ fn an_error_says_which_step_failed_and_why_in_the_words_of_its_feature() {
             },
         }),
     );
+    let nowhere = StartWithSessionError::NoDirectory {
+        workspace: Box::new(read(&workspace())),
+    };
+    is_written_as(
+        &nowhere,
+        &json!({ "error": "no-directory", "workspace": workspace() }),
+    );
     assert_eq!(not_made.to_string(), words[0]);
     assert_eq!(
         not_started.to_string(),
