@@ -66,14 +66,14 @@ fn handed_over(mail: &Mail) -> Vec<u64> {
 }
 
 fn what_is_known(mail: &mut Mail) -> KnownDelivery {
-    mail.takes_delivery(&MAIN.into(), MAIN.parse().ok())
+    mail.takes_delivery(&agent(MAIN))
 }
 
 /// Whether the agent at `MAIN` is told that nothing is there, and nothing is read for that.
 fn is_known_to_have_none(mail: &mut Mail) -> bool {
     match what_is_known(mail) {
         KnownDelivery::Known(delivery) => {
-            assert_eq!(delivery, Delivery::nothing(MAIN.parse().unwrap()));
+            assert_eq!(delivery, Ok(Delivery::nothing(MAIN.parse().unwrap())));
             true
         }
         KnownDelivery::NotKnown { .. } => false,
@@ -640,11 +640,11 @@ async fn an_agent_that_lost_its_address_is_refused_and_not_told_that_it_has_no_m
     take(&mut mail, Moment::ToolBoundary, "p", 10).await;
     assert!(is_known_to_have_none(&mut mail));
 
-    let known = mail.takes_delivery(&MAIN.into(), None);
     let without_address = Actor::Session {
         id: MAIN.into(),
         address: None,
     };
+    let known = mail.takes_delivery(&without_address);
     let take = at(Moment::ToolBoundary, "p", 20);
     let refused = mail.take(without_address, take).await;
 
@@ -739,4 +739,12 @@ async fn that_there_is_no_mail_is_known_only_for_the_addresses_of_now() {
         !is_known_to_have_none(&mut mail),
         "it looked with addresses of before"
     );
+}
+
+#[tokio::test]
+async fn i_am_refused_as_no_session_before_the_addresses_are_asked_for() {
+    let mut mail = Mail::new();
+    let known = mail.takes_delivery(&Actor::Me);
+    let refused = DeliveryError::NotASession;
+    assert_eq!(known, KnownDelivery::Known(Err(refused)));
 }

@@ -139,7 +139,7 @@ async fn a_request_to_wake_counts_for_nothing_once_its_asker_left_and_every_othe
     let mut mail = Mail::new();
     let sent = mail.send(agent(API), escalation("0", MAIN)).await;
     sent.unwrap();
-    let KnownWake::NotKnown { addresses } = mail.waits_to_wake(&MAIN.into(), &waits(1), Rests::Yes)
+    let KnownWake::NotKnown { addresses } = mail.waits_to_wake(&agent(MAIN), &waits(1), Rests::Yes)
     else {
         panic!("nobody else waits, and mail is there");
     };
@@ -247,9 +247,7 @@ fn went_on(outputs: &[Output]) -> bool {
 
 /// A hook of the agent at `MAIN` is heard, and what that says.
 fn hook(mail: &mut Mail, moment: Moment) -> Vec<Output> {
-    let KnownDelivery::NotKnown { addresses } =
-        mail.takes_delivery(&MAIN.into(), MAIN.parse().ok())
-    else {
+    let KnownDelivery::NotKnown { addresses } = mail.takes_delivery(&agent(MAIN)) else {
         panic!("something is unread");
     };
     let take = Request::Take {
@@ -384,9 +382,9 @@ async fn who_waits_and_who_cannot_be_woken_is_said_while_other_mail_is_read() {
     let (ticket, reads) = mail.asked(agent(API), Request::Check(checking("a")));
     assert!(matches!(reads.as_slice(), [Output::Load { .. }]));
 
-    let last = mail.waits_to_wake(&MAIN.into(), &waits(2), Rests::Yes);
+    let last = mail.waits_to_wake(&agent(MAIN), &waits(2), Rests::Yes);
     assert!(matches!(last, KnownWake::NotKnown { .. }));
-    let before = mail.waits_to_wake(&MAIN.into(), &waits(1), Rests::Yes);
+    let before = mail.waits_to_wake(&agent(MAIN), &waits(1), Rests::Yes);
     assert_eq!(before, KnownWake::Known(Ok(Wake::LetGo)));
     mail.wait(1);
     assert_eq!(cannot_be_woken(&mut mail, &rests), Some(rests.since));
@@ -459,7 +457,7 @@ async fn the_one_that_began_last_waits_and_those_before_it_are_let_go() {
 #[tokio::test]
 async fn without_mail_nothing_is_read_until_some_arrives() {
     let mut mail = Mail::new();
-    let known = |mail: &mut Mail| mail.waits_to_wake(&MAIN.into(), &waits(1), Rests::Yes);
+    let known = |mail: &mut Mail| mail.waits_to_wake(&agent(MAIN), &waits(1), Rests::Yes);
     assert!(matches!(known(&mut mail), KnownWake::NotKnown { .. }));
 
     wake(&mut mail, 1).await;
@@ -474,10 +472,10 @@ async fn an_agent_that_works_is_not_woken_and_no_mail_is_read_for_it() {
     let mut mail = Mail::new();
     asked_and_replied(&mut mail).await;
 
-    let works = mail.waits_to_wake(&MAIN.into(), &waits(2), Rests::No);
+    let works = mail.waits_to_wake(&agent(MAIN), &waits(2), Rests::No);
     assert_eq!(works, KnownWake::Known(Ok(Wake::NotYet)));
 
-    let before = mail.waits_to_wake(&MAIN.into(), &waits(1), Rests::No);
+    let before = mail.waits_to_wake(&agent(MAIN), &waits(1), Rests::No);
     assert_eq!(
         before,
         KnownWake::Known(Ok(Wake::LetGo)),
@@ -502,7 +500,7 @@ async fn who_is_not_known_to_be_the_agent_takes_nobodys_place() {
     ];
 
     for (rests, error) in refused {
-        let known = mail.waits_to_wake(&MAIN.into(), &waits(9), rests);
+        let known = mail.waits_to_wake(&agent(MAIN), &waits(9), rests);
         assert_eq!(known, KnownWake::Known(Err(error)));
     }
 
@@ -630,4 +628,13 @@ async fn nobody_looks_for_who_is_not_woken_once_the_asker_left() {
     assert_eq!(left(waits_too), [nobody(waits_too)]);
     assert_eq!(left(looks), [nobody(looks)]);
     assert_eq!(mail.carry_out(reads).await, []);
+}
+
+#[tokio::test]
+async fn i_have_no_agent_that_anybody_wakes_whatever_is_said_of_it() {
+    let mut mail = Mail::new();
+    for rests in [Rests::Yes, Rests::No, Rests::ForAnother] {
+        let known = mail.waits_to_wake(&Actor::Me, &waits(1), rests);
+        assert_eq!(known, KnownWake::Known(Err(DeliveryError::NotASession)));
+    }
 }

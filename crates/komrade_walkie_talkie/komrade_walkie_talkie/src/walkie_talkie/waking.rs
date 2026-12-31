@@ -135,15 +135,19 @@ pub(super) fn begin_waking(
 }
 
 impl WalkieTalkie {
-    /// What is known for `wait`, whose agent `rests` or not in `session`. Each turn that ends begins another one, and
+    /// What is known for `wait` of `actor`, whose agent `rests` or not. Each turn that ends begins another one, and
     /// nothing ends those before it.
     pub(super) fn waits_to_wake(
         &mut self,
-        session: &SessionId,
+        actor: &Actor,
         wait: &WaitToWake,
         rests: Rests,
         now: DateTime<Utc>,
     ) -> KnownWake {
+        let session = match actor {
+            Actor::Me => return KnownWake::Known(Err(DeliveryError::NotASession)),
+            Actor::Session { id, .. } => id,
+        };
         // Before anything is noted: what an agent runs would take the place of the one that waits for the agent.
         let is_at_rest = match rests {
             Rests::Yes => true,

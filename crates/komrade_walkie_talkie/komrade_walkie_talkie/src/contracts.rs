@@ -29,6 +29,11 @@ impl MailBook {
             last: self.last.saturating_add(1),
         }
     }
+
+    /// The ID of the message with the `number`, whether it is kept or not.
+    pub fn id_of(&self, number: NonZeroU64) -> MessageId {
+        MessageId::new(self.mark.clone(), number)
+    }
 }
 
 /// A message to keep, which was kept nowhere before.

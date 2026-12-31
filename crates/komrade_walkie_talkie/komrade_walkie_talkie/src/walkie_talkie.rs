@@ -13,9 +13,7 @@ mod waking;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use komrade_kernel::{
-    Address, MailMark, MessageId, RequestId, SafehouseId, SessionAddress, SessionId,
-};
+use komrade_kernel::{Address, MailMark, MessageId, RequestId, SafehouseId, SessionId};
 
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{
@@ -123,20 +121,16 @@ pub enum Input {
     /// A [`Request::Wake`] is answered with [`Wake::NotYet`] then, and counts for nothing: the agent does not hear of it. A
     /// [`Request::WhoIsNotWoken`] is answered with nobody. Every other one is carried out all the same.
     AskerLeft { ticket: Ticket },
-    /// The agent of `session` takes its mail. Answered with [`Answer::KnownDelivery`].
+    /// The agent of `actor` takes its mail. Answered with [`Answer::KnownDelivery`].
     ///
     /// It reads and keeps no mail, so it does not wait for a request that does.
-    TakesDelivery {
-        ticket: Ticket,
-        session: SessionId,
-        address: Option<SessionAddress>,
-    },
-    /// Somebody waits to wake the agent of `session`, which `rests` or not. Answered with [`Answer::KnownWake`].
+    TakesDelivery { ticket: Ticket, actor: Actor },
+    /// Somebody waits to wake the agent of `actor`, which `rests` or not. Answered with [`Answer::KnownWake`].
     ///
     /// It reads and keeps no mail, so it does not wait for a request that does.
     WaitsToWake {
         ticket: Ticket,
-        session: SessionId,
+        actor: Actor,
         wait: WaitToWake,
         rests: Rests,
     },
@@ -479,21 +473,17 @@ impl WalkieTalkie {
                 }
             }
             Input::AskerLeft { ticket } => self.asker_left(ticket, &mut outputs),
-            Input::TakesDelivery {
-                ticket,
-                session,
-                address,
-            } => {
-                let answer = Answer::KnownDelivery(self.takes_delivery(&session, address));
+            Input::TakesDelivery { ticket, actor } => {
+                let answer = Answer::KnownDelivery(self.takes_delivery(&actor));
                 outputs.push(Output::Answer { ticket, answer });
             }
             Input::WaitsToWake {
                 ticket,
-                session,
+                actor,
                 wait,
                 rests,
             } => {
-                let known = self.waits_to_wake(&session, &wait, rests, now);
+                let known = self.waits_to_wake(&actor, &wait, rests, now);
                 let answer = Answer::KnownWake(known);
                 outputs.push(Output::Answer { ticket, answer });
             }
