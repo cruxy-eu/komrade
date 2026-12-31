@@ -695,6 +695,8 @@ enum WholeFile {
     Open { patch: Arc<FilePatch>, opened: u64 },
     /// It is whole, and its lines were let go of: they are read again when its change is shown.
     LetGo,
+    /// The same, and nobody answered when they were read again. They are once the stream of its change begins anew.
+    NotAnswered,
 }
 
 /// Why the text of a file was asked for.
@@ -1215,6 +1217,9 @@ impl ChangeState {
                     self.gone.insert(change.clone());
                 } else if is_shown {
                     self.gone.remove(&change);
+                }
+                if let StreamMessage::Snapshot(_) = &*message {
+                    self.may_read_again(&change);
                 }
                 let heard = self.stamping.heard(&change);
                 let held = self.held.entry(change.clone()).or_default();
@@ -2139,7 +2144,7 @@ impl ChangeState {
                 self.renew_the_extent(position, clicked, Extent::Whole);
                 None
             }
-            None => {
+            Some(WholeFile::NotAnswered) | None => {
                 let asks = self.asks_for(&file)?;
                 let asked = WholeFile::Asked(Asking::ToOpen { clicked });
                 self.whole_files.insert(file, asked);
@@ -2177,6 +2182,15 @@ impl ChangeState {
             }
         }
         events
+    }
+
+    /// The daemon of `change` answers again, so the files that nobody read are asked for once more.
+    fn may_read_again(&mut self, change: &ChangeRef) {
+        for ((of, _), file) in &mut self.whole_files {
+            if of == change && *file == WholeFile::NotAnswered {
+                *file = WholeFile::LetGo;
+            }
+        }
     }
 
     /// Lets go of the changes that left the inbox. What the shown row names is drawn, and stays.
@@ -2229,6 +2243,10 @@ impl ChangeState {
                 self.whole_files.remove(&file);
                 let why = words::no_text(&other);
                 return Some(self.does_not_open(&file, ToastTone::Warning, why));
+            }
+            Err(NotRead::NotAnswered { .. }) if asking == Asking::Again => {
+                self.whole_files.insert(file, WholeFile::NotAnswered);
+                return None;
             }
             Err(why) => {
                 self.whole_files.remove(&file);
