@@ -185,7 +185,7 @@ impl Wheel {
             return true;
         }
         let strength = turn.by.size();
-        let rested = now - gesture.turned_at > RESTS_AFTER;
+        let rested = is_over(gesture.turned_at, RESTS_AFTER, now);
         // It fell below a third of what it was, and then rises to two and a half times that.
         let came_down = gesture.low * 3 < gesture.peak;
         let is_pushed = came_down && strength > PUSH.size() && strength * 2 > gesture.low * 5;
@@ -198,6 +198,11 @@ impl Wheel {
     }
 
     fn can_go(&self, now: Timestamp) -> bool {
-        self.went_at.is_none_or(|at| now - at > NEXT_AFTER)
+        self.went_at.is_none_or(|at| is_over(at, NEXT_AFTER, now))
     }
+}
+
+/// Whether `span` is over since then. A clock that was set back holds the wheel for no longer than it should.
+fn is_over(since: Timestamp, span: TimeDelta, now: Timestamp) -> bool {
+    now < since || now - since > span
 }

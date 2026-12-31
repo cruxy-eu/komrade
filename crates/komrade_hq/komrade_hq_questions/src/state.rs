@@ -1123,7 +1123,9 @@ impl QuestionsState {
     /// Whether I am at the question for long enough to take an answer that nothing takes back.
     fn has_stood(&self, question: &Question, now: Timestamp) -> bool {
         let since = self.stands_since.unwrap_or(now);
-        question.kind() != Kind::Final || now >= since + FINAL_STANDS_FOR
+        // A clock that was set back holds no key for longer than it should.
+        let has_stood = now < since || now >= since + FINAL_STANDS_FOR;
+        question.kind() != Kind::Final || has_stood
     }
 
     /// Changes what I have for the question that I am at, and answers it once `with` says with what.
