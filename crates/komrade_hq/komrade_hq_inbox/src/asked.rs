@@ -38,10 +38,7 @@ pub(crate) fn why_github_is_not_asked(sources: &[Source], now: Timestamp) -> Opt
             "GitHub is switched off",
             "It is not asked until you switch it on in the menu bar.",
         ),
-        Some(_) => (
-            "GitHub asks to wait",
-            "It is asked again by itself after that.",
-        ),
+        Some(_) => ("GitHub asks to wait", "A refresh after that asks it again."),
         None => (
             "GitHub is not asked",
             "The daemon does not say that it reads GitHub.",

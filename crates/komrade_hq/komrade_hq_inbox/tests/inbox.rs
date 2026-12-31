@@ -5106,7 +5106,7 @@ fn what_i_want_of_github_is_told_to_be_not_asked_when_it_is_off_waits_or_is_no_s
         inbox.handle(sources_changed(SECOND_REVISION, sources), morning());
         let events = inbox.handle(InboxInput::GitHubWanted, morning());
         let mut said = events.into_iter().map(|event| match event {
-            InboxEvent::Say(toast) => toast.title,
+            InboxEvent::Say(toast) => (toast.title, toast.reason),
             other => panic!("{other:?}"),
         });
         said.next()
@@ -5119,14 +5119,17 @@ fn what_i_want_of_github_is_told_to_be_not_asked_when_it_is_off_waits_or_is_no_s
         vec![source("github.com", status)]
     };
     let title = |says: &str| Some(says.to_owned());
-    assert_eq!(told(github(ForgeError::NotSignedIn)), None);
+    let titled = |sources| told(sources).map(|(title, _)| title);
+    assert_eq!(titled(github(ForgeError::NotSignedIn)), None);
     assert_eq!(
-        told(github(ForgeError::SwitchedOff)),
+        titled(github(ForgeError::SwitchedOff)),
         title("GitHub is switched off")
     );
     let waits = ForgeError::AskedToWait { until: later };
-    assert_eq!(told(github(waits)), title("GitHub asks to wait"));
-    assert_eq!(told(Vec::new()), title("GitHub is not asked"));
+    let (waits, then) = told(github(waits)).expect("I am told");
+    assert_eq!(waits, "GitHub asks to wait");
+    assert_eq!(then, "A refresh after that asks it again.");
+    assert_eq!(titled(Vec::new()), title("GitHub is not asked"));
 }
 
 #[test]
