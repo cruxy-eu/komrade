@@ -104,9 +104,11 @@ pub trait Terminals: Send + Sync {
         sizing: Sizing,
     ) -> impl Future<Output = Result<Self::Attached, AttachTerminalError>> + Send;
 
-    /// Gives a terminal another name. What runs in it and the clients that show it stay.
+    /// Gives the terminal of the session `of` another name. What runs in it and the clients that show it stay. From then
+    /// on it says [whose it is](LiveTerminal::renamed_for), and it never has the new name without saying so.
     fn rename(
         &self,
+        of: &SessionId,
         from: &TerminalName,
         to: &TerminalName,
     ) -> impl Future<Output = Result<(), RenameTerminalError>> + Send;
@@ -192,6 +194,8 @@ pub struct LiveTerminal {
     /// by hand says nothing.
     pub is_marked: bool,
     pub started_by: StartedBy,
+    /// The session that it was renamed for, as it says itself. One that never was says nothing.
+    pub renamed_for: Option<SessionId>,
     /// Whether a terminal client shows it. One that is [attached](Terminals::attach) as a stream counts.
     pub attached: bool,
     /// When something last happened in it, in seconds: of two, the greater one is later.
@@ -207,6 +211,7 @@ impl LiveTerminal {
             directory: directory.into(),
             is_marked: true,
             started_by: StartedBy::Komrade,
+            renamed_for: None,
             attached: false,
             last_active: 0,
             windows: Vec::new(),

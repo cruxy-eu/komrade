@@ -205,6 +205,32 @@ impl Thread {
         self.replies.iter().find(|it| it.waits())
     }
 
+    /// Refuses when `comment` of this thread says something else than somebody `saw`.
+    fn still_says(&self, comment: CommentId, saw: &Says) -> Result<(), CommentError> {
+        let reply = self.replies.iter().find(|it| it.id == comment);
+        let is_seen = match reply {
+            Some(reply) => saw.is_same_as(&Says::Words(reply.words.clone())),
+            None => saw.is_same_as(&self.comment.says),
+        };
+        match is_seen {
+            true => Ok(()),
+            false => Err(CommentError::SaysAnother { comment }),
+        }
+    }
+
+    /// Refuses when this thread, which somebody wants to replace, is not what they `saw` on its place.
+    fn is_what_was_seen(&self, saw: &OnThePlace) -> Result<(), CommentError> {
+        let there = self.comment.id;
+        match saw {
+            OnThePlace::Comment { comment, says } if *comment == there => {
+                self.still_says(there, says)
+            }
+            OnThePlace::Nothing | OnThePlace::Comment { .. } => {
+                Err(CommentError::SaysAnother { comment: there })
+            }
+        }
+    }
+
     /// The numbers of its comment and its replies.
     fn numbers(&self) -> impl Iterator<Item = CommentId> {
         let replies = self.replies.iter().map(|it| it.id);
@@ -498,11 +524,21 @@ pub enum CommentError {
     AnswersFull { most: usize },
     #[error("comment {} did not go from this change, so it cannot come back", comment.0)]
     NeverWent { comment: CommentId },
+    /// Whoever asks named what it saw, and something else was written there since.
+    #[error("comment {} says something else by now, so it stays as it is", comment.0)]
+    SaysAnother { comment: CommentId },
     #[error(
         "the file of comment {} could not be read, so it is not known where it is now",
         comment.0
     )]
     NotPlaced { comment: CommentId },
+}
+
+/// What somebody saw of my draft on the place where a thread comes back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnThePlace {
+    Nothing,
+    Comment { comment: CommentId, says: Says },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -759,8 +795,14 @@ impl ReviewLog {
     }
 
     /// Adds a comment. One of mine on the same place that was not sent says that then too, or goes when the text there
-    /// is another one than it was written on.
-    pub fn add(&mut self, new: NewComment, places: &mut Places, now: Timestamp) -> Changed {
+    /// is another one than it was written on. It stays as it is when it is not what somebody `saw` there.
+    pub fn add(
+        &mut self,
+        new: NewComment,
+        saw: &OnThePlace,
+        places: &mut Places,
+        now: Timestamp,
+    ) -> Result<Changed, CommentError> {
         let NewComment {
             anchor,
             written_on,
@@ -774,6 +816,12 @@ impl ReviewLog {
             Some(before) => says.or_else(&before.comment.says),
             None => says,
         };
+        // A client that heard no answer asks again.
+        if let Some(before) = &before
+            && !before.comment.says.is_same_as(&says)
+        {
+            before.is_what_was_seen(saw)?;
+        }
         if let Some(before) = &before
             && is_same_text(&before.anchor, &anchor)
         {
@@ -788,10 +836,10 @@ impl ReviewLog {
             };
             self.says_now(before, &thread);
             self.threads.insert(thread.id, thread.clone());
-            return Changed {
+            return Ok(Changed {
                 thread,
                 before: Some(before.clone()),
-            };
+            });
         }
         if let Some(before) = &before {
             self.take_out(before.id, places);
@@ -799,14 +847,17 @@ impl ReviewLog {
         let says = on_these_lines(says, &sits);
         let thread = self.write((anchor, written_on, of_head, written_in), says, None, now);
         places.insert(thread.id, sits);
-        Changed { thread, before }
+        Ok(Changed { thread, before })
     }
 
     /// Has a comment that was not sent say something else, and returns its thread with what it was before.
+    ///
+    /// It stays when it says something else by now than somebody `saw`.
     pub fn change_comment(
         &mut self,
         comment: CommentId,
         says: Says,
+        saw: &Says,
         places: &Places,
     ) -> Result<Changed, CommentError> {
         let before = self.not_sent(comment)?.clone();
@@ -823,6 +874,10 @@ impl ReviewLog {
             }
             (None, _) => says,
         };
+        // A client that heard no answer asks again.
+        if !before.comment.says.is_same_as(&says) {
+            before.still_says(comment, saw)?;
+        }
         let mut thread = before.clone();
         thread.comment.says = says;
         self.says_now(&before, &thread);
@@ -834,12 +889,16 @@ impl ReviewLog {
     }
 
     /// Takes off a comment or a reply of mine that was not sent. Returns its thread as it was with it.
+    ///
+    /// It stays when it says something else by now than somebody `saw`.
     pub fn delete(
         &mut self,
         comment: CommentId,
+        saw: &Says,
         places: &mut Places,
     ) -> Result<Thread, CommentError> {
         let thread = self.not_sent(comment)?.clone();
+        thread.still_says(comment, saw)?;
         if thread.comment.id == comment {
             self.take_out(thread.id, places);
         } else if let Some(held) = self.threads.get_mut(&thread.id) {
@@ -850,10 +909,13 @@ impl ReviewLog {
 
     /// Puts back a thread that went, under its own numbers. The one on its place that was not sent goes. A client that heard
     /// no answer asks again, so one that is back already stays.
+    ///
+    /// It replaces nothing but what somebody `saw` on the place.
     pub fn restore(
         &mut self,
         thread: Thread,
         sits: Sits,
+        saw: &OnThePlace,
         places: &mut Places,
     ) -> Result<Changed, CommentError> {
         let comment = thread.comment.id;
@@ -879,6 +941,7 @@ impl ReviewLog {
         }
         let before = self.not_sent_at(&sits, places, None).cloned();
         if let Some(before) = &before {
+            before.is_what_was_seen(saw)?;
             self.take_out(before.id, places);
         }
         places.insert(thread.id, sits);

@@ -9,8 +9,8 @@ use komrade_hq_shell::{ChangeRef, Goes, History, Step, StepId, StepOutcome};
 use komrade_kernel::Repository;
 use komrade_review_api::{
     ChangeComment, Changed, DeleteComment, DraftError, MarkError, MarkMoves, MarkRead, MarkSeen,
-    MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, RestoreComment, Says, SeenMark, Thread,
-    UnmarkSeen, UnmarkViewed, ViewState, WrittenText,
+    MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, OnThePlace, RestoreComment, Says,
+    SeenMark, Thread, UnmarkSeen, UnmarkViewed, ViewState, WrittenText,
 };
 
 use crate::drafting::{NotWritten, Write, Wrote};
@@ -277,11 +277,13 @@ fn seen_before(mark: &ChangeMark, was: Option<&SeenMark>) -> Option<ChangeMark> 
 /// and what is resolved.
 pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operation>> {
     let ChangeRef { repository, branch } = change;
-    let restore = |thread: &Thread| {
+    // Each names what the other one leaves, so it touches nothing that another window wrote there since.
+    let restore = |thread: &Thread, saw: OnThePlace| {
         Operation::Restore(RestoreComment {
             repository: repository.clone(),
             branch: branch.clone(),
             thread: Box::new(thread.clone()),
+            saw,
         })
     };
     let delete = |thread: &Thread| {
@@ -289,18 +291,16 @@ pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operatio
             repository: repository.clone(),
             branch: branch.clone(),
             comment: thread.comment.number,
+            saw: said(thread),
         })
     };
-    let says = |thread: &Thread| {
+    let says = |thread: &Thread, saw: &Thread| {
         Operation::Change(ChangeComment {
             repository: repository.clone(),
             branch: branch.clone(),
             comment: thread.comment.number,
-            says: Says {
-                stamp: thread.comment.stamp.as_ref().map(|stamp| stamp.kind),
-                words: thread.comment.words.clone(),
-                suggestion: thread.comment.suggestion.clone(),
-            },
+            says: said(thread),
+            saw: said(saw),
         })
     };
     let (sets, puts_back) = match wrote {
@@ -308,18 +308,41 @@ pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operatio
             let Changed { thread, before } = &**changed;
             match before {
                 Some(before) if before == thread => return None,
-                Some(before) if before.id == thread.id => (says(thread), says(before)),
-                Some(before) => (restore(thread), restore(before)),
+                Some(before) if before.id == thread.id => {
+                    (says(thread, before), says(before, thread))
+                }
+                Some(before) => (
+                    restore(thread, there(before)),
+                    restore(before, there(thread)),
+                ),
                 // Set again it keeps its number.
-                None => (restore(thread), delete(thread)),
+                None => (restore(thread, OnThePlace::Nothing), delete(thread)),
             }
         }
-        Wrote::Deleted(gone) => (delete(gone), restore(gone)),
+        Wrote::Deleted(gone) => (delete(gone), restore(gone, OnThePlace::Nothing)),
         Wrote::Resolved(_) | Wrote::Taken { .. } | Wrote::Mailed(_) | Wrote::Ended(_) => {
             return None;
         }
     };
     Some(Step { sets, puts_back })
+}
+
+/// What the comment of `thread` says.
+pub(crate) fn said(thread: &Thread) -> Says {
+    let comment = &thread.comment;
+    Says {
+        stamp: comment.stamp.as_ref().map(|stamp| stamp.kind),
+        words: comment.words.clone(),
+        suggestion: comment.suggestion.clone(),
+    }
+}
+
+/// `thread`, as what is on its place.
+pub(crate) fn there(thread: &Thread) -> OnThePlace {
+    OnThePlace::Comment {
+        comment: thread.comment.number,
+        says: said(thread),
+    }
 }
 
 /// What came of an undo or a redo on `change` that review answered with `answer`.
@@ -484,6 +507,7 @@ impl InTheWay {
             | DraftError::TooManyReplies { .. }
             | DraftError::AnswersFull { .. }
             | DraftError::NeverWent { .. }
+            | DraftError::SaysAnother { .. }
             | DraftError::NothingToSend
             | DraftError::OnlyKeep
             | DraftError::TooLong { .. }

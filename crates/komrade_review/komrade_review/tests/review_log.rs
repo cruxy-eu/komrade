@@ -6,10 +6,10 @@ use chrono::TimeDelta;
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
     Caller, ChangeHead, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange,
-    DiffState, EndError, FileHash, FinishError, Given, NamedThread, NewComment, OldLines, PlacedAt,
-    Places, Reply, ReplyBy, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts,
-    ReviewedDiff, Says, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError,
-    Thread, ThreadId, Timestamp, ToSend, Verdict, Words,
+    DiffState, EndError, FileHash, FinishError, Given, NamedThread, NewComment, OldLines,
+    OnThePlace, PlacedAt, Places, Reply, ReplyBy, ResolvedBy, ReviewId, ReviewLog, ReviewLogError,
+    ReviewLogParts, ReviewedDiff, Says, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion,
+    TakeError, Thread, ThreadId, Timestamp, ToSend, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -122,7 +122,18 @@ impl Draft {
         Sits::of(anchor, written_in, &self.patch, texts)
     }
 
+    /// Whoever writes sees what is there.
     fn add(&mut self, place: Sided<Span>, says: Says) -> Changed {
+        self.add_where(place, says, None).unwrap()
+    }
+
+    /// Adds a comment where somebody saw what is `named`, or what is there.
+    fn add_where(
+        &mut self,
+        place: Sided<Span>,
+        says: Says,
+        named: Option<&OnThePlace>,
+    ) -> Result<Changed, CommentError> {
         let texts = FileSides {
             old: Some(self.old.as_str()),
             new: Some(self.new.as_str()),
@@ -140,7 +151,40 @@ impl Draft {
             of_head: self.at,
             says,
         };
-        self.log.add(new, &mut self.places, now())
+        let there = |it: &&Thread| {
+            let is_there =
+                |sits: &Sits| (&sits.path, sits.placed) == (&new.sits.path, new.sits.placed);
+            self.log.stands(it) == Stands::NotSent && self.places.get(&it.id).is_some_and(is_there)
+        };
+        // One of a finished review may be there too, and the one of the draft is newer.
+        let saw = self.log.threads().filter(there).last();
+        let saw = saw.map_or(OnThePlace::Nothing, |it| OnThePlace::Comment {
+            comment: it.comment.id,
+            says: it.comment.says.clone(),
+        });
+        let saw = named.cloned().unwrap_or(saw);
+        self.log.add(new, &saw, &mut self.places, now())
+    }
+
+    /// What `comment` says, or anything when it is not there.
+    fn what_is_said(&self, comment: CommentId) -> Says {
+        let thread = self.log.thread_of(comment);
+        let reply = thread.and_then(|it| it.replies.iter().find(|it| it.id == comment));
+        match (reply, thread) {
+            (Some(reply), _) => Says::Words(reply.words.clone()),
+            (None, Some(thread)) => thread.comment.says.clone(),
+            (None, None) => stamp(StampKind::Keep),
+        }
+    }
+
+    fn change(&mut self, comment: CommentId, says: Says) -> Result<Changed, CommentError> {
+        let saw = self.what_is_said(comment);
+        self.log.change_comment(comment, says, &saw, &self.places)
+    }
+
+    fn delete(&mut self, comment: CommentId) -> Result<Thread, CommentError> {
+        let saw = self.what_is_said(comment);
+        self.log.delete(comment, &saw, &mut self.places)
     }
 
     fn stamp(&mut self, place: Sided<Span>, kind: StampKind) -> CommentId {
@@ -273,29 +317,30 @@ fn delete_is_put_back_on_lines_that_the_change_took_out() {
 fn a_comment_that_was_not_sent_changes_and_goes_and_comes_back_under_its_number() {
     let mut draft = Draft::new();
     let comment = draft.stamp(data(), StampKind::Bad);
-    let changed = draft
-        .log
-        .change_comment(comment, words("shorter"), &draft.places)
-        .unwrap();
+    let changed = draft.change(comment, words("shorter")).unwrap();
     assert_eq!(changed.thread.comment.says, words("shorter"));
     assert_eq!(changed.before.unwrap().comment.says, stamp(StampKind::Bad));
 
-    let gone = draft.log.delete(comment, &mut draft.places).unwrap();
+    let gone = draft.delete(comment).unwrap();
     assert_eq!(draft.stands(comment), None);
     let other = draft.stamp(data(), StampKind::Why);
     assert_eq!(other, CommentId(2));
 
     let sits = draft.sits(&gone.anchor, gone.written_in);
+    let saw = OnThePlace::Comment {
+        comment: other,
+        says: stamp(StampKind::Why),
+    };
     let back = draft
         .log
-        .restore(gone.clone(), sits.clone(), &mut draft.places);
+        .restore(gone.clone(), sits.clone(), &saw, &mut draft.places);
     let back = back.unwrap();
     assert_eq!(back.thread, gone);
     assert_eq!(back.before.unwrap().comment.id, other);
     let threads = draft.log.clone();
     let again = draft
         .log
-        .restore(gone.clone(), sits.clone(), &mut draft.places);
+        .restore(gone.clone(), sits.clone(), &saw, &mut draft.places);
     let again = again.unwrap();
     assert_eq!(
         (again.thread, again.before),
@@ -303,12 +348,138 @@ fn a_comment_that_was_not_sent_changes_and_goes_and_comes_back_under_its_number(
     );
     assert_eq!(draft.log, threads, "it counts once");
 
-    draft
-        .log
-        .change_comment(comment, words("x"), &draft.places)
-        .unwrap();
-    let again = draft.log.restore(gone, sits, &mut draft.places);
+    draft.change(comment, words("x")).unwrap();
+    let again = draft.log.restore(gone, sits, &saw, &mut draft.places);
     assert_eq!(again, Err(CommentError::NeverWent { comment }));
+}
+
+/// Another window writes on [`data`], where `draft` has a stamp of this one.
+fn with_words_of_another_window(draft: &mut Draft) -> (CommentId, Says) {
+    let written = draft.add(data(), words("Is this right?")).thread.comment;
+    (written.id, written.says)
+}
+
+#[test]
+fn a_comment_that_says_something_else_than_i_saw_does_not_go() {
+    let mut draft = Draft::new();
+    let comment = draft.stamp(data(), StampKind::Bad);
+    let (written, says) = with_words_of_another_window(&mut draft);
+    assert_eq!(written, comment);
+    let before = draft.log.clone();
+
+    let saw = stamp(StampKind::Bad);
+    let refused = draft.log.delete(comment, &saw, &mut draft.places);
+    assert_eq!(refused, Err(CommentError::SaysAnother { comment }));
+    assert_eq!(draft.log, before);
+
+    let gone = draft.log.delete(comment, &says, &mut draft.places);
+    assert_eq!(gone.unwrap().comment.says, says);
+}
+
+#[test]
+fn a_comment_that_says_something_else_than_i_saw_does_not_change() {
+    let mut draft = Draft::new();
+    let comment = draft.stamp(data(), StampKind::Bad);
+    let (_, says) = with_words_of_another_window(&mut draft);
+    let before = draft.log.clone();
+
+    let (saw, back) = (stamp(StampKind::Bad), stamp(StampKind::Why));
+    let mut change = |saw: &Says| {
+        let places = &draft.places;
+        let changed = draft.log.change_comment(comment, back.clone(), saw, places);
+        (changed.map(|it| it.thread.comment.says), draft.log.clone())
+    };
+    let refused = Err(CommentError::SaysAnother { comment });
+    assert_eq!(change(&saw), (refused, before));
+
+    assert_eq!(change(&says).0, Ok(back.clone()));
+    assert_eq!(change(&says).0, Ok(back.clone()), "I heard no answer");
+}
+
+#[test]
+fn a_put_back_that_became_delete_as_its_lines_are_kept_now_is_what_i_saw() {
+    let mut draft = Draft::new();
+    let comment = draft.stamp(Sided::Old(line(2)), StampKind::Delete);
+    let saw = stamp(StampKind::PutBack);
+    assert_eq!(draft.log.thread_of(comment).unwrap().comment.says, saw);
+
+    let sits = draft.places.values_mut().next().unwrap();
+    sits.old_lines = OldLines::Stay;
+    let written = Says::Both {
+        stamp: StampKind::PutBack.into(),
+        words: Words::new("why", Given::Typed).unwrap(),
+    };
+    let mut change = |says: Says| {
+        let changed = draft.change(comment, says);
+        changed.unwrap().thread.comment.says
+    };
+    change(written);
+    assert_eq!(change(saw.clone()), stamp(StampKind::Delete));
+
+    let gone = draft.log.delete(comment, &saw, &mut draft.places);
+    assert_eq!(gone.map(|it| it.comment.id), Ok(comment));
+}
+
+#[test]
+fn what_i_write_on_a_place_leaves_what_i_did_not_see_there() {
+    // On the text that is there, and on another one since a push.
+    for text in [NEW.to_owned(), NEW.replace("let data", "let info")] {
+        let mut draft = Draft::new();
+        let comment = draft.stamp(data(), StampKind::Bad);
+        let (_, says) = with_words_of_another_window(&mut draft);
+        draft.moves_to(&text);
+        let before = draft.log.clone();
+
+        let on_it = |says| OnThePlace::Comment { comment, says };
+        let refused = Err(CommentError::SaysAnother { comment });
+        for saw in [OnThePlace::Nothing, on_it(stamp(StampKind::Bad))] {
+            let added = draft.add_where(data(), words("Mine"), Some(&saw));
+            assert_eq!(added, refused, "{saw:?}");
+            assert_eq!(draft.log, before);
+        }
+        let again = draft.add_where(data(), says.clone(), Some(&OnThePlace::Nothing));
+        assert_eq!(
+            again.unwrap().thread.comment.says,
+            says,
+            "I heard no answer"
+        );
+
+        let there = draft.log.threads().last().unwrap().comment.id;
+        let saw = OnThePlace::Comment {
+            comment: there,
+            says,
+        };
+        let added = draft.add_where(data(), words("Mine"), Some(&saw)).unwrap();
+        let words = added.thread.comment.says.words().cloned();
+        assert_eq!(words.unwrap().as_str(), "Mine");
+    }
+}
+
+#[test]
+fn a_thread_that_comes_back_takes_the_place_of_what_i_saw_there_alone() {
+    let mut draft = Draft::new();
+    let comment = draft.stamp(data(), StampKind::Bad);
+    let gone = draft.delete(comment).unwrap();
+    let sits = draft.sits(&gone.anchor, gone.written_in);
+    let (other, says) = with_words_of_another_window(&mut draft);
+    let before = draft.log.clone();
+
+    let on_it = |comment, says| OnThePlace::Comment { comment, says };
+    let mut restore = |saw: &OnThePlace| {
+        let (thread, places) = (gone.clone(), &mut draft.places);
+        let restored = draft.log.restore(thread, sits.clone(), saw, places);
+        restored.map(|it| it.before.map(|it| it.comment.id))
+    };
+    for saw in [
+        OnThePlace::Nothing,
+        on_it(other, stamp(StampKind::Bad)),
+        on_it(comment, says.clone()),
+    ] {
+        let refused = Err(CommentError::SaysAnother { comment: other });
+        assert_eq!(restore(&saw), refused, "{saw:?}");
+    }
+    assert_eq!(restore(&on_it(other, says)), Ok(Some(other)));
+    assert_ne!(draft.log, before);
 }
 
 #[test]
@@ -319,7 +490,10 @@ fn a_comment_that_was_never_there_or_was_sent_does_not_come_back() {
     let mut restore = |change: fn(&mut Thread)| {
         let mut other = thread.clone();
         change(&mut other);
-        let restored = draft.log.restore(other, sits.clone(), &mut draft.places);
+        let restored =
+            draft
+                .log
+                .restore(other, sits.clone(), &OnThePlace::Nothing, &mut draft.places);
         restored.is_ok()
     };
 
@@ -336,12 +510,9 @@ fn what_was_sent_or_is_on_its_way_does_not_change() {
     assert_eq!(draft.stands(comment), Some(Stands::OnItsWay));
 
     let on_its_way = CommentError::OnItsWay { comment };
-    let changed = draft.log.change_comment(comment, words("x"), &draft.places);
+    let changed = draft.change(comment, words("x"));
     assert_eq!(changed, Err(on_its_way.clone()));
-    assert_eq!(
-        draft.log.delete(comment, &mut draft.places),
-        Err(on_its_way.clone())
-    );
+    assert_eq!(draft.delete(comment), Err(on_its_way.clone()));
     let resolved = draft.log.resolve(
         NamedThread::Thread(draft.thread(comment)),
         &Caller::Me,
@@ -351,7 +522,7 @@ fn what_was_sent_or_is_on_its_way_does_not_change() {
 
     draft.end(1, SendingEnded::Sent { message: None });
     let sent = CommentError::WasSent { comment };
-    let changed = draft.log.change_comment(comment, words("x"), &draft.places);
+    let changed = draft.change(comment, words("x"));
     assert_eq!(changed, Err(sent));
     // Its place takes a new one.
     assert_eq!(draft.stamp(data(), StampKind::Why), CommentId(2));
@@ -416,10 +587,7 @@ fn what_was_sent_by_one_window_and_refused_for_the_other_was_sent() {
     let comment = draft.stamp(data(), StampKind::Bad);
     draft.take(1).unwrap();
     draft.end(1, SendingEnded::Refused);
-    draft
-        .log
-        .change_comment(comment, words("x"), &draft.places)
-        .unwrap();
+    draft.change(comment, words("x")).unwrap();
     assert_eq!(end(&mut draft, sent()), otherwise);
     assert_eq!(draft.stands(comment), Some(Stands::NotSent));
 
@@ -529,7 +697,7 @@ fn a_thread_that_is_on_no_known_place_is_not_replaced_and_not_sent() {
 
     assert_eq!(draft.take(1), Err(TakeError::NotPlaced { comment }));
     let delete = stamp(StampKind::Delete);
-    let changed = draft.log.change_comment(comment, delete, &draft.places);
+    let changed = draft.change(comment, delete);
     assert_eq!(changed, Err(CommentError::NotPlaced { comment }));
     assert_eq!(draft.add(data(), stamp(StampKind::Why)).before, None);
     assert_eq!(draft.stands(comment), Some(Stands::NotSent));
@@ -1211,12 +1379,10 @@ fn i_have_one_reply_at_most_that_was_not_sent_and_another_one_changes_it() {
     assert_eq!(draft.said_under(why), ["No"]);
     assert_eq!(changed.thread.waiting_reply().unwrap().id, number);
     let is_a_reply = CommentError::IsAReply { comment: number };
-    let change = draft
-        .log
-        .change_comment(number, words("Maybe"), &draft.places);
+    let change = draft.change(number, words("Maybe"));
     assert_eq!(change, Err(is_a_reply));
 
-    draft.log.delete(number, &mut draft.places).unwrap();
+    draft.delete(number).unwrap();
     assert_eq!(draft.said_under(why), Vec::<&str>::new());
     assert_eq!(draft.stands(why), Some(Stands::Sent), "its thread stays");
 
@@ -1229,7 +1395,7 @@ fn i_have_one_reply_at_most_that_was_not_sent_and_another_one_changes_it() {
         draft.reply(why, &Caller::Me, "Now"),
         Err(on_its_way.clone())
     );
-    assert_eq!(draft.log.delete(next, &mut draft.places), Err(on_its_way));
+    assert_eq!(draft.delete(next), Err(on_its_way));
     draft.end(2, SendingEnded::Refused);
     draft.reply(why, &Caller::Me, "Now").unwrap();
     assert_eq!(draft.said_under(why), ["Now"], "it was not sent");
@@ -1626,11 +1792,9 @@ fn a_comment_of_a_finished_review_does_not_change_and_is_sent_all_the_same() {
     draft.finish(Verdict::Comment);
 
     let error = CommentError::IsFinished { comment: finished };
-    let changed = draft
-        .log
-        .change_comment(finished, words("No."), &draft.places);
+    let changed = draft.change(finished, words("No."));
     assert_eq!(changed, Err(error.clone()));
-    let deleted = draft.log.delete(finished, &mut draft.places);
+    let deleted = draft.delete(finished);
     assert_eq!(deleted, Err(error));
 
     // What I put on its place is of the next review, and both go.

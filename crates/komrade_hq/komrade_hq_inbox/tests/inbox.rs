@@ -5148,15 +5148,55 @@ fn a_change_that_two_workspaces_have_is_the_one_of_mine() {
 }
 
 #[test]
+fn a_change_that_my_workspace_has_at_another_repository_is_the_one_of_mine() {
+    let gizmos = repository_of_links("gizmos", Some(20), READ);
+    let widgets = repository_of_links("widgets", Some(21), READ);
+    let change = ChangeRef {
+        repository: "example.com/acme/widgets".parse().expect("a repository"),
+        branch: "fix/links".to_owned(),
+    };
+    let elsewhere = Row {
+        attachments: widgets.attachments.clone(),
+        ..row("elsewhere")
+    };
+    let rows = vec![elsewhere, links(vec![gizmos, widgets])];
+    let mut inbox = holding(vec![group("project:platform", "platform", rows)]);
+
+    command(&mut inbox, select(GIZMOS_OF_LINKS));
+    let events = command(&mut inbox, InboxCommand::GoToChange { change });
+    assert_eq!(came_to(&events), Some((WIDGETS_OF_LINKS, SelectedBy::Me)));
+}
+
+#[test]
+fn a_change_of_a_workspace_under_mine_comes_before_the_one_of_another() {
+    let has_it = |id: &str| Row {
+        attachments: vec![branch("fix/retry", Some("main"))],
+        ..row(id)
+    };
+    let gizmos = repository_of_links("gizmos", Some(20), READ);
+    let rows = vec![has_it("elsewhere"), links(vec![gizmos, has_it("under")])];
+    let mut inbox = holding(vec![group("project:platform", "platform", rows)]);
+
+    command(&mut inbox, select(GIZMOS_OF_LINKS));
+    let change = change_ref("fix/retry");
+    let events = command(&mut inbox, InboxCommand::GoToChange { change });
+    assert_eq!(came_to(&events), Some(("under", SelectedBy::Me)));
+}
+
+#[test]
 fn a_change_without_a_row_says_so_and_leaves_the_selection() {
     let mut inbox = holding(Vec::new());
     let change = ChangeRef {
         repository: "github.com/acme/gadgets".parse().expect("a repository"),
         branch: "gone".into(),
     };
-    let events = command(&mut inbox, InboxCommand::GoToChange { change });
-    let [InboxEvent::Say(toast)] = events.as_slice() else {
+    let goes = InboxCommand::GoToChange {
+        change: change.clone(),
+    };
+    let events = command(&mut inbox, goes);
+    let [InboxEvent::Say(toast), InboxEvent::ChangeNotListed(gone)] = events.as_slice() else {
         panic!("{events:?}");
     };
+    assert_eq!(gone, &change);
     assert_eq!(toast.title, "`gone` is not in the list");
 }

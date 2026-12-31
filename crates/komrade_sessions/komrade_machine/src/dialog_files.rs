@@ -93,15 +93,17 @@ impl DialogFiles {
     ///
     /// # Errors
     ///
-    /// [`AgentFilesError`] when it was not written. What was there before stays then, also
-    /// when that cannot be read just now.
+    /// [`AgentFilesError`] when it was not written, or may be lost with the power. What was there before stays, also when
+    /// that cannot be read just now, but for an error at the very end: `change` is made then, and not sure to stay.
     pub fn change<T: Serialize + DeserializeOwned>(
         &self,
         session: &SessionId,
         change: impl FnOnce(Vec<T>) -> Vec<T>,
     ) -> Result<(), AgentFilesError> {
         let path = self.file(session)?;
-        let _lock = self.files.writing()?;
+        // Held until the new file is in place, with its sync: one that has its name before it is on disk could be empty
+        // after a loss of power, and what it replaced would be gone.
+        let lock = self.files.writing()?;
         let Entries { known, unreadable } = Entries::read(&path)?.unwrap_or(Entries {
             known: Vec::new(),
             unreadable: Vec::new(),
@@ -120,7 +122,10 @@ impl DialogFiles {
             };
         }
         let text = serde_json::to_string(&after).map_err(not_written)?;
-        replace(&path, &text, Keeps::WithoutPower)
+        replace(&path, &text, Keeps::WithoutPower)?;
+        // Whoever changes it next keeps this name too, or a later one.
+        drop(lock);
+        self.files.keep_names()
     }
 
     /// Every session of which dialogs are left, also one that ended.

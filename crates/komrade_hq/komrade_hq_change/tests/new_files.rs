@@ -12,8 +12,9 @@ use komrade_hq_shell::{ChangeRef, FilePath, Focus, Goes, RowId, SelectedBy, Send
 use komrade_review_api::{
     AddComment, ChangeContent, ChangeFiles, ChangedFile, ContentChange, FileMarks, FileSince,
     FileStatus, FilesAtHead, FilesMarked, HeadsNow, LineRange, MarkError, MarkMoves, MarkRead,
-    MarkSeen, MarkSeenError, MarkViewed, MarkViewedError, Place, ReadState, Says, SinceSeen, Sits,
-    Span, StampKind, Stands, ThreadNow, Threads, Timestamp, UnmarkViewed, ViewState,
+    MarkSeen, MarkSeenError, MarkViewed, MarkViewedError, OnThePlace, Place, ReadState, Says,
+    SinceSeen, Sits, Span, StampKind, Stands, ThreadNow, Threads, Timestamp, UnmarkViewed,
+    ViewState,
 };
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -268,6 +269,7 @@ fn stamp(number: u32, path: &str, stands: Stands) -> ThreadNow {
             words: None,
             suggestion: None,
         },
+        saw: OnThePlace::Nothing,
     });
     let wrote = fixtures::Desk::default().write(add, Timestamp::UNIX_EPOCH);
     let Ok(Wrote::Changed(changed)) = wrote else {
@@ -1056,12 +1058,12 @@ fn an_undo_of_a_mark_that_can_be_tried_again_says_so() {
         (2, MarkViewedError::NoFiles, true),
         (3, MarkViewedError::NoSuchFile { path }, false),
     ] {
-        window.state.handle(ChangeInput::Sets(Sends {
+        window.state.handle(ChangeInput::Sets(Box::new(Sends {
             step: StepId::new("marks", nth),
             goes: Goes::Back,
             operation: operation.clone(),
             other: other.clone(),
-        }));
+        })));
         let refused = NotMarked::NotViewed(why);
         let events = window.state.handle(ChangeInput::Marked(Err(refused)));
         let toast = events.iter().find_map(|event| match event {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, Sends,
+    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, Sends, SentBy,
     ShownWorktree, StepId, Toast, ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom,
     command_for, offered,
 };
@@ -164,12 +164,14 @@ pub enum ChangeInput {
     /// What came of [`ChangeEvent::WriteAsked`].
     Written(Result<Wrote, NotWritten>),
     /// Take back this step, or set it again. What comes of it is told as [`StepNews::Came`].
-    Sets(Sends<Operation>),
+    Sets(Box<Sends<Operation>>),
     /// Take back this step, which review did not answer yet. What comes of it is told the same way, unless the step
     /// changed nothing.
     TakeBack(StepId),
     /// These changes left the inbox. Until that is said, one that review does not know may only be new to its daemon.
     Gone(Vec<ChangeRef>),
+    /// I cannot go to this change, as the inbox does not list it.
+    NotListed(ChangeRef),
     /// The code is no longer in front: something is over it, or the keys went elsewhere. A ring over it closes.
     CodeLeft,
     /// The code has room for `columns` columns of its font.
@@ -354,6 +356,7 @@ impl ChangeInput {
             | Self::Agents(_)
             | Self::Written(_)
             | Self::Gone(_)
+            | Self::NotListed(_)
             | Self::CodeLeft
             | Self::CodeResized { .. }
             | Self::Counted(_)
@@ -429,6 +432,65 @@ impl ChangeCommand {
             | Self::InTheOverview(_)
             | Self::LayOutTheOverview { .. }
             | Self::OpenChangesOn { .. } => false,
+        }
+    }
+
+    /// Who sends it.
+    pub fn sent_by(&self) -> SentBy {
+        match self {
+            Self::InView { .. } | Self::ChangeInView { .. } | Self::WholeInSight { .. } => {
+                SentBy::TheView
+            }
+            Self::SelectFile { .. }
+            | Self::SelectUnchanged { .. }
+            | Self::List { .. }
+            | Self::ToggleListing
+            | Self::LayOut { .. }
+            | Self::ToggleLayout
+            | Self::ToggleFold
+            | Self::ToggleFoldOf { .. }
+            | Self::ToggleWhole
+            | Self::ToggleWholeAt { .. }
+            | Self::ToggleFolder { .. }
+            | Self::ToggleFolderOfFile
+            | Self::ToggleFileTree
+            | Self::ToggleScope
+            | Self::Scrolled
+            | Self::Show { .. }
+            | Self::ToggleNew
+            | Self::MarkSeen
+            | Self::ToggleViewed
+            | Self::ToggleViewedOf { .. }
+            | Self::Sideways { .. }
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomReset
+            | Self::ZoomRound
+            | Self::Press { .. }
+            | Self::Drag { .. }
+            | Self::Release
+            | Self::SelectAll
+            | Self::Copy
+            | Self::EndSelection
+            | Self::SeeTheFieldClosed
+            | Self::Stamp { .. }
+            | Self::TakeOff
+            | Self::WriteWords
+            | Self::WordsTyped { .. }
+            | Self::KeepWords
+            | Self::LeaveWords
+            | Self::ChooseStamp { .. }
+            | Self::InTheList(_)
+            | Self::Send
+            | Self::Speak
+            | Self::OpenRing { .. }
+            | Self::Ring(_)
+            | Self::ToggleOverview
+            | Self::LeaveTheOverview
+            | Self::GoToTheStack
+            | Self::InTheOverview(_)
+            | Self::LayOutTheOverview { .. }
+            | Self::OpenChangesOn { .. } => SentBy::Me,
         }
     }
 
@@ -1053,6 +1115,7 @@ impl ChangeState {
             | ChangeInput::Agents(_)
             | ChangeInput::Written(_)
             | ChangeInput::Gone(_)
+            | ChangeInput::NotListed(_)
             | ChangeInput::Counted(_)
             | ChangeInput::StreamEnded { .. } => KeysAre::MyWords,
             // The row that I am at has other changes now, as when another branch of its stack was pushed.
@@ -1106,7 +1169,7 @@ impl ChangeState {
             }
             ChangeInput::ShowWhatIsSaid(about) => {
                 let change = self.stamping.shows(&about);
-                self.shows = InChanges::TheCode;
+                self.turn_to_what_i_want_to_see();
                 events.extend(change.map(|change| ChangeEvent::GoesToChange { change }));
             }
             // It said that I look.
@@ -1129,6 +1192,7 @@ impl ChangeState {
                     None => {}
                 }
                 self.show(subject, by);
+                self.turn_to_what_i_want_to_see();
                 self.let_go_of_what_is_gone();
             }
             ChangeInput::Window(attention) => {
@@ -1172,12 +1236,13 @@ impl ChangeState {
                 let asked = self.marking.answered(&answer, &self.refusals, &self.gone);
                 events.push(self.was_marked(asked.as_ref(), answer));
             }
-            ChangeInput::Sets(Sends {
-                step,
-                goes,
-                operation,
-                other,
-            }) => {
+            ChangeInput::Sets(sends) => {
+                let Sends {
+                    step,
+                    goes,
+                    operation,
+                    other,
+                } = *sends;
                 let history = ForHistory { step, goes };
                 match (operation, other) {
                     (Operation::Mark(marks), Operation::Mark(other)) => {
@@ -1185,6 +1250,10 @@ impl ChangeState {
                     }
                     (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
+            }
+            ChangeInput::NotListed(change) => {
+                self.going.take_if(|it| it.to == change);
+                self.stamping.cannot_see(&change);
             }
             ChangeInput::Gone(changes) => {
                 self.gone.extend(changes);
@@ -1659,15 +1728,20 @@ impl ChangeState {
         ChangeEvent::GoesToChange { change }
     }
 
-    /// What `subject`, another row, opens on. What a toast shows me is on the code. While it is not known whether there is
-    /// a pull request the overview opens, and stays when there is none.
+    /// What a toast shows me is on the code. While its change is not in front, what I am at stays as it is.
+    fn turn_to_what_i_want_to_see(&mut self) {
+        if self.stamping.wants_to_see_one_of(self.subject.changes()) {
+            self.shows = InChanges::TheCode;
+        }
+    }
+
+    /// What `subject`, another row, opens on. While it is not known whether there is a pull request the overview opens,
+    /// and stays when there is none.
     fn opens_on(&self, subject: &Subject) -> InChanges {
         let change = subject.at().or(subject.changes().first());
         let has_none = change.is_some_and(|it| self.without_pull_request.contains(it));
         match self.options.opens_on {
-            OpensOn::Overview if !has_none && !self.stamping.wants_to_show() => {
-                InChanges::TheOverview
-            }
+            OpensOn::Overview if !has_none => InChanges::TheOverview,
             OpensOn::Overview | OpensOn::SinceMyLastLook | OpensOn::AllFiles => InChanges::TheCode,
         }
     }

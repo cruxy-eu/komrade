@@ -214,9 +214,14 @@ impl<'a, C: Context> Run<'a, C> {
                     ticket,
                     result: self.context.seat().show(&name, how).await,
                 },
-                Output::Rename { ticket, from, to } => Input::Renamed {
+                Output::Rename {
                     ticket,
-                    result: terminals.rename(&from, &to).await,
+                    of,
+                    from,
+                    to,
+                } => Input::Renamed {
+                    ticket,
+                    result: terminals.rename(&of, &from, &to).await,
                 },
                 Output::End { ticket, name } => {
                     let result = if is_awaited() {

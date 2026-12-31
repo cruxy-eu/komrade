@@ -17,10 +17,10 @@ use komrade_review::{
     ChangeUpdate, CommentError, CommentId, CommitId, CommitRange, DiffNotSaved, DiffState,
     DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, FinishError, FinishedReview, Given,
     Input, KeptDiff, KeptReviewLog, ListedReviewLog, ListedReviewLogs, LoadedChangeMarks, Looked,
-    NamedThread, Output, PatchUpTo, ReadError, Request, Review, ReviewConfig, ReviewEvent,
-    ReviewId, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary, ReviewedDiff,
-    Says, SendingEnded, SinceVerdict, Stamp, StampKind, Stands, Suggestion, TakeError, Thread,
-    ThreadId, Ticket, Verdict, Words,
+    NamedThread, OnThePlace, Output, PatchUpTo, ReadError, Request, Review, ReviewConfig,
+    ReviewEvent, ReviewId, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary,
+    ReviewedDiff, Says, SendingEnded, SinceVerdict, Stamp, StampKind, Stands, Suggestion,
+    TakeError, Thread, ThreadId, Ticket, Verdict, Words,
 };
 use komrade_review_diff::{Columns, LineRange, Placed, Sided, Span};
 
@@ -65,6 +65,7 @@ fn add(place: Sided<Span>, kind: StampKind) -> DraftRequest {
         place,
         head: commit(HEAD),
         says: Says::Stamp(Stamp::from(kind)),
+        saw: OnThePlace::Nothing,
     }
 }
 
@@ -74,6 +75,7 @@ fn add_at(head: &str, start: u32) -> DraftRequest {
         place: line(start),
         head: commit(head),
         says: Says::Stamp(Stamp::from(StampKind::Why)),
+        saw: OnThePlace::Nothing,
     }
 }
 
@@ -301,6 +303,7 @@ impl Desk {
             place: line(start),
             head: commit(head),
             says: Says::Stamp(Stamp::from(StampKind::Delete)),
+            saw: OnThePlace::Nothing,
         });
         match answer {
             Ok(DraftAnswer::Changed(changed)) => changed.thread,
@@ -529,6 +532,23 @@ impl Desk {
         });
     }
 
+    /// What `comment` says, or anything when it is not there.
+    fn says(&self, comment: CommentId) -> Says {
+        let log = self.review.changes().review_log(&self.change);
+        let thread = log.and_then(|(log, _)| log.thread_of(comment));
+        let reply = thread.and_then(|it| it.replies.iter().find(|it| it.id == comment));
+        match (reply, thread) {
+            (Some(reply), _) => Says::Words(reply.words.clone()),
+            (None, Some(thread)) => thread.comment.says.clone(),
+            (None, None) => Says::Stamp(StampKind::Keep.into()),
+        }
+    }
+
+    fn take_off(&self, comment: CommentId) -> DraftRequest {
+        let saw = self.says(comment);
+        DraftRequest::DeleteComment { comment, saw }
+    }
+
     fn add(&mut self, place: Sided<Span>, kind: StampKind) -> Thread {
         match self.ask(add(place, kind)) {
             Ok(DraftAnswer::Changed(changed)) => changed.thread,
@@ -705,12 +725,15 @@ fn a_comment_that_went_comes_back_on_its_place() {
     let mut desk = Desk::new();
     let thread = desk.add(line(2), StampKind::Bad);
     let comment = thread.comment.id;
-    let gone = desk.ask(DraftRequest::DeleteComment { comment });
+    let gone = desk.ask(desk.take_off(comment));
     assert_eq!(gone, Ok(DraftAnswer::Deleted(Box::new(thread.clone()))));
 
     desk.moves_to(NEXT_HEAD, "zero();\none();\nnew();\ntwo();\n");
     let thread = Box::new(thread);
-    let back = desk.ask(DraftRequest::RestoreComment { thread });
+    let back = desk.ask(DraftRequest::RestoreComment {
+        thread,
+        saw: OnThePlace::Nothing,
+    });
     assert!(matches!(back, Ok(DraftAnswer::Changed(_))));
     assert_eq!(desk.placed(), [Placed::At(line(3))]);
 }
@@ -765,11 +788,12 @@ fn a_file_that_is_read_for_an_older_head_places_nothing() {
     let mut desk = Desk::new();
     let thread = desk.add(line(2), StampKind::Bad);
     let comment = thread.comment.id;
-    desk.ask(DraftRequest::DeleteComment { comment }).unwrap();
+    desk.ask(desk.take_off(comment)).unwrap();
     desk.hold_reads();
     desk.begin(add_at(HEAD, 1));
     desk.begin(DraftRequest::RestoreComment {
         thread: Box::new(thread),
+        saw: OnThePlace::Nothing,
     });
     desk.moves_to(NEXT_HEAD, MOVED);
     let error = DraftError::AnotherHead {
@@ -903,8 +927,13 @@ fn what_could_not_be_kept_was_not_done() {
     let change = desk.change.clone();
     let not_saved = Err(DraftError::NotSaved { change });
     assert_eq!(desk.ask(add(line(4), StampKind::Why)), not_saved);
-    assert_eq!(desk.ask(add(line(2), StampKind::Why)), not_saved);
-    let delete = DraftRequest::DeleteComment { comment };
+    let mut other = add(line(2), StampKind::Why);
+    if let DraftRequest::AddComment { saw, .. } = &mut other {
+        let says = desk.says(comment);
+        *saw = OnThePlace::Comment { comment, says };
+    }
+    assert_eq!(desk.ask(other), not_saved);
+    let delete = desk.take_off(comment);
     assert_eq!(desk.ask(delete.clone()), not_saved);
     assert_eq!(desk.ask(send()), not_saved);
     assert_eq!(desk.numbers(), [1]);
@@ -1052,12 +1081,14 @@ fn a_log_whose_time_is_over_stays_until_the_forge_answered_after_it() {
 fn a_thread_that_asks_again_for_a_later_comment_does_not_come_back() {
     let mut desk = Desk::new();
     let comment = desk.add(line(2), StampKind::Bad).comment.id;
-    let Ok(DraftAnswer::Deleted(mut thread)) = desk.ask(DraftRequest::DeleteComment { comment })
-    else {
+    let Ok(DraftAnswer::Deleted(mut thread)) = desk.ask(desk.take_off(comment)) else {
         panic!("a comment that was not sent goes");
     };
     thread.again = Some(comment);
-    let refused = desk.ask(DraftRequest::RestoreComment { thread });
+    let refused = desk.ask(DraftRequest::RestoreComment {
+        thread,
+        saw: OnThePlace::Nothing,
+    });
     let error = CommentError::NeverWent { comment };
     assert_eq!(refused, Err(DraftError::Comment { error }));
 }
@@ -1088,7 +1119,7 @@ fn nobody_hears_of_what_is_being_saved_or_was_not_kept() {
     desk.told.clear();
 
     desk.saves = Saves::Waiting(None);
-    desk.begin(DraftRequest::DeleteComment { comment });
+    desk.begin(desk.take_off(comment));
     let content = desk.review.content(&desk.change, ChangeHead::Pushed);
     let Some(ChangeThreads::Ready(threads)) = content.map(|it| it.threads) else {
         panic!("the log is there");
@@ -1136,7 +1167,7 @@ fn places_that_were_forgotten_while_a_save_failed_do_not_come_back() {
     let mut desk = Desk::new();
     let comment = desk.add(line(2), StampKind::Bad).comment.id;
     desk.saves = Saves::Waiting(None);
-    desk.begin(DraftRequest::DeleteComment { comment });
+    desk.begin(desk.take_off(comment));
     // A read for another head comes late, and then the next head is on its way.
     desk.take(Input::FilesRead {
         change: desk.change.clone(),
@@ -1420,7 +1451,11 @@ fn a_suggestion_is_on_whole_lines_that_the_change_has() {
     // Nor does a comment on one of those become one.
     let comment = desk.add(Sided::New(part), StampKind::Bad).comment.id;
     let says = suggests("newer();");
-    let changed = desk.ask(DraftRequest::ChangeComment { comment, says });
+    let changed = desk.ask(DraftRequest::ChangeComment {
+        comment,
+        says,
+        saw: desk.says(comment),
+    });
     assert_eq!(changed, refused());
 
     let Ok(DraftAnswer::Changed(added)) = desk.ask(suggest(line(2), "newer();")) else {
@@ -1480,8 +1515,7 @@ fn no_reply_of_mine_is_stuck_when_the_change_is_gone() {
     assert_eq!(desk.ask(reply(Caller::Me)), Err(unknown));
     let error = CommentError::ReplyWaits { comment: waits };
     assert_eq!(desk.ask(resolve()), Err(DraftError::Comment { error }));
-    desk.ask(DraftRequest::DeleteComment { comment: waits })
-        .expect("I take it off");
+    desk.ask(desk.take_off(waits)).expect("I take it off");
     desk.ask(resolve()).expect("and then nothing holds it");
 }
 

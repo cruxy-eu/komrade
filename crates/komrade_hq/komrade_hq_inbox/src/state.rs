@@ -259,6 +259,8 @@ pub enum InboxEvent {
     DisplayOptionsChanged(DisplayOptions),
     /// These changes left the inbox, and did not only go to another row of it.
     ChangesGone(Vec<ChangeRef>),
+    /// I wanted to go to this change, and no row names it.
+    ChangeNotListed(ChangeRef),
     /// Review said how current its sources are now, which answers a refresh: GitHub did when a refresh asks it, and any
     /// source otherwise.
     RefreshAnswered,
@@ -1046,7 +1048,10 @@ impl InboxState {
                     self.go_there(&row, events);
                     events.push(InboxEvent::ChangesChosen);
                 }
-                None => events.push(InboxEvent::Say(has_no_row(&change))),
+                None => {
+                    events.push(InboxEvent::Say(has_no_row(&change)));
+                    events.push(InboxEvent::ChangeNotListed(change));
+                }
             },
             InboxCommand::SelectRow { row } => {
                 if let Some(chosen) = self.opened_by(&row) {
@@ -1327,13 +1332,14 @@ impl InboxState {
 
     /// The row that names `change`.
     fn row_with(&self, change: &ChangeRef) -> Option<String> {
-        let every_row = || arrange::every_row(&self.inbox);
-        // Two workspaces may have it, and I stay at mine.
-        let mine = every_row().filter(|it| self.selected.as_ref() == Some(&it.id));
-        let mine = mine.flat_map(arrange::with_rows_under);
-        let mut rows = mine.chain(every_row());
-        let row = rows.find(|it| it.change_ref().as_ref() == Some(change));
-        row.map(|it| it.id.clone())
+        // Two workspaces may have it, and I stay at mine, or go to one under it.
+        view::repository_of_the_open_tile(self, change).or_else(|| {
+            let mine = view::open_tile(self).map(|tile| arrange::with_rows_under(tile.row));
+            let mine = mine.into_iter().flatten();
+            let mut rows = mine.chain(arrange::every_row(&self.inbox));
+            let row = rows.find(|it| it.change_ref().as_ref() == Some(change));
+            row.map(|it| it.id.clone())
+        })
     }
 
     /// Selects the tile of `row`, which I chose somewhere else than in the list. What keeps it out of the list gives

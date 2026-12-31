@@ -1927,6 +1927,7 @@ mod changes {
                 }),
                 suggestion: None,
             },
+            saw: wire::OnThePlace::Nothing,
         }
     }
 
@@ -2000,6 +2001,7 @@ mod changes {
             repository: repository.clone(),
             branch: branch.clone(),
             comment: thread.comment.number,
+            saw: add_comment(wire::StampKind::Bad).says,
         };
         assert_eq!(
             client.delete_comment(delete).await.unwrap(),
@@ -2010,6 +2012,7 @@ mod changes {
             repository: repository.clone(),
             branch: branch.clone(),
             thread: Box::new(thread.clone()),
+            saw: wire::OnThePlace::Nothing,
         };
         let restored = client.restore_comment(restore.clone()).await.unwrap();
         assert_eq!(restored.unwrap().thread, thread);
@@ -2205,6 +2208,7 @@ mod changes {
             repository: widgets(),
             branch: BRANCH.into(),
             comment: thread.comment.number,
+            saw: add_comment(wire::StampKind::Bad).says,
         };
         let mut gone = served.client.delete_comment(delete).await.unwrap().unwrap();
         gone.comment.stamp.as_mut().unwrap().sentence = "x".repeat(10_000);
@@ -2212,9 +2216,54 @@ mod changes {
             repository: widgets(),
             branch: BRANCH.into(),
             thread: Box::new(gone),
+            saw: wire::OnThePlace::Nothing,
         };
         let refused = served.client.restore_comment(restore).await.unwrap();
         assert!(is_invalid(&refused.unwrap_err()));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn an_undo_in_one_window_leaves_the_words_that_another_one_wrote_there() {
+        let (served, _follower) = served_with_files(&MemoryStores::new()).await;
+        let client = &served.client;
+        let added = client.add_comment(add_comment(wire::StampKind::Bad)).await;
+        let stamped = added.unwrap().unwrap().thread;
+        let mut words = add_comment(wire::StampKind::Bad);
+        words.says = wire::Says {
+            words: Some(wire::Words {
+                text: wire::WrittenText::new("Is this right?"),
+                given: wire::Given::Typed,
+            }),
+            ..wire::Says::default()
+        };
+        words.saw = wire::OnThePlace::Comment {
+            comment: stamped.comment.number,
+            says: add_comment(wire::StampKind::Bad).says,
+        };
+        let written = client.add_comment(words).await.unwrap().unwrap().thread;
+        assert_eq!(written.comment.number, stamped.comment.number);
+
+        let undo = wire::DeleteComment {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            comment: stamped.comment.number,
+            saw: wire::Says {
+                stamp: Some(wire::StampKind::Bad),
+                ..wire::Says::default()
+            },
+        };
+        let comment = stamped.comment.number;
+        assert_eq!(
+            client.delete_comment(undo.clone()).await.unwrap(),
+            Err(wire::DraftError::SaysAnother { comment })
+        );
+        let saw = wire::Says {
+            words: written.comment.words.clone(),
+            ..undo.saw.clone()
+        };
+        let seen = wire::DeleteComment { saw, ..undo };
+        assert_eq!(client.delete_comment(seen).await.unwrap(), Ok(written));
         served.server.stop().await;
     }
 

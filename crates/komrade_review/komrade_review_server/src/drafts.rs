@@ -8,9 +8,9 @@ use komrade_kernel::{Repository, RequestId};
 use komrade_review::{
     BranchName, Caller, ChangeHead, ChangeId, ChangeThreads, Changed, Comment, CommentError,
     CommentId, CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash,
-    FinishError, Given, NamedThread, ReplyBy, ReplyWaits, ResolvedBy, ReviewId, ReviewedDiff, Says,
-    Sending, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId,
-    ThreadNow, Verdict, Words,
+    FinishError, Given, NamedThread, OnThePlace, ReplyBy, ReplyWaits, ResolvedBy, ReviewId,
+    ReviewedDiff, Says, Sending, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion,
+    TakeError, Thread, ThreadId, ThreadNow, Verdict, Words,
 };
 use komrade_review_api as api;
 use komrade_review_diff::{
@@ -77,23 +77,27 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
                 place: read_place(it.place)?,
                 head,
                 says: read_says(it.says)?,
+                saw: read_on_the_place(it.saw)?,
             };
             (on(it.repository, it.branch)?, add)
         }
         Op::Change(it) => {
             let comment = CommentId(it.comment);
             let says = read_says(it.says)?;
-            let change = DraftRequest::ChangeComment { comment, says };
+            let saw = read_says(it.saw)?;
+            let change = DraftRequest::ChangeComment { comment, says, saw };
             (on(it.repository, it.branch)?, change)
         }
         Op::Delete(it) => {
             let comment = CommentId(it.comment);
-            let delete = DraftRequest::DeleteComment { comment };
+            let saw = read_says(it.saw)?;
+            let delete = DraftRequest::DeleteComment { comment, saw };
             (on(it.repository, it.branch)?, delete)
         }
         Op::Restore(it) => {
             let thread = Box::new(read_thread(*it.thread)?);
-            let restore = DraftRequest::RestoreComment { thread };
+            let saw = read_on_the_place(it.saw)?;
+            let restore = DraftRequest::RestoreComment { thread, saw };
             (on(it.repository, it.branch)?, restore)
         }
         Op::Reply(it, by) => {
@@ -317,6 +321,9 @@ fn comment_error(error: CommentError) -> api::DraftError {
             most: u32::try_from(most).unwrap_or(u32::MAX),
         },
         CommentError::NeverWent { comment } => api::DraftError::NeverWent { comment: comment.0 },
+        CommentError::SaysAnother { comment } => {
+            api::DraftError::SaysAnother { comment: comment.0 }
+        }
         CommentError::NotPlaced { comment } => api::DraftError::NotPlaced { comment: comment.0 },
     }
 }
@@ -577,6 +584,16 @@ fn invalid(reason: impl ToString) -> api::DraftError {
 fn read_says(given: api::Says) -> Result<Says, api::DraftError> {
     let stamp = given.stamp.map(read_stamp_kind).transpose()?;
     says(stamp.map(Stamp::from), given.words, given.suggestion)
+}
+
+fn read_on_the_place(saw: api::OnThePlace) -> Result<OnThePlace, api::DraftError> {
+    Ok(match saw {
+        api::OnThePlace::Nothing => OnThePlace::Nothing,
+        api::OnThePlace::Comment { comment, says } => OnThePlace::Comment {
+            comment: CommentId(comment),
+            says: read_says(says)?,
+        },
+    })
 }
 
 /// The thread that a client hands back, as it was when it went. One that was sent never went, nor one with replies.

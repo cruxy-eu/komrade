@@ -155,6 +155,22 @@ pub enum Attention {
     Behind,
 }
 
+/// Who sends a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SentBy {
+    /// I pressed a key or the mouse, or moved it on purpose.
+    Me,
+    /// The view says what is in sight, or what lies under the mouse, also when I do nothing.
+    TheView,
+}
+
+/// Where I type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypedIn {
+    TheSession,
+    AField,
+}
+
 /// How I come to a screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Goes {
@@ -250,6 +266,29 @@ pub enum Refreshing {
     Idle,
     /// A refresh was asked, and the sources said nothing since.
     Asking,
+}
+
+impl ShellCommand {
+    /// Who sends it.
+    pub fn sent_by(&self) -> SentBy {
+        match self {
+            Self::Toast { command, .. } => command.sent_by(),
+            Self::Tabs(_)
+            | Self::Drag(_)
+            | Self::Show(_)
+            | Self::GoToOrLeave(_)
+            | Self::LeavePlace
+            | Self::Refresh
+            | Self::Open(_)
+            | Self::OpenNewTabIn(_)
+            | Self::OpenSessionMenu { .. }
+            | Self::AskToEnd
+            | Self::Menu(_)
+            | Self::ToggleKeys
+            | Self::ToggleList
+            | Self::ToggleFactories => SentBy::Me,
+        }
+    }
 }
 
 impl ShellCommand {
@@ -573,6 +612,9 @@ fn place_of_the_tab(key: &str) -> Option<usize> {
 /// How long after the first of two keys the second one counts as pressed after it.
 pub const NEXT_KEY_WITHIN: chrono::TimeDelta = chrono::TimeDelta::milliseconds(1200);
 
+/// How long after the last key of a line that I type in a session the next one still belongs to it.
+pub const TYPES_ON_WITHIN: chrono::TimeDelta = chrono::TimeDelta::seconds(1);
+
 /// How long a refresh shows as asking when the sources say nothing.
 /// A forge that fails as it failed before changes nothing on the stream, so the window cannot tell it answered.
 pub const REFRESH_SHOWN_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(15);
@@ -643,7 +685,9 @@ pub enum ShellInput {
     SessionComes(SessionId),
     /// I typed, in the session in front or in a field. One that I started before does not come to the front any more: it
     /// would get the rest of what I type.
-    Typed,
+    Typed(TypedIn),
+    /// I did something else than typing, so the line that I typed in a session is over.
+    DidSomethingElse,
     /// What came of [`TabsEvent::EndAsked`]: it ended, or why it did not.
     EndAnswered {
         session: SessionName,
@@ -760,6 +804,8 @@ pub struct Shell {
     tabs: AllTabs,
     /// The key I pressed last, while it waits for the one after it.
     first_key: Option<FirstKey>,
+    /// When the last key came of the line that I type in a session, while I did nothing else since.
+    line_typed_at: Option<Timestamp>,
     inbox: Followed,
     sessions: Followed,
     fleet: Followed,
@@ -810,6 +856,7 @@ impl Shell {
             list: Panel::Shown,
             tabs: AllTabs::default(),
             first_key: None,
+            line_typed_at: None,
             inbox: OPENING,
             sessions: OPENING,
             fleet: OPENING,
@@ -1013,8 +1060,16 @@ impl Shell {
                 let done = self.tabs.start_answered(start.id, session);
                 self.tell(done)
             }
-            ShellInput::Typed => {
+            ShellInput::Typed(typed_in) => {
                 self.tabs.stay_here();
+                self.line_typed_at = match typed_in {
+                    TypedIn::TheSession => Some(now),
+                    TypedIn::AField => None,
+                };
+                Vec::new()
+            }
+            ShellInput::DidSomethingElse => {
+                self.line_typed_at = None;
                 Vec::new()
             }
             ShellInput::SessionComes(session) => {
@@ -1588,6 +1643,22 @@ impl Shell {
     /// Whether the list at the left is drawn.
     pub fn list(&self) -> Panel {
         self.list
+    }
+
+    /// Takes `key`, which I press or hold at `now`, for the line that I was typing when its session lost the keys by itself,
+    /// and says whether it belongs to that. It runs no command then, and the line goes on with it.
+    pub fn types_on(&mut self, key: &str, now: Timestamp) -> bool {
+        let is_a_chord = key.split('-').any(|it| it == "cmd");
+        let follows = |last: Timestamp| now - last <= TYPES_ON_WITHIN;
+        let is_a_command = match self.focus {
+            Focus::Commands | Focus::Tab => true,
+            Focus::Session | Focus::Text | Focus::TextInPlace | Focus::Menu => false,
+        };
+        let types_on = is_a_command && !is_a_chord && self.line_typed_at.is_some_and(follows);
+        if types_on {
+            self.line_typed_at = Some(now);
+        }
+        types_on
     }
 
     /// The key that waits for the one I press at `now`. It waits no longer.

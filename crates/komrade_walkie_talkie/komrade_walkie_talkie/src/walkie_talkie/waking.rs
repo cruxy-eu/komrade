@@ -26,6 +26,31 @@ pub(super) struct Waking {
     workspace_not_known: Option<String>,
 }
 
+/// What the two clocks of the daemon say of the sleeps of its machine.
+#[derive(Debug, Default)]
+pub(super) struct Sleeps {
+    /// When the daemon would have started if the machine had never slept, as of the last look. It is later after a sleep.
+    started: Option<DateTime<Utc>>,
+    /// When it was seen last that the machine had slept.
+    seen_at: Option<DateTime<Utc>>,
+}
+
+impl Sleeps {
+    /// The two clocks are not read at one moment, so they differ by a little each time.
+    const SHORTEST: TimeDelta = TimeDelta::seconds(1);
+
+    /// The daemon is `up_for` so long at `now`, by a clock that stands still in sleep.
+    fn look(&mut self, up_for: TimeDelta, now: DateTime<Utc>) {
+        let started = now.checked_sub_signed(up_for);
+        let before = std::mem::replace(&mut self.started, started);
+        if let (Some(before), Some(started)) = (before, started)
+            && started.signed_duration_since(before) >= Self::SHORTEST
+        {
+            self.seen_at = Some(now);
+        }
+    }
+}
+
 fn refused(error: DeliveryError) -> Step {
     Step::done(Answer::Woken(Err(error)))
 }
@@ -106,7 +131,8 @@ impl WalkieTalkie {
 
     /// Those of the `resting` agents that cannot be woken, each with since when: nobody asked for it to wake, and nothing was
     /// heard of it. Claude Code did not begin the turn that it was told to, or a turn failed, after which nobody waits. The
-    /// daemon is `up_for` so long. Whether mail waits for them is not looked at.
+    /// daemon is `up_for` so long. Nobody could ask while the machine slept, so whoever waits has its time once more after
+    /// that. Whether mail waits for them is not looked at.
     pub(super) fn cannot_be_woken(
         &mut self,
         resting: Vec<Resting>,
@@ -115,6 +141,7 @@ impl WalkieTalkie {
     ) -> Vec<(Resting, DateTime<Utc>)> {
         let silent_for = self.config.delivery.asks_within;
         let before = std::mem::take(&mut self.cannot_be_woken);
+        self.sleeps.look(up_for, now);
         // Whoever waits asks a daemon that just started once more.
         if up_for < silent_for {
             return Vec::new();
@@ -129,7 +156,8 @@ impl WalkieTalkie {
                 return known;
             }
             let last = last.map_or(agent.since, |last| last.max(agent.since));
-            (now.signed_duration_since(last) >= silent_for).then_some(last)
+            let silent_since = self.sleeps.seen_at.map_or(last, |woke| woke.max(last));
+            (now.signed_duration_since(silent_since) >= silent_for).then_some(last)
         };
         let all = resting.into_iter();
         let all: Vec<_> = all.filter_map(|it| since(&it).map(|at| (it, at))).collect();
