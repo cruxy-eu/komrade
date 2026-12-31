@@ -650,6 +650,11 @@ fn no_words_are_lost_when_what_stands_there_was_sent_while_i_wrote() {
     assert!(toast.title.contains("on its way"));
     let button = toast.button.as_ref().expect("a button");
     assert_eq!(copies(button), "Too long.");
+    assert_eq!(
+        toast.tone,
+        ToastTone::Failed,
+        "nobody else has them, so it stays"
+    );
 }
 
 #[test]

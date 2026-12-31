@@ -493,6 +493,66 @@ fn a_change_that_a_daemon_did_not_know_yet_is_asked_for_again_once_the_inbox_say
 }
 
 #[test]
+fn a_change_that_a_daemon_did_not_serve_is_asked_for_again_once_the_inbox_is_back() {
+    let mut shell = live();
+    let looked = vec![change("one")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+    let not_served = ShellInput::Refused {
+        stream: Stream::Change(change("one")),
+        refusal: Refusal::NotServed,
+    };
+    shell.handle(not_served, morning());
+    let more = shell.handle(ShellInput::Heard(Stream::Inbox), morning());
+    assert_eq!(more, [], "it is the same daemon still");
+
+    shell.handle(ShellInput::Ended(Stream::Inbox), noon());
+    let another = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+
+    assert_eq!(another, [ShellEffect::LookAt(looked)]);
+    assert_eq!(shell.handle(ShellInput::Heard(Stream::Inbox), noon()), []);
+}
+
+#[test]
+fn what_the_inbox_says_when_it_is_back_counts_for_a_change_that_is_asked_for_meanwhile() {
+    let mut shell = live();
+    let looked = vec![change("one"), change("two")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+    let not_served = ShellInput::Refused {
+        stream: Stream::Change(change("two")),
+        refusal: Refusal::NotServed,
+    };
+    shell.handle(not_served, morning());
+    shell.handle(ShellInput::Ended(Stream::Inbox), noon());
+    let back = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+    assert_eq!(back, [ShellEffect::LookAt(looked.clone())]);
+
+    // The branches may have come between the answer of the daemon and its way to here.
+    let again = shell.handle(not_known(), noon());
+
+    assert_eq!(again, [ShellEffect::LookAt(looked)]);
+}
+
+#[test]
+fn a_change_that_said_too_much_is_not_asked_for_again_when_the_inbox_is_back() {
+    let mut shell = live();
+    let looked = vec![change("one"), change("two")];
+    shell.handle(ShellInput::Looked(looked), morning());
+    let refused = |name, refusal| ShellInput::Refused {
+        stream: Stream::Change(change(name)),
+        refusal,
+    };
+    shell.handle(refused("one", Refusal::NotServed), morning());
+    shell.handle(refused("two", Refusal::TooLarge), morning());
+
+    shell.handle(ShellInput::Ended(Stream::Inbox), noon());
+    let another = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+
+    assert_eq!(another, [ShellEffect::LookAt(vec![change("one")])]);
+    let two = Stream::Change(change("two"));
+    assert_eq!(shell.connection(&two), Connection::TooLarge);
+}
+
+#[test]
 fn a_change_that_said_too_much_is_not_asked_for_again_with_another_one() {
     let mut shell = live();
     let looked = vec![change("one"), change("two")];

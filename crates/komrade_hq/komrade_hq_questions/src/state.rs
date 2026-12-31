@@ -236,6 +236,8 @@ pub enum QuestionsEvent {
     NotAnswered {
         question: QuestionId,
         reason: String,
+        /// Which one of those it is, from 1. What I said may be nowhere else, so nothing takes the place of it.
+        nth: u64,
     },
     /// My answer to it went to the session at `address`, in which no agent runs that would read it: say this.
     NobodyReads {
@@ -571,6 +573,8 @@ pub struct QuestionsState {
     mine: MyAnswers,
     /// The questions that I answered and that did not get it yet, which nobody may tell of any more.
     answered: BTreeMap<QuestionId, Question>,
+    /// How many of my answers were not sent.
+    not_sent: u64,
     /// What I have for each question that I did not answer. It is there for as long as the window.
     writing: BTreeMap<QuestionId, Writing>,
     changing: Option<Changing>,
@@ -927,7 +931,7 @@ impl QuestionsState {
                     }
                     None => reason,
                 };
-                Some(QuestionsEvent::NotAnswered { question, reason })
+                Some(self.not_answered(question, reason))
             }
             AnswersEvent::Dropped {
                 question,
@@ -937,7 +941,7 @@ impl QuestionsState {
                 self.writing.remove(&question);
                 let known = self.question(&question);
                 let reason = words::dropped(known.as_ref(), &given, counts.as_deref());
-                Some(QuestionsEvent::NotAnswered { question, reason })
+                Some(self.not_answered(question, reason))
             }
             AnswersEvent::TookBack {
                 question,
@@ -963,6 +967,15 @@ impl QuestionsState {
                 None
             }
             AnswersEvent::TooLate { question } => Some(QuestionsEvent::TooLate { question }),
+        }
+    }
+
+    fn not_answered(&mut self, question: QuestionId, reason: String) -> QuestionsEvent {
+        self.not_sent += 1;
+        QuestionsEvent::NotAnswered {
+            question,
+            reason,
+            nth: self.not_sent,
         }
     }
 
