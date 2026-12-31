@@ -431,6 +431,8 @@ pub struct InboxState {
     endings: Endings,
     /// The workspace that the selection goes to once the inbox has it.
     awaited: Option<WorkspaceAddress>,
+    /// The workspaces that the daemon said to have ended, while the inbox still has a row for them.
+    ended: BTreeSet<WorkspaceAddress>,
     /// The headings that I collapsed, for as long as the window is open. The selected tile may be under one.
     collapsed: BTreeSet<HeadingId>,
     /// The words of the search as I wrote them, while there is one.
@@ -480,6 +482,7 @@ impl InboxState {
             additions: Additions::default(),
             endings: Endings::default(),
             awaited: None,
+            ended: BTreeSet::new(),
             collapsed: BTreeSet::new(),
             now: Timestamp::default(),
             search: None,
@@ -581,6 +584,12 @@ impl InboxState {
                 events.extend(toast.map(InboxEvent::Say));
             }
             InboxInput::WorkspaceEnded { workspace, outcome } => {
+                match &outcome {
+                    EndOutcome::Ended { .. } => {
+                        self.ended.insert(workspace.clone());
+                    }
+                    EndOutcome::Holds { .. } | EndOutcome::Failed(_) => {}
+                }
                 events.extend(self.endings.answer(workspace, outcome));
             }
             InboxInput::Adoption { row, outcome } => {
@@ -606,6 +615,7 @@ impl InboxState {
             self.go_there(&row, &mut events);
         }
         self.leave_a_heading_that_is_gone();
+        self.leave_what_ended();
         self.homes.follow(
             &self.inbox,
             &self.sessions,
@@ -663,6 +673,17 @@ impl InboxState {
             sessions: self.homes.at(&main.row, &main.sessions),
             ..main
         })
+    }
+
+    /// Lets the main area go on from a workspace that ended, once the inbox has no row for it: it does not come back.
+    fn leave_what_ended(&mut self) {
+        let main = self.awaited_main().and_then(|it| it.address.as_ref());
+        if main.is_some_and(|it| self.ended.contains(it)) {
+            self.left = None;
+        }
+        let mut ended = std::mem::take(&mut self.ended);
+        ended.retain(|it| self.row_of(it).is_some());
+        self.ended = ended;
     }
 
     /// What the main area is about, when that left the inbox by itself.
@@ -793,8 +814,12 @@ impl InboxState {
         &self.endings
     }
 
-    /// The row of the selected tile.
+    /// The row of the selected tile, for a command that acts on it. While the main area is still about one that left, the
+    /// selected one is not what I look at, and there is none.
     pub(crate) fn open_tile(&self) -> Option<&Row> {
+        if self.awaited_main().is_some() {
+            return None;
+        }
         let selected = self.selected()?;
         let mut items = self.apart.inbox.groups.iter().flat_map(|it| &it.rows);
         items.find_map(|item| {
