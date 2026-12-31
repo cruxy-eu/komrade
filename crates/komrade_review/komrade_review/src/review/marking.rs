@@ -173,7 +173,33 @@ impl Review {
         let waiting: Vec<ChangeId> = waiting.map(|(change, _)| change.clone()).collect();
         for change in waiting {
             self.answer_about_marks(&change, Some(Looked { range, held }), outputs);
+            if let Ok(commits) = held {
+                self.keep_count(&change, range, *commits, outputs);
+            }
         }
+    }
+
+    /// The clone counted `commits` in `range`, from the read mark of `change` to a head of it. No fetch brings that count for
+    /// a head with no base.
+    fn keep_count(
+        &mut self,
+        change: &ChangeId,
+        range: &CommitRange,
+        commits: CommitsSince,
+        outputs: &mut Vec<Output>,
+    ) {
+        let CommitRange { base: mark, head } = range;
+        let is_mark = self.marks.get(change).and_then(ChangeMarks::read) == Some(mark);
+        let is_at_head = self.changes.get(change).is_some_and(|it| it.is_at(head));
+        if !is_mark || !is_at_head || self.counted_from(change, head, mark).is_some() {
+            return;
+        }
+        let of_head = self.counted.entry((change.clone(), head.clone()));
+        of_head.or_default().insert(mark.clone(), Some(commits));
+        outputs.push(Output::Emit(ReviewEvent::HeadFetched {
+            change: change.clone(),
+            head: head.clone(),
+        }));
     }
 
     /// Answers who asked about a mark of `change`, in the order they asked in, up to one that has to wait for its
@@ -234,8 +260,9 @@ impl Review {
     /// Where the read mark of `change` goes when it is asked to `head`: there, or nowhere when it only `moves` forward and
     /// `head` holds nothing past it, or when it moves from another commit alone. None when there is none then.
     ///
-    /// When git cannot tell which of the two is later, as after a rebase, it goes to a head that the change has now, and not
-    /// to one from before.
+    /// When neither of the two is later, as after a rebase, it goes to a head that the change has now, and not to one from
+    /// before. So it does when the clone lacks one of them, unless the change has the commit of the mark now too: a head
+    /// with no base is never fetched, and would stay unread for ever. A clone that cannot be read moves no mark.
     fn goes_to(
         &self,
         change: &ChangeId,
@@ -248,7 +275,7 @@ impl Review {
         match moves {
             MarkMoves::Forward => {}
             MarkMoves::From(from) if mark != Some(from) => return Known::Yes(mark.cloned()),
-            MarkMoves::From(_) | MarkMoves::Anywhere => return Known::Yes(Some(head.clone())),
+            MarkMoves::From(_) => return Known::Yes(Some(head.clone())),
         }
         let (Some(known), Some(mark)) = (known, mark) else {
             return Known::Yes(Some(head.clone()));
@@ -265,11 +292,9 @@ impl Review {
         };
         let is_later = match looked.held {
             Ok(CommitsSince::Counted(past)) => *past > 0,
-            Ok(CommitsSince::NotAnAncestor) | Err(_) => {
-                let pushed = known.pull_request.as_ref().map(|it| &it.head_commit);
-                let local = known.local.as_ref().map(|local| &local.commit);
-                [pushed, local].contains(&Some(head))
-            }
+            Ok(CommitsSince::NotAnAncestor) => known.is_at(head),
+            Err(ReadError::NotFetched) => known.is_at(head) && !known.is_at(mark),
+            Err(ReadError::Failed) => false,
         };
         Known::Yes(Some(match is_later {
             true => range.head,

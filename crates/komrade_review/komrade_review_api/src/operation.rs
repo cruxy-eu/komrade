@@ -115,7 +115,7 @@ pub enum RefreshError {
 
 /// `mark-read`: set the read mark of a change to `head`, the head commit that was on the screen.
 ///
-/// `{ "operation": "mark-read", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…", "moves": "anywhere" }`
+/// `{ "operation": "mark-read", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…", "moves": "forward" }`
 ///
 /// It answers with [`MarkedRead`]. The read state of the change on the inbox and on the stream of the change follows from it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,14 +137,12 @@ pub struct MarkedRead {
     pub is: Option<String>,
 }
 
-/// Where a read mark that is there may go. With `serde`: `"anywhere"`, `"forward"`, `{ "from": "9f86d081…" }`.
+/// Where a read mark that is there may go. With `serde`: `"forward"`, which it is when nothing is said, or `{ "from": "9f86d081…" }`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MarkMoves {
-    /// To any head, also to one from before.
-    #[default]
-    Anywhere,
     /// To a head that holds commits past it. At any other one it stays where it is.
+    #[default]
     Forward,
     /// To any head, but only while it is at this one. An undo says so: whoever read more since keeps that.
     From(String),

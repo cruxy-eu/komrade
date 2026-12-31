@@ -158,7 +158,6 @@ pub(crate) fn marked_read(mark: &api::MarkRead) -> Option<Request> {
         change,
         head: CommitId::new(&mark.head).ok()?,
         moves: match &mark.moves {
-            api::MarkMoves::Anywhere => MarkMoves::Anywhere,
             api::MarkMoves::Forward => MarkMoves::Forward,
             api::MarkMoves::From(from) => MarkMoves::From(CommitId::new(from).ok()?),
         },

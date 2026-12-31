@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::change::ChangeId;
 use crate::checkout::{LocalHead, StatedBranch};
 use crate::pull_request::{Checks, PullRequestSummary};
-use crate::vocabulary::{BranchName, PullRequestNumber};
+use crate::vocabulary::{BranchName, CommitId, PullRequestNumber};
 
 /// The place of a change in its stack: the changes that are stacked on each other, from a trunk up.
 ///
@@ -69,6 +69,13 @@ impl Known {
     /// Every open pull request from its branch.
     pub(crate) fn open(&self) -> impl Iterator<Item = &PullRequestSummary> {
         self.pull_request.iter().chain(&self.others)
+    }
+
+    /// Whether `commit` is a head of it now: the one of its pull request, or the one that a checkout has.
+    pub(crate) fn is_at(&self, commit: &CommitId) -> bool {
+        let pushed = self.pull_request.as_ref().map(|it| &it.head_commit);
+        let local = self.local.as_ref().map(|it| &it.commit);
+        [pushed, local].contains(&Some(commit))
     }
 }
 

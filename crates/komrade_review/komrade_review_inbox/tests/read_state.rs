@@ -53,7 +53,7 @@ fn each_row_that_names_a_branch_says_how_i_stand_with_its_change_for_the_head_th
             request: Request::MarkRead {
                 change: scene.change(&scene.widgets(), "feature/one"),
                 head: CommitId::new(HEAD).unwrap(),
-                moves: MarkMoves::Anywhere,
+                moves: MarkMoves::Forward,
             },
         },
         scene.at(2),
@@ -99,7 +99,7 @@ fn marking_a_change_unread_again_makes_its_rows_unread() {
             Request::MarkRead {
                 change: one.clone(),
                 head: CommitId::new(HEAD).unwrap(),
-                moves: MarkMoves::Anywhere,
+                moves: MarkMoves::Forward,
             },
         ),
         scene.at(2),
