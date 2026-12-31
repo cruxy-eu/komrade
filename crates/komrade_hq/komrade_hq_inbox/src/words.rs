@@ -630,6 +630,20 @@ pub fn empty(empty: Empty, search: Option<&SearchView>) -> &'static str {
     }
 }
 
+/// What stands below that no workspace is known, while the list names `sources`.
+pub fn why_no_row(sources: &[Source]) -> &'static str {
+    match sources {
+        [] => "",
+        // The dialog says what a project is, when none is declared.
+        all if all.iter().all(is_current) => "Press N to start one.",
+        _ => "The sources below say why.",
+    }
+}
+
+fn is_current(source: &Source) -> bool {
+    matches!(source.status, SourceStatus::Current { .. })
+}
+
 /// The last line of the list: `17 not shown: no change in the last week · 4 unread`.
 pub fn left_out(left_out: LeftOut) -> String {
     let window = changed_in(left_out.changed_in).to_lowercase();
@@ -661,6 +675,23 @@ mod tests {
             title: "A forge".to_owned(),
             status,
         }
+    }
+
+    #[test]
+    fn an_empty_list_sends_me_to_its_sources_only_when_one_of_them_says_why() {
+        let current = || {
+            forge(SourceStatus::Current {
+                at: at("2026-01-02T09:00:00Z"),
+            })
+        };
+        let waiting = forge(SourceStatus::Waiting);
+
+        assert_eq!(why_no_row(&[]), "");
+        assert_eq!(
+            why_no_row(&[current(), waiting]),
+            "The sources below say why."
+        );
+        assert_eq!(why_no_row(&[current()]), "Press N to start one.");
     }
 
     #[test]
