@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use komrade_hq_shell::{
-    Mark, Offer, Page, RowId, Symbol, THIS_WORKSPACE, Then, UnreadCounts, Within,
+    Mark, Offer, Page, RowId, Symbol, THIS_WORKSPACE, Then, Timestamp, UnreadCounts, Within,
 };
 use komrade_review_api::{Group, PullRequest, Row};
 use komrade_sessions_api::{AgentCli, Session};
@@ -34,9 +34,9 @@ pub(crate) fn page_of_not_adopted(group: &Group) -> Page {
 }
 
 /// What the palette has of `inbox` on `page`.
-pub(crate) fn offers(inbox: &InboxState, page: &Page) -> Vec<Offer<InboxCommand>> {
+pub(crate) fn offers(inbox: &InboxState, page: &Page, now: Timestamp) -> Vec<Offer<InboxCommand>> {
     if *page == Page::EVERYTHING {
-        places(inbox)
+        places(inbox, now)
     } else if *page == Page::DISPLAY_OPTIONS {
         display_options(inbox)
     } else if *page == Page::NEW_TAB {
@@ -57,7 +57,7 @@ pub(crate) fn offers(inbox: &InboxState, page: &Page) -> Vec<Offer<InboxCommand>
 }
 
 /// Every workspace, session and pull request, whatever the list leaves out: each goes to its tile.
-fn places(inbox: &InboxState) -> Vec<Offer<InboxCommand>> {
+fn places(inbox: &InboxState, now: Timestamp) -> Vec<Offer<InboxCommand>> {
     let listing = Listing {
         within: &Within::Everything,
         filter: Filter::All,
@@ -74,7 +74,7 @@ fn places(inbox: &InboxState) -> Vec<Offer<InboxCommand>> {
             for item in &section.items {
                 for tile in tiles::of_item(item) {
                     if !tiles::has_no_workspace(tile.row) {
-                        workspaces.push(workspace(inbox, group, item, &tile));
+                        workspaces.push(workspace(group, item, &tile, now));
                     }
                     sessions.extend(sessions_of(group, &tile, listing));
                     let rows = tile.opens().iter();
@@ -89,12 +89,7 @@ fn places(inbox: &InboxState) -> Vec<Offer<InboxCommand>> {
 }
 
 /// The workspace of `tile`, by the name of its row alone, which is how the app knows it among the ones I opened.
-fn workspace(
-    inbox: &InboxState,
-    group: &Group,
-    item: &Row,
-    tile: &Tile<'_>,
-) -> Offer<InboxCommand> {
+fn workspace(group: &Group, item: &Row, tile: &Tile<'_>, now: Timestamp) -> Offer<InboxCommand> {
     let mut place = tiles::place_of(group, item, tile);
     let name = place.pop().unwrap_or_default();
     let of_changes = tile.opens().iter().flat_map(|row| {
@@ -110,7 +105,7 @@ fn workspace(
         symbol: Some(Symbol::Workspace),
         title: name,
         beside: place.join("/"),
-        right: changed_at.map_or_else(String::new, |at| words::age(at, inbox.now())),
+        right: changed_at.map_or_else(String::new, |at| words::age(at, now)),
         mark: None,
         words: of_changes.collect::<Vec<_>>().join(" "),
         command: InboxCommand::GoTo {

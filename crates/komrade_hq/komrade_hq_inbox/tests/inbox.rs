@@ -2346,7 +2346,7 @@ fn the_filter_of_the_inbox_goes_on_and_off_by_one_command() {
 
 /// What the palette offers on the page of everything, under the caption `under`.
 fn places(inbox: &InboxState, under: &str) -> Vec<Offer<InboxCommand>> {
-    let mut offers = inbox.offers(&Page::EVERYTHING);
+    let mut offers = inbox.offers(&Page::EVERYTHING, morning());
     offers.retain(|offer| offer.under == under);
     offers
 }
@@ -2423,7 +2423,7 @@ fn no_two_lines_of_the_palette_have_one_name() {
     inbox.handle(InboxInput::Review(fixtures::snapshot()), morning());
     inbox.handle(fixtures_sessions(), morning());
     for page in [Page::EVERYTHING, Page::DISPLAY_OPTIONS] {
-        let offers = inbox.offers(&page);
+        let offers = inbox.offers(&page, morning());
         let mut ids: Vec<&str> = offers.iter().map(|offer| offer.id.as_str()).collect();
         let lines = ids.len();
         assert!(lines > 2);
@@ -2484,7 +2484,7 @@ fn a_search_that_has_the_workspace_i_go_to_stays() {
 fn display_options_are_lines_that_go_to_their_next_value() {
     let mut inbox = holding(login_and_scratch());
     let values = |inbox: &InboxState| -> Vec<String> {
-        let lines = inbox.offers(&Page::DISPLAY_OPTIONS).into_iter();
+        let lines = inbox.offers(&Page::DISPLAY_OPTIONS, morning()).into_iter();
         lines.map(|line| line.right).collect()
     };
     let start = values(&inbox);
@@ -2492,7 +2492,9 @@ fn display_options_are_lines_that_go_to_their_next_value() {
     assert_eq!(start.len(), 3);
     for (at, round) in [(0, 4), (1, 2), (2, 2)] {
         for turn in 1..=round {
-            let line = inbox.offers(&Page::DISPLAY_OPTIONS).swap_remove(at);
+            let line = inbox
+                .offers(&Page::DISPLAY_OPTIONS, morning())
+                .swap_remove(at);
             assert_eq!(line.then, Then::Stays);
             command(&mut inbox, line.command);
             assert_eq!(values(&inbox)[at] == start[at], turn == round);
@@ -3285,7 +3287,7 @@ fn the_worktrees_to_adopt_have_a_page_of_their_own_which_selects_nothing() {
     let (page, query) = asked(command(&mut inbox, InboxCommand::OpenNotAdoptedHere));
     assert_eq!(page.asks, "Adopt a worktree of platform");
     assert_eq!(query, "");
-    let worktrees = inbox.offers(&page);
+    let worktrees = inbox.offers(&page, morning());
     assert_eq!(
         titles(&worktrees),
         ["0.19/fix_retry", "0.20/spike", "notes"]
@@ -3300,7 +3302,7 @@ fn the_worktrees_to_adopt_have_a_page_of_their_own_which_selects_nothing() {
 fn choosing_a_worktree_says_its_directory() {
     let mut inbox = with_not_adopted();
     let page = page_of_the_key(&mut inbox);
-    let spike = inbox.offers(&page).swap_remove(1);
+    let spike = inbox.offers(&page, morning()).swap_remove(1);
     assert_eq!(spike.then, Then::Closes);
     assert_eq!(
         command(&mut inbox, spike.command),
@@ -3321,7 +3323,7 @@ fn a_page_is_empty_when_the_last_worktree_behind_its_line_leaves() {
         InboxInput::Review(group_changed(SECOND_REVISION, adopted)),
         morning(),
     );
-    assert_eq!(inbox.offers(&page), []);
+    assert_eq!(inbox.offers(&page, morning()), []);
     assert_eq!(line(&inbox), None);
 }
 
@@ -3424,7 +3426,7 @@ fn the_line_and_the_page_say_which_worktree_is_being_adopted_and_it_is_asked_onc
     assert_eq!(selected(inbox.view()), Some("main"));
 
     let page = page_of_the_key(&mut inbox);
-    let worktrees = inbox.offers(&page).into_iter();
+    let worktrees = inbox.offers(&page, morning()).into_iter();
     let marked: Vec<String> = worktrees.map(|it| it.right).collect();
     assert_eq!(marked, ["adopting…", "", ""]);
     let row = RowId::new(FIX_RETRY);
@@ -3505,7 +3507,7 @@ fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_on_the_pa
     assert_eq!(selected(inbox.view()), Some("main"));
 
     let page = page_of_the_key(&mut inbox);
-    let refused = inbox.offers(&page).swap_remove(0);
+    let refused = inbox.offers(&page, morning()).swap_remove(0);
     assert_eq!(
         (refused.title.as_str(), refused.right.as_str()),
         ("0.19/fix_retry", "fix/retry")
@@ -3948,7 +3950,7 @@ fn a_repository_is_offered_to_the_open_workspace_that_can_take_it_and_to_no_othe
     let offers = additions(&inbox);
     assert_eq!(titles(&offers), ["Add tools", "Add widgets"]);
     assert_eq!(offers[0].beside, "to links");
-    let of_the_plus = inbox.offers(&Page::NEW_TAB);
+    let of_the_plus = inbox.offers(&Page::NEW_TAB, morning());
     assert_eq!(titles(&of_the_plus), ["Add tools", "Add widgets"]);
     assert!(
         of_the_plus
@@ -3958,7 +3960,7 @@ fn a_repository_is_offered_to_the_open_workspace_that_can_take_it_and_to_no_othe
 
     command(&mut inbox, select("other"));
     assert_eq!(additions(&inbox), []);
-    assert_eq!(inbox.offers(&Page::NEW_TAB), []);
+    assert_eq!(inbox.offers(&Page::NEW_TAB, morning()), []);
 }
 
 #[test]
@@ -4171,7 +4173,7 @@ fn projects_with_no_workspace_have_their_headings_and_no_project_at_all_says_so(
 fn going_to_a_tile_outside_the_projects_of_the_list_says_which_project_it_is_of() {
     let mut inbox = two_projects();
     inbox.handle(within(&["notes"]), morning());
-    let everything = inbox.offers(&Page::EVERYTHING);
+    let everything = inbox.offers(&Page::EVERYTHING, morning());
     assert!(
         everything.iter().any(|it| it.id == "two"),
         "the palette has every workspace"
