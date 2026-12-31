@@ -804,6 +804,7 @@ impl StartState {
             StartInput::Ended { question, outcome } => self.end(question, outcome, &mut events),
         }
         self.ask_what_is_missing(&mut events);
+        self.begin_at_the_first_line();
         self.view = self
             .dialog
             .as_ref()
@@ -1248,8 +1249,12 @@ impl StartState {
         match command {
             StartCommand::Enter => match (&dialog.menu, dialog.field) {
                 (Some(Menu::List(list)), _) => {
-                    let at = list.at;
-                    self.choose_line(at);
+                    let places = self.places.clone().unwrap_or_default();
+                    let form = dialog.form.as_ref();
+                    let lines = form.map(|form| menu::lines(list, form, &places).0);
+                    if let Some(at) = lines.and_then(|lines| list.place_in(&lines)) {
+                        self.choose_line(at);
+                    }
                 }
                 (Some(Menu::Sessions(InSessions::Settings { at })), _) => {
                     if let Some(setting) = Setting::all().nth(*at) {
@@ -1288,7 +1293,7 @@ impl StartState {
             StartCommand::Search { query } => {
                 if let Some(Menu::List(list)) = &mut dialog.menu {
                     list.query = query;
-                    list.at = 0;
+                    list.at = None;
                 }
             }
             StartCommand::ChooseSession { session } => {
@@ -1413,14 +1418,26 @@ impl StartState {
         let mut menu = List {
             of,
             query: String::new(),
-            at: 0,
+            at: None,
         };
         let (lines, _) = menu::lines(&menu, form, &places);
-        menu.at = lines
-            .iter()
-            .position(|line| line.shown.is_chosen)
-            .unwrap_or(0);
+        let chosen = lines.into_iter().find(|line| line.shown.is_chosen);
+        menu.at = chosen.map(|line| line.choice);
         dialog.menu = Some(Menu::List(menu));
+    }
+
+    /// Has me at the first line of the open list when I am at none yet.
+    fn begin_at_the_first_line(&mut self) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        if let (Some(Menu::List(list)), Some(form)) = (&mut dialog.menu, &dialog.form)
+            && list.at.is_none()
+        {
+            let places = self.places.clone().unwrap_or_default();
+            let lines = menu::lines(list, form, &places).0.into_iter();
+            list.at = lines.map(|line| line.choice).next();
+        }
     }
 
     /// Goes `by` lines on in the open list, or among what was proposed.
@@ -1438,8 +1455,12 @@ impl StartState {
         };
         match (&mut dialog.menu, &mut dialog.form) {
             (Some(Menu::List(list)), Some(form)) => {
-                let count = menu::lines(list, form, &places).0.len();
-                list.at = to(list.at, count);
+                let (lines, _) = menu::lines(list, form, &places);
+                let next = match list.place_in(&lines) {
+                    Some(at) => to(at, lines.len()),
+                    None => 0,
+                };
+                list.at = lines.into_iter().nth(next).map(|line| line.choice);
             }
             (Some(Menu::Sessions(InSessions::Settings { at })), _) => {
                 *at = round(*at, Setting::all().count());

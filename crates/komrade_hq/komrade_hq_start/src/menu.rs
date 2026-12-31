@@ -38,12 +38,21 @@ pub(crate) enum Menu {
     Sessions(InSessions),
 }
 
-/// A list that is open: what I typed in its search, and the line I am at.
+/// A list that is open, with what I typed in its search.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct List {
     pub(crate) of: ListOf,
     pub(crate) query: String,
-    pub(crate) at: usize,
+    /// The line I am at, by what it chooses: others may arrive above it. None until there is a line.
+    pub(crate) at: Option<Choice>,
+}
+
+impl List {
+    /// Where the line I am at is among `lines`. None when it is gone: no other one is mine.
+    pub(crate) fn place_in(&self, lines: &[Line]) -> Option<usize> {
+        let at = self.at.as_ref()?;
+        lines.iter().position(|line| line.choice == *at)
+    }
 }
 
 /// What choosing a line comes to.
@@ -225,6 +234,7 @@ fn bases(form: &Form, is_found: impl Fn(&str) -> bool) -> Vec<Line> {
 /// What the window shows of `menu`.
 pub(crate) fn view(menu: &List, form: &Form, places: &Places) -> MenuView {
     let (lines, note) = lines(menu, form, places);
+    let mine = menu.place_in(&lines);
     MenuView {
         of: menu.of,
         asks: words::asks(menu.of),
@@ -233,7 +243,7 @@ pub(crate) fn view(menu: &List, form: &Form, places: &Places) -> MenuView {
             .into_iter()
             .enumerate()
             .map(|(at, line)| MenuLine {
-                is_at: at == menu.at,
+                is_at: Some(at) == mine,
                 ..line.shown
             })
             .collect(),
