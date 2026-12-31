@@ -26,7 +26,8 @@ pub(crate) struct Settling {
     until: Timestamp,
 }
 
-/// The search with which a run of the daemon begins. What is missing during it may only not be found yet.
+/// The search with which a run of the daemon begins. What is missing during it may only not be found yet. One
+/// that failed goes on until one did not.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum FirstSearch {
     #[default]

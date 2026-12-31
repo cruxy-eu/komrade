@@ -410,6 +410,7 @@ A machine searches the directories of its projects for worktrees, and tells the 
 - **Without a project only [what is in none](#the-worktrees-in-no-project) is searched for**, and nothing in a project without a directory on this machine.
 - **The tree says how far it is**: that it was not all searched yet since the daemon started, or that it is searched again because somebody began to look.
   So a client shows what is known at once, and takes nothing for gone before the first search ended.
+  A first search that failed is over, and did not find everything: the inbox takes nothing for gone until one did not fail.
 - **Each directory is searched by itself**, and never twice at once.
   One that is slow, or on a disk that is gone, holds up only the projects in it.
   The directory of a project below that of another is searched with the outer one.

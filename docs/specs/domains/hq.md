@@ -418,8 +418,8 @@ The main area is the open workspace, as tabs.
   *Assumed*: it comes into the first pane that has a session, in every HQ, and one that I start from the "+" of a pane or into a new one comes there.
   One that goes to another workspace has its tab there, and HQ stays attached to it.
 - *Assumed*: **what leaves the list by itself is gone after half a second**, and the main area and the keys stay where they are until then.
-  A daemon that starts again has yet to find what it has rows for, so nothing is gone before its [first search](workspaces.md#how-a-worktree-is-found) ended, however long that takes.
-  When that never ends, as on a disk that does not answer, what left stays in the main area until I go to something else.
+  A daemon that starts again has yet to find what it has rows for, so nothing is gone before its [first search](workspaces.md#how-a-worktree-is-found) ended, however long that takes, and did not fail.
+  When that never comes, as on a disk that does not answer or is not there, what left stays in the main area until I go to something else.
   A session that ended is gone at once.
 - **When the tab in front goes, the one that comes to its place is in front**, or the last one.
   When I closed it, that one has the keys too.

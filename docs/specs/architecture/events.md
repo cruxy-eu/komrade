@@ -143,18 +143,20 @@ Of a merge it is told by the pull request and by the moment, because a forge nam
 
 A source of checkouts states what it has so far, and the first rows of a daemon come before any project was searched.
 So a statement says whether its source looked everywhere, `Looked`, which the daemon takes from the [search of the tree](control-plane.md).
+A search that failed did not look everywhere, and neither did one while the records of a project could not be read.
 A project that I declare while the daemon runs is a new place to look in, so what is found in it was there before too.
 When its search is over before the rows were read, the daemon states the rows twice, first as not looked everywhere.
 A worktree that I make by hand meanwhile counts as one that was there.
 
-A disk that is not mounted is not told apart: the search ends without it, and its source says that it looked everywhere.
-So when it was away as the daemon started, its branches are of this run once it is back, and a change that was kept and has nothing else has left until then.
-When it goes away while the daemon runs, a workspace on it keeps the branch of its record.
+When the disk of a project is away as the daemon starts, its source did not look everywhere until the disk is back and was searched.
+So its branches are from before the start, and until then no change has left, in any project.
+When it goes away after it was searched, a workspace on it keeps the branch of its record.
 A worktree on it that is no workspace has no row from the next time that everything is read, while its source still says that it looked everywhere.
 So a branch of one that has nothing else, no pull request and no other checkout, has left, and appears as of this run once the disk is back.
 
 A change that is not known any more, while a source did not look everywhere yet, is held until it did:
 - When the directory of the fleet cannot be read, no project is ever searched, so `ChangeLeft` is never said in that run, and no mark and no review log goes.
+- So it is while the directory of one project cannot be read, or is empty and had something, since the daemon started.
 - What is held is not kept: when the daemon stops before every source looked everywhere, nobody says that the change left.
 
 ### When checks ended
