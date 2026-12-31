@@ -1,6 +1,6 @@
 use std::io;
 use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -88,12 +88,18 @@ pub async fn serve_on<S: ServerOps>(
 }
 
 /// Bind the CLI socket, replacing a stale socket file but refusing to take
-/// over one a running daemon still answers on.
+/// over one a running daemon still answers on, and to remove what is no socket.
 fn bind_socket(path: &Path) -> io::Result<UnixListener> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     if path.exists() {
+        if !std::fs::metadata(path)?.file_type().is_socket() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("`{}` is there, and is no socket", path.display()),
+            ));
+        }
         if std::os::unix::net::UnixStream::connect(path).is_ok() {
             return Err(io::Error::new(
                 io::ErrorKind::AddrInUse,
@@ -129,12 +135,25 @@ mod tests {
     async fn bind_socket_replaces_a_stale_socket_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("daemon.sock");
-        std::fs::write(&path, "").unwrap();
+        // The file of a socket stays when nobody listens on it any more.
+        drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
 
         let _listener = bind_socket(&path).unwrap();
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[tokio::test]
+    async fn bind_socket_leaves_a_file_that_is_no_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes");
+        std::fs::write(&path, "mine").unwrap();
+
+        let refused = bind_socket(&path).unwrap_err();
+
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
     }
 
     #[tokio::test]
