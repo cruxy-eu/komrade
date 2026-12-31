@@ -579,6 +579,7 @@ stateDiagram-v2
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
   A rebase that is under way counts as such a change, also when it stopped with every file as it is committed: the files that `--autostash` put aside count, and at least one does.
   The commits of the branch that is rebased count too, though HEAD is not on it.
+  So does a changed file that I told git not to look at, with `git update-index --skip-worktree` or `--assume-unchanged`; one that a sparse checkout leaves out is not there, and does not.
   It says what would be lost, worktree by worktree, and goes ahead once I agree to lose [exactly that](#what-was-cut-off).
   Forcing it skips the question, and covers only the paths that komrade just reported.
   Consent is per path: what changes later in a path that I named is covered, and a path that I did not name never is.

@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 
 use komrade_git::GitError;
 use komrade_git::command::{
-    changes_in_rebase, output_in, submodules_kept_in, unpushed_commits, unpushed_in_clone,
-    unpushed_in_git_directory, unpushed_in_submodules,
+    changes_in_rebase, changes_not_looked_at, output_in, submodules_kept_in, unpushed_commits,
+    unpushed_in_clone, unpushed_in_git_directory, unpushed_in_submodules,
 };
 use komrade_workspaces::{Nested, WorkToLose};
 
@@ -239,7 +239,8 @@ pub(crate) fn work_in_checkout(path: &Path) -> std::result::Result<WorkToLose, G
         commits += unpushed_in_submodules(path)?;
         commits
     };
-    let uncommitted = lines_in(path, &status)? + changes_in_rebase(path)?;
+    let uncommitted =
+        lines_in(path, &status)? + changes_in_rebase(path)? + changes_not_looked_at(path)?;
     Ok(work_of(uncommitted, commits))
 }
 

@@ -3087,3 +3087,101 @@ async fn a_split_or_a_sparse_index_and_a_name_that_is_no_text_leave_the_other_fi
     assert_eq!(no_text.paths, both);
     assert_eq!(no_text.left_out, 1);
 }
+
+/// Commits the files `names` in the checkout at `directory`, each with a text of its own.
+fn commit_files(directory: &Path, names: &[&str]) {
+    for name in names {
+        let file = directory.join(name);
+        fs::create_dir_all(file.parent().expect("a directory")).expect("a directory");
+        fs::write(file, format!("{name}\n")).expect("written");
+    }
+    git(directory, &["add", "."]);
+    commit(directory, "files");
+}
+
+#[tokio::test]
+async fn a_change_that_git_was_told_not_to_look_at_is_work() {
+    for mark in ["--skip-worktree", "--assume-unchanged"] {
+        let machine = Machine::new();
+        commit_files(&machine.origin, &["settings", "as-it-was", "gone"]);
+        git(&machine.at("main"), &["pull", "--quiet"]);
+        let path = machine.make("login", "fix/login").await;
+        for name in ["settings", "as-it-was", "gone"] {
+            git(&path, &["update-index", mark, name]);
+        }
+        fs::write(path.join("settings"), "mine\n").expect("written");
+        // The same text with another time is no change.
+        fs::write(path.join("as-it-was"), "as-it-was\n").expect("written");
+        fs::remove_file(path.join("gone")).expect("removed");
+        assert_eq!(git(&path, &["status", "--porcelain"]), "", "{mark}");
+        let marks = git(&path, &["ls-files", "-v"]);
+
+        let read = GitCheckouts.work_in(&path, &machine.project).await;
+        let refused = GitCheckouts
+            .remove(&to_remove(&path, IfWorkIsLost::Refuse), &machine.project)
+            .await;
+
+        assert_eq!(read.expect("read").work.uncommitted, 1, "{mark}");
+        let lost = Err(RemoveWorktreeError::WorkWouldBeLost {
+            path: path.clone(),
+            work: work(1, 0),
+        });
+        assert_eq!(refused, lost, "{mark}");
+        let settings = fs::read_to_string(path.join("settings"));
+        assert_eq!(settings.expect("read"), "mine\n", "{mark}");
+        assert_eq!(git(&path, &["ls-files", "-v"]), marks, "{mark}");
+    }
+}
+
+#[tokio::test]
+async fn a_change_that_git_was_told_not_to_look_at_is_work_in_a_nested_worktree_and_a_submodule() {
+    let machine = machine_with_a_submodule();
+    let path = machine.make("login", "fix/login").await;
+    git(&path, &[&FROM_DISK[..], &["update", "--init"]].concat());
+    let submodule = path.join("lib");
+    for checkout in [&submodule, &path] {
+        commit_files(checkout, &["settings"]);
+    }
+    let nested = path.join("nested");
+    git(
+        &path,
+        &["worktree", "add", "--quiet", "-b", "nested", "nested"],
+    );
+    for checkout in [&submodule, &nested] {
+        git(checkout, &["update-index", "--skip-worktree", "settings"]);
+        fs::write(checkout.join("settings"), "mine\n").expect("written");
+        assert_eq!(git(checkout, &["status", "--porcelain"]), "");
+    }
+
+    let read = GitCheckouts.work_in(&path, &machine.project).await;
+
+    let read = read.expect("read");
+    assert_eq!(
+        read.work.uncommitted, 2,
+        "git names a repository as one file"
+    );
+    let mut of_nested = read.nested.into_iter().map(|it| (it.path, it.work));
+    let has = |(path, work): (PathBuf, Result<WorkToLose, String>)| {
+        (path, work.map(|work| work.uncommitted))
+    };
+    assert_eq!(of_nested.next().map(has), Some((nested, Ok(1))));
+}
+
+#[tokio::test]
+async fn what_a_sparse_checkout_leaves_out_is_no_work() {
+    let machine = Machine::new();
+    commit_files(&machine.origin, &["kept/one", "left-out/two"]);
+    git(&machine.at("main"), &["pull", "--quiet"]);
+    let path = machine.make("login", "fix/login").await;
+    git(&path, &["sparse-checkout", "set", "kept"]);
+    assert!(!path.join("left-out").exists());
+
+    let read = GitCheckouts.work_in(&path, &machine.project).await;
+    let removed = GitCheckouts
+        .remove(&to_remove(&path, IfWorkIsLost::Refuse), &machine.project)
+        .await;
+
+    assert_eq!(read.expect("read").work, WorkToLose::default());
+    assert_eq!(removed, Ok(()));
+    assert!(!path.exists());
+}

@@ -97,7 +97,112 @@ pub fn has_uncommitted_changes(worktree_path: &Path) -> Result<bool, GitError> {
             "--ignore-submodules=none",
         ],
     )?;
-    Ok(!output.is_empty() || changes_in_rebase(worktree_path)? > 0)
+    Ok(!output.is_empty()
+        || changes_in_rebase(worktree_path)? > 0
+        || changes_not_looked_at(worktree_path)? > 0)
+}
+
+/// The changed files in the checkout at `path`, and in its submodules, that `git status` does not name because somebody
+/// told git not to look at them, with `git update-index --skip-worktree` or `--assume-unchanged`.
+///
+/// A sparse checkout marks each file that it leaves out in the same way. One that is not there is no change.
+pub fn changes_not_looked_at(path: &Path) -> Result<usize, GitError> {
+    let mut changes = 0;
+    let mut checkouts = vec![path.to_path_buf()];
+    while let Some(checkout) = checkouts.pop() {
+        changes += changes_not_looked_at_in(&checkout)?;
+        checkouts.extend(checked_out_in(&checkout)?);
+    }
+    Ok(changes)
+}
+
+/// The same in the checkout at `path` alone.
+fn changes_not_looked_at_in(path: &Path) -> Result<usize, GitError> {
+    let listed = output_in(path, &["ls-files", "-v", "-z"])?;
+    let mut marked = Vec::new();
+    for entry in listed.split(|byte| *byte == 0) {
+        // Its tag is `S` for the one mark, and in lower case for the other.
+        let [tag, b' ', file @ ..] = entry else {
+            continue;
+        };
+        let is_marked = *tag == b'S' || tag.is_ascii_lowercase();
+        if is_marked
+            && path
+                .join(OsStr::from_bytes(file))
+                .symlink_metadata()
+                .is_ok()
+        {
+            marked.extend_from_slice(file);
+            marked.push(0);
+        }
+    }
+    if marked.is_empty() {
+        return Ok(0);
+    }
+    // In a copy of the index the marks are taken off, and git looks at every file. The marks themselves stay.
+    let failed = |error: std::io::Error| GitError::CommandError(error.to_string());
+    let directory = tempfile::tempdir().map_err(failed)?;
+    let index = directory.path().join("index");
+    std::fs::copy(git_directory_of(path)?.join("index"), &index).map_err(failed)?;
+    for mark in ["--no-skip-worktree", "--no-assume-unchanged"] {
+        output_over(
+            path,
+            &index,
+            &["update-index", mark, "-z", "--stdin"],
+            &marked,
+        )?;
+    }
+    let status = [
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=no",
+        "--ignore-submodules=all",
+        "--no-renames",
+    ];
+    let status = output_over(path, &index, &status, &[])?;
+    let marked: BTreeSet<&[u8]> = marked.split(|byte| *byte == 0).collect();
+    let is_hidden_change = |entry: &&[u8]| match entry {
+        // What is staged of it is named without this.
+        [b' ', b'M' | b'T', b' ', file @ ..] => marked.contains(file),
+        _ => false,
+    };
+    Ok(status
+        .split(|byte| *byte == 0)
+        .filter(is_hidden_change)
+        .count())
+}
+
+/// What git writes for `args` in the checkout at `path`, with `index` in place of its own and `input` on its stdin.
+fn output_over(
+    path: &Path,
+    index: &Path,
+    args: &[&str],
+    input: &[u8],
+) -> Result<Vec<u8>, GitError> {
+    let failed = |error: std::io::Error| GitError::CommandError(error.to_string());
+    let mut child = Command::new("git")
+        .env("GIT_CEILING_DIRECTORIES", path.parent().unwrap_or(path))
+        .env("GIT_INDEX_FILE", index)
+        .arg("-C")
+        .arg(path)
+        .args(["-c", "core.fsmonitor=false"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let mut stdin = child.stdin.take();
+    let written = stdin.as_mut().map_or(Ok(()), |it| it.write_all(input));
+    drop(stdin);
+    let output = child.wait_with_output().map_err(failed)?;
+    if !output.status.success() {
+        let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(GitError::CommandError(reason));
+    }
+    written.map_err(failed)?;
+    Ok(output.stdout)
 }
 
 /// Where git keeps a rebase in the git directory of its worktree, by the way it goes. `git am` keeps its patches in the
@@ -192,7 +297,7 @@ pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
 /// A commit counts when no branch of a remote, as last fetched, has it: also on a branch that follows none, which
 /// [`has_unpushed_commits`] lets pass. In a submodule every branch, stash and tag counts, because its clone goes with
 /// the worktree. A rebase that is under way counts as [`changes_in_rebase`] says, also when it stopped with every file
-/// as it is committed.
+/// as it is committed, and so does [what git was told not to look at](changes_not_looked_at).
 pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError> {
     // The user may have git say nothing of a submodule, and its changes go with the worktree all the same.
     let status = [
@@ -202,7 +307,9 @@ pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError
         "--ignore-submodules=none",
     ];
     Ok(crate::UnsavedWork {
-        uncommitted: lines_of(worktree_path, &status)? + changes_in_rebase(worktree_path)?,
+        uncommitted: lines_of(worktree_path, &status)?
+            + changes_in_rebase(worktree_path)?
+            + changes_not_looked_at(worktree_path)?,
         commits: unpushed_commits(worktree_path)?,
     })
 }
@@ -287,15 +394,21 @@ pub fn unpushed_in_submodules(path: &Path) -> Result<UnpushedCommits, GitError> 
         if checkout != path {
             clones.insert(git_directory);
         }
-        // Without a `.git` nothing is checked out there, and a symbolic link leads to a repository that stays.
-        let links = links_in(&checkout)?.into_iter();
-        checkouts.extend(links.filter(|link| !link.is_symlink() && link.join(".git").exists()));
+        checkouts.extend(checked_out_in(&checkout)?);
     }
     let mut commits = UnpushedCommits::default();
     for clone in clones {
         commits += unpushed_in(&clone, ITSELF)?;
     }
     Ok(commits)
+}
+
+/// Those of [`links_in`] that are checked out. Without a `.git` nothing is there, and a symbolic link leads to a
+/// repository that stays.
+fn checked_out_in(path: &Path) -> Result<Vec<PathBuf>, GitError> {
+    let mut links = links_in(path)?;
+    links.retain(|link| !link.is_symlink() && link.join(".git").exists());
+    Ok(links)
 }
 
 /// Where the index of the checkout at `path` links to another repository, as to a submodule.
