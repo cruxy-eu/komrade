@@ -57,7 +57,7 @@ pub use said::QuestionsMessage;
 pub use state::{
     ANSWERS_REST_FOR, Another, CUT_OFF_IS_SAID_AFTER, CutOff, FINAL_STANDS_FOR, Field, Filter,
     Kept, Leaves, Look, NotKnown, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState,
-    QuestionsView, RowIs, RowView, Section, SessionsMessage, Shown,
+    QuestionsView, RowIs, RowView, Section, SessionsMessage, Shown, WritingIs,
 };
 pub use wheel::{Distance, Fingers, Taller, Turn};
 pub use writing::{Began, Saying, Writing};

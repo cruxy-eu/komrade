@@ -19,6 +19,22 @@ The binaries are not signed or notarised by Apple, so macOS refuses them when a 
 After an update, run `komrade daemon install` again, with the options that you gave it before: until then the old daemon goes on.
 Your terminals and the agents in them go on meanwhile.
 
+komrade needs `git` and `tmux`, and `gh` for pull requests, signed in with `gh auth login`.
+
+## The first project
+
+```bash
+# The daemon, as a service: most commands need it
+komrade daemon install
+
+# A project belongs to a factory. Its directory is one around your clones, and no clone itself
+komrade factory add acme
+komrade project add gadgets --dir ~/git/gadgets --repo github.com/acme/gadgets
+
+# A workspace in it, with Claude in its terminal
+komrade start gadgets fix the login --agent claude
+```
+
 ## Usage
 
 ```bash

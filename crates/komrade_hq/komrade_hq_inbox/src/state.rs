@@ -593,6 +593,8 @@ impl InboxState {
         }
         let added = self.additions.settle(&self.inbox);
         events.extend(added.into_iter().map(InboxEvent::Unsay));
+        let ended = self.endings.settle(&self.inbox, &self.settling, now);
+        events.extend(ended.into_iter().map(InboxEvent::Unsay));
         let settled = self.adoptions.settle(&self.inbox);
         events.extend(settled.unsay.into_iter().map(InboxEvent::Unsay));
         if let Some(adopted) = settled.select {
@@ -677,6 +679,7 @@ impl InboxState {
         main.into_iter()
             .chain(self.homes.wakes_at(&self.settling))
             .chain(self.changes.wakes_at(&self.settling))
+            .chain(self.endings.wakes_at(&self.settling))
             .chain(self.rests_at())
             .chain(self.agents_hold_until)
             .min()

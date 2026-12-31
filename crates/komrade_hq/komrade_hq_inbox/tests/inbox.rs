@@ -5051,6 +5051,36 @@ fn a_workspace_that_did_not_end_says_why_and_one_whose_directory_stays_says_that
 }
 
 #[test]
+fn that_nobody_knows_whether_a_workspace_ended_is_over_once_the_list_has_it_no_more() {
+    let reason = || "no answer came".to_owned();
+    for (failure, is_over) in [
+        (Failure::NotKnown { reason: reason() }, true),
+        (Failure::NotDone { reason: reason() }, false),
+    ] {
+        let mut inbox = holding_links_with_a_session();
+        ask_to(&mut inbox, WorkspaceEnd::Archive);
+        press(&mut inbox, "right");
+        press(&mut inbox, "enter");
+        let mut events = came_of_ending(&mut inbox, EndOutcome::Failed(failure));
+        assert_eq!(events.remove(0), InboxEvent::QuestionClosed);
+        let unsay = InboxEvent::Unsay(said(events).about);
+
+        let without = group_changed(
+            SECOND_REVISION,
+            group("project:platform", "platform", vec![]),
+        );
+        let events = inbox.handle(InboxInput::Review(without), morning());
+        assert!(!events.contains(&unsay), "it may only be on its way");
+        assert!(inbox.wakes_at().is_some());
+        let later = morning() + chrono::TimeDelta::seconds(1);
+        let events = inbox.handle(InboxInput::TimePassed, later);
+        assert_eq!(events.contains(&unsay), is_over);
+        let events = inbox.handle(InboxInput::TimePassed, later);
+        assert!(!events.contains(&unsay), "once");
+    }
+}
+
+#[test]
 fn a_row_that_is_no_workspace_is_not_offered_to_end() {
     let is_offered = |inbox: &InboxState| {
         let offers = inbox.commands();

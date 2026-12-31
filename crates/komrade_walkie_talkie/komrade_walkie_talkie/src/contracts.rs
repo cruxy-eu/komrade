@@ -161,6 +161,30 @@ pub struct KeptAt {
     pub message: Option<Message>,
 }
 
+/// The replies to one message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptReplies {
+    /// Who sent the message that they reply to.
+    pub to: Writer,
+    /// The first one first.
+    pub replies: Vec<KeptReply>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeptReply {
+    Reply {
+        id: MessageId,
+        by: Writer,
+    },
+    /// It came later in the same safehouse, and this build cannot read whether it is a reply. Who wrote it and whose mail
+    /// it is are none when that cannot be read either.
+    Unreadable {
+        id: MessageId,
+        by: Option<Writer>,
+        holder: Option<Holder>,
+    },
+}
+
 /// Messages of a scope that follow one another: none between them is left out, nor between the first one and `after`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopePage {
@@ -208,6 +232,12 @@ pub trait MailStore: Send + Sync {
         by: &Writer,
         request: &RequestId,
     ) -> impl Future<Output = Result<Option<Message>, MailStoreError>> + Send;
+
+    /// Who sent the message `id`, and what replies to it. `None` when it is not there. It reads no body.
+    fn replies_to(
+        &self,
+        id: &MessageId,
+    ) -> impl Future<Output = Result<Option<KeptReplies>, MailStoreError>> + Send;
 
     /// The mailbox of `holder`, an empty one when nothing was kept of it.
     ///

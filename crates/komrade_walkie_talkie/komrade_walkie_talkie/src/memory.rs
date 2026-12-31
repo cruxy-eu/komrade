@@ -8,8 +8,8 @@ use std::task::{Poll, Waker};
 use komrade_kernel::{Address, MessageId, RequestId, SafehouseId};
 
 use crate::contracts::{
-    InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook, MailChanges,
-    MailOf, MailStore, MailStoreError, ScopePage, Since,
+    InList, KeptAt, KeptReplies, KeptReply, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf,
+    MailBook, MailChanges, MailOf, MailStore, MailStoreError, ScopePage, Since,
 };
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
@@ -217,6 +217,34 @@ impl MailStore for MemoryMailStore {
         let mut messages = mail.messages.iter();
         let sent = messages.find(|it| it.by == *by && it.request == *request);
         sent.map(|it| mail.read(it)).transpose()
+    }
+
+    async fn replies_to(&self, id: &MessageId) -> Result<Option<KeptReplies>, MailStoreError> {
+        self.moves().await;
+        let mail = self.mail();
+        let Some(message) = mail.messages.iter().find(|it| it.id == *id) else {
+            return Ok(None);
+        };
+        let later = mail.safehouse(&message.safehouse).into_iter();
+        let later = later.skip_while(|it| it.id != *id).skip(1);
+        let replies = later.filter_map(|it| {
+            if mail.unreadable.contains(&it.id) {
+                return Some(KeptReply::Unreadable {
+                    id: it.id.clone(),
+                    by: Some(it.by.clone()),
+                    holder: Some(it.holder.clone()),
+                });
+            }
+            let is_reply = it.replied_to().is_some_and(|it| it.message == *id);
+            is_reply.then(|| KeptReply::Reply {
+                id: it.id.clone(),
+                by: it.by.clone(),
+            })
+        });
+        Ok(Some(KeptReplies {
+            to: message.by.clone(),
+            replies: replies.collect(),
+        }))
     }
 
     async fn mailbox(&self, holder: &Holder) -> Result<Mailbox, MailStoreError> {

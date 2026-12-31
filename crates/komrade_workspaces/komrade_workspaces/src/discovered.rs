@@ -137,7 +137,8 @@ impl FoundCheckouts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundBareClone {
     pub path: PathBuf,
-    pub origin: RemoteUrl,
+    /// None when no `origin` names a repository.
+    pub origin: Option<RemoteUrl>,
 }
 
 /// What goes with a worktree when it is removed.

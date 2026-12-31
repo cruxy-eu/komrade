@@ -628,7 +628,7 @@ fn the_clones_of_a_project_are_told_once_it_was_searched_and_not_while_its_disk_
     };
     let bare = FoundBareClone {
         path: "/git/kp/docs.git".into(),
-        origin: "git@github.com:acme/docs.git".parse().expect("a URL"),
+        origin: Some("git@github.com:acme/docs.git".parse().expect("a URL")),
     };
     let checkouts = |checkouts| Input::Found {
         directory: "/git/kp".into(),
@@ -763,7 +763,7 @@ fn a_clone_that_git_cannot_read_for_once_stays_and_a_worktree_whose_clone_is_gon
     };
     let bare = FoundBareClone {
         path: "/git/kp/docs.git".into(),
-        origin: "git@github.com:acme/docs.git".parse().expect("a URL"),
+        origin: Some("git@github.com:acme/docs.git".parse().expect("a URL")),
     };
     let mut hub = hub();
     hub.handle(kp(), now());

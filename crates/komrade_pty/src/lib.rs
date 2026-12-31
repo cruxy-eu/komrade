@@ -1,10 +1,13 @@
 //! A terminal runtime as a contract: [`PtyBackend`] starts sessions and finds them by name, [`Pty`] is the handle of
 //! one, and [`PtyStream`] is one that is attached to as bytes. `komrade_tmux` fills it, and `MockPtyBackend` in tests.
 //!
+//! [`said_by`] is for whoever runs a command that is not to be waited for without end, as `tmux` and `ps`.
+//!
 //! Every call blocks until the runtime answered. The async `Client` of `komrade_machine` calls it directly, so whoever
 //! awaits that does it on a thread that may block, as the daemon does.
 
 mod name;
+mod said;
 mod stream;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -13,6 +16,7 @@ mod mock;
 pub use mock::{MockPty, MockPtyBackend, MockPtyCall, MockPtyStream};
 
 pub use name::PtyName;
+pub use said::{SaidError, said_by};
 pub use stream::{
     PtySize, PtyStream, ResizeStreamError, SetSizingError, Sizing, StreamEnd, StreamError,
     Streamed, WriteStreamError,
@@ -25,10 +29,10 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum SpawnError {
-    #[error("failed to spawn process '{0}'")]
-    Failed(String),
-    #[error("failed to spawn a shell in session '{0}'")]
-    ShellFailed(PtyName),
+    #[error("failed to spawn process '{command}': {reason}")]
+    Failed { command: String, reason: String },
+    #[error("failed to spawn a shell in session '{name}': {reason}")]
+    ShellFailed { name: PtyName, reason: String },
     #[error("whether the session '{name}' started is not known: {reason}")]
     NotKnown { name: PtyName, reason: String },
 }
