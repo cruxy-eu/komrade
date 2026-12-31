@@ -189,7 +189,8 @@ fn output_over(
         .env("GIT_INDEX_FILE", index)
         .arg("-C")
         .arg(path)
-        .args(["-c", "core.fsmonitor=false"])
+        // With `core.ignoreStat`, git marks each entry that it writes as one not to look at.
+        .args(["-c", "core.fsmonitor=false", "-c", "core.ignoreStat=false"])
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

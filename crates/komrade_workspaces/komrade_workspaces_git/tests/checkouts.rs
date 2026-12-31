@@ -3311,3 +3311,19 @@ async fn a_change_that_shows_in_no_size_and_no_time_is_work_next_to_a_marked_fil
     let read = GitCheckouts.work_in(&path, &machine.project).await;
     assert_eq!(read.expect("read").work.uncommitted, 2);
 }
+
+#[tokio::test]
+async fn a_change_is_work_also_when_git_marks_every_file_that_it_writes() {
+    let machine = Machine::new();
+    commit_files(&machine.origin, &["one", "two"]);
+    git(&machine.at("main"), &["pull", "--quiet"]);
+    git(&machine.at("main"), &["config", "core.ignoreStat", "true"]);
+    let path = machine.make("login", "fix/login").await;
+    assert_eq!(uncommitted_unseen_by_git(&machine, &path).await, 0);
+
+    for name in ["one", "two"] {
+        fs::write(path.join(name), "mine\n").expect("written");
+    }
+
+    assert_eq!(uncommitted_unseen_by_git(&machine, &path).await, 2);
+}
