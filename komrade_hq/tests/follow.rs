@@ -2144,7 +2144,6 @@ impl FeatureServer for StartsBoth {
             machine: "here".parse().unwrap(),
             directory: Some(directory.clone()),
             parent: None,
-            first_session: None,
             repositories: Vec::new(),
             can_join: Vec::new(),
             worktrees: Vec::new(),

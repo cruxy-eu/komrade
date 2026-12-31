@@ -8,12 +8,11 @@ use komrade_kernel::{
     AskedBy, BranchName, NamedRepository, ProjectName, RemoteUrl, Repository, WorkspaceAddress,
 };
 use komrade_workspaces::{
-    AddRepository, AddRepositoryError, Answer, AtPath, BranchNaming, BranchStart, FirstSession,
-    FoundCheckouts, FoundWorktree, HubProject, IfOneFails, Input, KeptWorkspaces, Layout,
-    MakeCloneError, MakeWorktreeError, Output, RemoveWorktreeError, Request, RequestId,
-    StartWorkspaceError, TakeBackError, Taken, Unfinished, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceTitle, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
-    WorktreesNotMade,
+    AddRepository, AddRepositoryError, Answer, AtPath, BranchNaming, BranchStart, FoundCheckouts,
+    FoundWorktree, HubProject, IfOneFails, Input, KeptWorkspaces, Layout, MakeCloneError,
+    MakeWorktreeError, Output, RemoveWorktreeError, Request, RequestId, StartWorkspaceError,
+    TakeBackError, Taken, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceTitle,
+    Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -68,7 +67,6 @@ fn links(repositories: Vec<WorkspaceRepository>) -> Workspace {
         it.layout = Layout::HoldsWorktrees;
         it.title = WorkspaceTitle::new("fix links").expect("a title");
         it.prompt = Some("fix links".into());
-        it.first_session = Some(FirstSession::Shell);
         it.repositories = repositories;
         it.placed_at = Some(now());
     })
@@ -328,7 +326,6 @@ fn a_repository_that_joins_gets_one_worktree_next_to_the_others_and_starts_no_se
     );
     let with_docs = links(vec![touched(PLATFORM, None), touched(DOCS, None)]);
     assert_eq!(keeping, [save(with_docs.clone())]);
-    // An event that it was made would start its first session again.
     assert_eq!(done, [added(Ok(with_docs))]);
     assert_eq!(machine.can_join(), ["widgets"]);
 }

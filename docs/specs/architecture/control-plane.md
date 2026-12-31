@@ -977,7 +977,6 @@ It is the one operation of the feature `start`, which has no live state and whic
 - **Both steps go on when the client stops waiting.**
 - **Nothing is tried again**, also not by the next daemon when this one stops between the two steps.
 
-A `first_session` in `workspace` counts for nothing: one session starts.
 A workspace without a session is `start-workspace` alone.
 
 ### The live state of workspaces

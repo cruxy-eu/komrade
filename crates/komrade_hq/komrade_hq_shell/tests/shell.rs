@@ -513,6 +513,55 @@ fn a_change_that_a_daemon_did_not_serve_is_asked_for_again_once_the_inbox_is_bac
 }
 
 #[test]
+fn a_change_that_said_too_much_is_not_asked_for_again_when_the_inbox_is_back() {
+    let mut shell = live();
+    let looked = vec![change("one"), change("two")];
+    shell.handle(ShellInput::Looked(looked), morning());
+    let refused = |name, refusal| ShellInput::Refused {
+        stream: Stream::Change(change(name)),
+        refusal,
+    };
+    shell.handle(refused("one", Refusal::NotServed), morning());
+    shell.handle(refused("two", Refusal::TooLarge), morning());
+
+    shell.handle(ShellInput::Ended(Stream::Inbox), noon());
+    let another = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+
+    assert_eq!(another, [ShellEffect::LookAt(vec![change("one")])]);
+    let two = Stream::Change(change("two"));
+    assert_eq!(shell.connection(&two), Connection::TooLarge);
+}
+
+#[test]
+fn a_change_that_said_too_much_is_not_asked_for_again_with_another_one() {
+    let mut shell = live();
+    let looked = vec![change("one"), change("two")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+    let two = Stream::Change(change("two"));
+    let too_large = ShellInput::Refused {
+        stream: two.clone(),
+        refusal: Refusal::TooLarge,
+    };
+    shell.handle(too_large, morning());
+    shell.handle(not_known(), morning());
+
+    let branches = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+
+    assert_eq!(branches, [ShellEffect::LookAt(vec![change("one")])]);
+    assert_eq!(shell.connection(&two), Connection::TooLarge);
+    assert_eq!(
+        shell.handle(ShellInput::Looked(looked.clone()), noon()),
+        [],
+        "I look at both all the while"
+    );
+    assert!(
+        shell
+            .handle(REFRESH, noon())
+            .contains(&ShellEffect::LookAt(looked))
+    );
+}
+
+#[test]
 fn a_change_that_is_gone_says_so_all_the_while_it_is_asked_for_again() {
     let mut shell = live();
     let looked = vec![change("one")];

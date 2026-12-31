@@ -9,13 +9,13 @@ use komrade_kernel::{
 };
 use komrade_workspaces::{
     AgentIs, Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End,
-    EndWorkspaceError, FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubProject, IfOneFails,
-    IfWorkIsLost, Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MergedAt, Nested,
-    Occupant, Output, Placement, Premises, ProjectUnavailable, ReadWorktreeError,
-    RemoveWorktreeError, Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp,
-    Unfinished, Unknown, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, WorkspaceTitle, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    EndWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HubProject, IfOneFails, IfWorkIsLost,
+    Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MergedAt, Nested, Occupant, Output,
+    Placement, Premises, ProjectUnavailable, ReadWorktreeError, RemoveWorktreeError, Request,
+    RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown,
+    VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, WorkspaceTitle, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
+    WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -104,7 +104,6 @@ fn links(repositories: &[&str], unfinished: Option<Unfinished>) -> Workspace {
         };
         it.title = WorkspaceTitle::new("fix links").expect("a title");
         it.prompt = Some("fix links".into());
-        it.first_session = Some(FirstSession::Shell);
         it.repositories = repositories
             .iter()
             .map(|text| WorkspaceRepository {
@@ -405,17 +404,7 @@ fn a_start_that_was_cut_off_between_two_worktrees_makes_the_other_one_once() {
             workspace: made.clone(),
         }]
     );
-    assert_eq!(
-        done,
-        [
-            Output::Emit(WorkspacesEvent::WorkspaceMade {
-                workspace: made.clone(),
-                directory: LINKS.into(),
-                asked_by: AskedBy::Me,
-            }),
-            answer(Answer::Started(Ok(made))),
-        ]
-    );
+    assert_eq!(done, [answer(Answer::Started(Ok(made))),]);
     assert_eq!(
         again,
         [answer(Answer::NothingToFinish {
@@ -1559,7 +1548,6 @@ fn start(hub: &mut Workspaces) -> Vec<Output> {
         base: None,
         parent: None,
         placement: Placement::Anywhere,
-        first_session: None,
     });
     hears(
         hub,

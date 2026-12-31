@@ -517,7 +517,6 @@ fn links(branch: StartOn) -> StartWorkspace {
         base: None,
         parent: None,
         placement: Placement::Anywhere,
-        first_session: None,
     }
 }
 

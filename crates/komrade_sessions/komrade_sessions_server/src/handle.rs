@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable};
 use komrade_kernel::{AskedBy, SessionId};
-use komrade_sessions_api::{Caller, Place, StartSession, WorkspaceAddress};
+use komrade_sessions_api::{Caller, Place, WorkspaceAddress};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
@@ -28,10 +28,6 @@ pub struct SessionsHandle {
 /// What the task takes, one at a time.
 enum Told {
     Places(BTreeMap<PathBuf, Place>),
-    Start {
-        asked_by: AskedBy,
-        start: StartSession,
-    },
     Ended(WorkspaceAddress),
     DirectoryGone(PathBuf),
     Enroll {
@@ -60,12 +56,6 @@ impl SessionsHandle {
     /// Whose each directory is now, whole: see [`SessionsContext::state_places`].
     pub fn state_places(&self, places: BTreeMap<PathBuf, Place>) {
         self.tell(Told::Places(places));
-    }
-
-    /// Starts the first session of a workspace that was made, as `asked_by` whoever asked for that. One that does not
-    /// start is logged: I start one myself.
-    pub fn start_first(&self, asked_by: AskedBy, start: StartSession) {
-        self.tell(Told::Start { asked_by, start });
     }
 
     /// `workspace` is no more, or was archived: ends what was started in it since it was vacated.
@@ -170,12 +160,6 @@ async fn take<C: SessionsContext>(
                 }
                 // Whoever stopped waiting was told that it may not be kept.
                 let _ = answer.send(enrolled);
-            }
-            Told::Start { asked_by, start } => {
-                let place = start.place.clone();
-                if let Err(error) = context.start(asked_by, start).await {
-                    tracing::warn!(?place, %error, "the first session of a workspace did not start");
-                }
             }
             Told::Ended(workspace) => {
                 // Whoever ended the workspace did not know of them.

@@ -12,9 +12,9 @@ use std::path::Path;
 use chrono::DateTime;
 use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
-    Direction, FirstSession, ForgottenClone, IfWorkIsLost, KeptWorkspaces, Layout, LayoutStore,
-    Pane, PaneId, PaneLayout, PaneLayoutParts, PaneTree, Placement, Share, Split, SplitId, Tab,
-    Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore, WorkspaceTitle,
+    Direction, ForgottenClone, IfWorkIsLost, KeptWorkspaces, Layout, LayoutStore, Pane, PaneId,
+    PaneLayout, PaneLayoutParts, PaneTree, Placement, Share, Split, SplitId, Tab, Unfinished,
+    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore, WorkspaceTitle,
 };
 
 mod workspace;
@@ -77,7 +77,6 @@ fn workspace(at: &str, directory: &str) -> Workspace {
         it.title = WorkspaceTitle::new("authz").expect("a title");
         it.prompt = Some("authz\nfor the platform".into());
         it.parent = Some(address("kp/0.19/users"));
-        it.first_session = Some(FirstSession::Shell);
         it.repositories = vec![
             touches("github.com/acme/platform", &["feat/authz", "feat/authz-ui"]),
             touches("gitlab.com/acme/tools/docs", &[]),
@@ -145,7 +144,6 @@ async fn saving_again_replaces_a_workspace<T: StoreUnderTest>() {
             machine: MachineName::new("laptop").expect("a machine name"),
         };
         it.parent = None;
-        it.first_session = None;
         it.repositories = vec![];
         it.archived_at = Some(at(1_900_000_000));
         it.unfinished = Some(Unfinished::Ending {

@@ -1,7 +1,11 @@
 //! Whether the shell of a pane is what I type to, or a program that it runs.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use crate::TmuxError;
+use crate::client::{ANSWERS_WITHIN, said_by};
 
 /// Who gets what is typed in a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,18 +28,32 @@ pub(super) struct InFrontError {
 
 /// Who is in front in the terminal `tty`, whose shell is the process `shell`.
 pub(super) fn in_front(tty: &Path, shell: u32) -> Result<InFront, InFrontError> {
-    let failed = |reason: String| InFrontError {
-        tty: tty.display().to_string(),
-        reason,
-    };
-    let listed = Command::new("ps")
-        .arg("-t")
+    let mut ps = Command::new("ps");
+    ps.arg("-t")
         .arg(tty.strip_prefix("/dev").unwrap_or(tty))
-        .args(["-o", "pid=,ppid=,pgid=,tpgid="])
-        .output()
-        .map_err(|error| failed(error.to_string()))?;
-    let processes = String::from_utf8_lossy(&listed.stdout);
-    among(&processes, shell).ok_or_else(|| failed(format!("the shell {shell} is not in it")))
+        .args(["-o", "pid=,ppid=,pgid=,tpgid="]);
+    listed_by(ps, ANSWERS_WITHIN)
+        .and_then(|processes| {
+            among(&processes, shell).ok_or_else(|| format!("the shell {shell} is not in it"))
+        })
+        .map_err(|reason| InFrontError {
+            tty: tty.display().to_string(),
+            reason,
+        })
+}
+
+/// What `ps` lists, or why it is not known.
+fn listed_by(mut ps: Command, within: Duration) -> Result<String, String> {
+    let ps = ps.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let ps = ps.map_err(|error| error.to_string())?;
+    match said_by(ps, within) {
+        Ok((_, [listed, _])) => Ok(String::from_utf8_lossy(&listed).into_owned()),
+        Err(TmuxError::NoAnswer { within }) => Err(format!(
+            "`ps` did not end within {} seconds",
+            within.as_secs_f32()
+        )),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// Who is in front among `processes`: lines of a process, its parent, its group and the group in front.
@@ -92,5 +110,16 @@ mod tests {
         assert_eq!(among("", 40), None);
         assert_eq!(among("41 1 41 41\n", 40), None);
         assert!(in_front(Path::new("/dev/no-such-tty"), 40).is_err());
+    }
+
+    #[test]
+    fn a_list_that_does_not_come_in_time_is_not_known_also_when_some_of_it_came() {
+        let mut ps = Command::new("sh");
+        ps.args(["-c", "echo 40 1 40 40; exec sleep 3"]);
+        let listed = listed_by(ps, Duration::from_millis(300));
+        assert_eq!(
+            listed,
+            Err("`ps` did not end within 0.3 seconds".to_owned())
+        );
     }
 }

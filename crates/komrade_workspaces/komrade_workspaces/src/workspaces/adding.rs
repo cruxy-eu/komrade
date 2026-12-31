@@ -342,7 +342,6 @@ impl Workspaces {
         added.map_err(|error| cannot_join(&workspace.parts().address, error))?;
         Ok(Making {
             workspace,
-            directory,
             worktrees: vec![WorktreeToMake {
                 clone,
                 path,

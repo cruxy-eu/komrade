@@ -1,5 +1,6 @@
 //! The list of the stamps, and sending them.
 
+use komrade_control_api::Revision;
 use komrade_hq_change::{
     Agents, Fold, ListAt, ListCommand, ListRow, Mailed, OpensOn, Picked, RowPlace, RowStands,
     Since, StampList, StampRow, TreeRow, Wrote, words,
@@ -7,7 +8,7 @@ use komrade_hq_change::{
 use komrade_hq_shell::SessionName;
 use komrade_kernel::SessionId;
 use komrade_review_api::{
-    Changed, FileAtHead, FileText, ResolvedBy, Sending, SendingEnded, WrittenLines,
+    Changed, ContentChange, FileAtHead, FileText, ResolvedBy, Sending, SendingEnded, WrittenLines,
 };
 
 use super::*;
@@ -1120,4 +1121,133 @@ fn a_row_says_that_its_diff_is_too_large_and_not_that_its_file_was_not_read() {
         place_of(ChangeFiles::Fetching { head }),
         "src/greeting.rs, its file was not read"
     );
+}
+
+/// The first message of the stream of the change while review still reads what I wrote on it.
+fn still_read() -> ChangeMessage {
+    let mut early = message(GREETING, &[]);
+    let StreamMessage::Snapshot(snapshot) = &mut early else {
+        panic!("a snapshot");
+    };
+    snapshot.state.threads = Threads::Loading;
+    early
+}
+
+#[test]
+fn a_stamp_waits_until_the_daemon_said_what_is_on_the_code_and_goes_with_what_stood_there() {
+    let mut desktop = Desktop::in_one_column();
+    desktop.arrives(still_read());
+    desktop.clicks(unified(3, 7));
+    let why = StampKind::Why;
+    assert_eq!(desktop.run(ChangeCommand::Stamp { kind: why }), []);
+
+    let there = message(GREETING, &[not_sent(1, StampKind::Bad, 5)]);
+    let events = desktop.takes(content(there));
+    let [Write::Add(add)] = asked(&events)[..] else {
+        panic!("the stamp goes now, and not {events:?}");
+    };
+    assert_eq!(add.says.stamp, Some(why));
+    assert!(
+        matches!(&add.saw, OnThePlace::Comment { comment: 1, says } if says.stamp == Some(StampKind::Bad)),
+        "{:?}",
+        add.saw
+    );
+}
+
+#[test]
+fn what_i_send_right_after_a_stamp_that_waits_goes_after_it() {
+    let mut desktop = Desktop::in_one_column();
+    desktop.arrives(still_read());
+    desktop.change.handle(agents(&[]));
+    desktop.clicks(unified(3, 7));
+    let kind = StampKind::Why;
+    assert_eq!(desktop.run(ChangeCommand::Stamp { kind }), []);
+    assert_eq!(desktop.run(ChangeCommand::Send), []);
+
+    let events = desktop.takes(content(message(GREETING, &[])));
+    assert!(matches!(asked(&events)[..], [Write::Add(_)]), "{events:?}");
+}
+
+/// I write "Both of them" on the code while the daemon has not said what stands there.
+fn words_that_wait() -> Desktop {
+    let mut desktop = Desktop::in_one_column();
+    desktop.arrives(still_read());
+    desktop.clicks(unified(3, 7));
+    desktop.run(ChangeCommand::WriteWords);
+    desktop.types("Both of them");
+    let events = desktop.run(ChangeCommand::KeepWords);
+    assert_eq!(asked(&events), Vec::<&Write>::new());
+    desktop
+}
+
+#[test]
+fn words_that_wait_are_there_to_copy_when_their_change_leaves() {
+    let mut desktop = words_that_wait();
+    let left = StreamMessage::Change(komrade_control_api::Change {
+        revision: Revision::new(u64::MAX),
+        change: ContentChange::Left,
+    });
+    let events = desktop.takes(content(left));
+    assert!(matches!(asked(&events)[..], [Write::Add(_)]), "{events:?}");
+    let change = change_of();
+    let unknown = DraftError::UnknownChange {
+        repository: change.repository,
+        branch: change.branch,
+    };
+    let events = answer(&mut desktop, refused(unknown));
+    let toast = said(&events).expect("I am told");
+    let button = toast.button.as_ref().expect("a button");
+    assert_eq!(copies(button), "Both of them");
+}
+
+#[test]
+fn words_that_wait_are_asked_for_when_the_daemon_is_away() {
+    let mut desktop = words_that_wait();
+    let change = change_of();
+    let events = desktop.takes(ChangeInput::StreamEnded { change });
+    assert!(matches!(asked(&events)[..], [Write::Add(_)]), "{events:?}");
+}
+
+#[test]
+fn words_that_wait_are_asked_for_when_i_go_to_another_row() {
+    let mut desktop = words_that_wait();
+    let events = desktop.takes(ChangeInput::Show {
+        subject: Subject::one(RowId::new("worktree:/work/other"), docs()),
+        by: SelectedBy::Me,
+    });
+    assert!(matches!(asked(&events)[..], [Write::Add(_)]), "{events:?}");
+}
+
+/// A change of another repository in the same workspace.
+fn docs() -> ChangeRef {
+    ChangeRef {
+        repository: "example.com/acme/docs".parse().expect("a repository"),
+        branch: "feature/greeting".to_owned(),
+    }
+}
+
+#[test]
+fn what_i_send_of_two_changes_waits_for_a_stamp_on_the_second_one() {
+    let mut desktop = Desktop::in_one_column();
+    desktop.change.handle(agents(&[("one", "claude")]));
+    desktop.change.handle(ChangeInput::Show {
+        subject: Subject::Changes {
+            row: RowId::new(ROW),
+            changes: vec![docs(), change_of()],
+            at: Some(change_of()),
+        },
+        by: SelectedBy::Me,
+    });
+    desktop.change.handle(ChangeInput::Content {
+        change: docs(),
+        message: Box::new(message(GREETING, &[not_sent(1, StampKind::Bad, 5)])),
+    });
+    desktop.arrives(still_read());
+    desktop.clicks(unified(3, 7));
+    let kind = StampKind::Why;
+    assert_eq!(desktop.run(ChangeCommand::Stamp { kind }), []);
+    assert_eq!(desktop.run(ChangeCommand::Send), []);
+
+    let events = desktop.takes(content(message(GREETING, &[])));
+    assert!(matches!(asked(&events)[..], [Write::Add(_)]), "{events:?}");
 }

@@ -1940,14 +1940,16 @@ impl Shell {
     }
 
     /// Follows the changes that the window looks at, which asks again for those that are not known. Until there is another
-    /// answer, that one stands.
+    /// answer, that one stands. One that said too much is left out until I refresh: it would be opened again, and say as
+    /// much.
     fn look(&mut self) -> ShellEffect {
         for looked_at in &mut self.looking {
             if looked_at.stays_not_known() {
                 looked_at.asking = Asking::Out;
             }
         }
-        ShellEffect::LookAt(self.changes_looked_at())
+        let follows = self.looking.iter().filter(|it| !it.said_too_much());
+        ShellEffect::LookAt(follows.map(|it| it.change.clone()).collect())
     }
 
     fn looked_at_mut(&mut self, change: &ChangeRef) -> Option<&mut LookedAt> {

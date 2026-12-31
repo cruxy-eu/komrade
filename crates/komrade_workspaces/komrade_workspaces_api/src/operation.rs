@@ -85,8 +85,6 @@ pub struct StartWorkspace {
     pub parent: Option<WorkspaceAddress>,
     #[serde(default)]
     pub placement: Placement,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first_session: Option<FirstSession>,
 }
 
 impl Operation for StartWorkspace {
@@ -375,14 +373,6 @@ pub enum Placement {
     #[default]
     Anywhere,
     Machine(MachineName),
-}
-
-/// What the first session of a workspace is started with. With `serde`: `"shell"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FirstSession {
-    /// My shell alone.
-    Shell,
 }
 
 /// `add-repository`: add another repository of its project to `workspace`: a worktree next to the others, on the branch

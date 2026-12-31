@@ -154,6 +154,7 @@ An agent is started inside my shell, never as the session's own process.
 
 - **The session's first process is my shell.**
   When a session starts with an agent, komrade types [one line](agents.md#starting-an-agent) in that shell once it reads what is typed, and the shell runs the agent as if I had typed it.
+  `ps` says whether the shell is in front, and has ten seconds for that: after them it is not known, and nothing is typed.
   So my own configuration of the shell counts, such as a `PATH` that it sets, and `Ctrl-Z` comes back to a prompt.
   When the agent exits, the session is at my shell prompt, in the same directory, and its status is none.
 - **`komrade agent <cli>` starts an agent in a session that has none.**
@@ -310,7 +311,7 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
 - **What the loop does is decided sans-IO.**
   `komrade_workspaces` takes what is bound and what was found, and says what to do; `komrade_workspaces_git` does it.
 - **The loop starts no session.**
-  Once a workspace is made, `workspaces` says so, with the first session it asks for, and the host hands that to `sessions`, whose core asks `komrade_machine` to start it.
+  Once a workspace is made, [the host](control-plane.md#starting-a-workspace-with-its-session) asks its own `sessions` for the first session.
 
 | What is bound | What the machine finds | What it does |
 |---|---|---|
@@ -319,7 +320,7 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
 | A workspace that got [another repository](../domains/workspaces.md#adding-a-repository) | No worktree of that one | Makes it, next to the others, on the workspace's branch. |
 | A workspace that was made | No directory, or not every worktree | Makes nothing: I [deleted it by hand](../domains/workspaces.md#what-was-cut-off). Reports what is missing. |
 | A workspace | Its directory and worktrees | Nothing. Reports each worktree's branch and stack. |
-| A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell. |
+| A workspace, just made | Its directory and worktrees | Says so to the host, which [asks `sessions` for the first session](control-plane.md#starting-a-workspace-with-its-session): my shell, a command, or the agent. |
 | Nothing | A worktree below the directory of a project | Reports it as discovered, and does nothing more. It is a workspace once I adopt it. |
 | A workspace being removed | Its worktrees | Refuses when work would be lost, or another git repository would go with one, except at the paths that the consent of the removal names. Then has `sessions` end its sessions, and only once they ended removes the worktrees, then its finalizer. |
 
