@@ -496,7 +496,11 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                     StartInDirectoryError::DirectoryUnusable { directory, reason } => {
                         api::StartSessionError::DirectoryUnusable { directory, reason }
                     }
-                    other => not_started(other.to_string()),
+                    StartInDirectoryError::Refused { error } => not_started(error.to_string()),
+                    StartInDirectoryError::NotAnswered { reason } => not_started(reason),
+                    error @ StartInDirectoryError::NotLoaded { .. } => {
+                        not_started(error.to_string())
+                    }
                 })?;
                 // The shell may take seconds to start, and other sessions change meanwhile.
                 let id = started.session.id.clone();
@@ -3327,6 +3331,25 @@ pub(crate) mod tests {
         assert_eq!(sessions.agent_runs(id.clone()).await, AgentRuns::Yes);
         drop((expected, running));
         assert_eq!(sessions.agent_runs(id).await, AgentRuns::No);
+    }
+
+    #[tokio::test]
+    async fn that_a_session_did_not_start_is_said_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_spawn_error("notes")).await;
+        let directory = dir.path().join("notes");
+        std::fs::create_dir(&directory).unwrap();
+        let start = api::StartSession {
+            directory,
+            place: None,
+            name: Some("notes".parse().unwrap()),
+            prompt: None,
+            command: None,
+        };
+
+        let refused = sessions.start(AskedBy::Me, start).await.unwrap_err();
+        let said = refused.to_string();
+        assert_eq!(said.matches("did not start").count(), 1, "{said}");
     }
 
     #[tokio::test]
