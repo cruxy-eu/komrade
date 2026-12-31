@@ -193,6 +193,22 @@ fn not_typed(error: impl fmt::Display) -> TypeError {
     }
 }
 
+/// What became of a line that tmux was to type, and press Enter after.
+fn line_failed(error: &TmuxError) -> TypeError {
+    match error {
+        TmuxError::NoAnswer { .. } | TmuxError::NotRead { .. } => TypeError::NotKnown {
+            reason: error.to_string(),
+        },
+        // It was never started, or it said what it did not do: Enter comes last, so the line did not run.
+        TmuxError::IoError(_)
+        | TmuxError::NotAvailable
+        | TmuxError::NotAsked
+        | TmuxError::InvalidWindowId(_)
+        | TmuxError::CommandError(_)
+        | TmuxError::CommandFailed => not_typed(error),
+    }
+}
+
 /// The line of `sh` with which the server runs `commands` by the program `tmux`, when `pane` takes no keys by then. It
 /// says nothing, because tmux would show me that.
 fn if_still_kept_out(tmux: &Path, pane: &str, commands: &str) -> String {
@@ -380,12 +396,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .then(&text.key(&as_one_argument(line)))
             .then(&client.send_keys().target(&pane.id).key("Enter"))
             .execute()
-            .map_err(|error| match error {
-                TmuxError::NoAnswer { .. } => TypeError::NotKnown {
-                    reason: error.to_string(),
-                },
-                error => not_typed(error),
-            })?;
+            .map_err(|error| line_failed(&error))?;
         Ok(())
     }
 
@@ -705,6 +716,31 @@ mod tests {
         assert!(on_the_path(OsStr::new("sh")).is_absolute());
         let missing = OsStr::new("no-such-program");
         assert_eq!(on_the_path(missing), Path::new(missing));
+    }
+
+    #[test]
+    fn a_line_whose_answer_was_not_read_may_have_been_typed() {
+        let not_read = TmuxError::NotRead {
+            reason: "the pipe broke".to_owned(),
+        };
+        let within = Duration::from_secs(1);
+
+        for error in [not_read, TmuxError::NoAnswer { within }] {
+            let failed = line_failed(&error);
+            assert!(matches!(failed, TypeError::NotKnown { .. }), "{failed:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_is_not_typed_when_tmux_was_never_started_or_refused_it() {
+        for error in [
+            TmuxError::IoError(std::io::ErrorKind::NotFound.into()),
+            TmuxError::NotAsked,
+            TmuxError::CommandError("can't find pane: %3".to_owned()),
+        ] {
+            let failed = line_failed(&error);
+            assert!(matches!(failed, TypeError::NotTyped { .. }), "{failed:?}");
+        }
     }
 
     #[test]

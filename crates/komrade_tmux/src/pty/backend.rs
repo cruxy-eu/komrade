@@ -56,7 +56,9 @@ impl<C: Context> TmuxPtyBackend<C> {
             }
             TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
             TmuxError::NotAvailable => "tmux could not be found".to_owned(),
-            TmuxError::NoAnswer { .. } | TmuxError::NotAsked => error.to_string(),
+            TmuxError::NoAnswer { .. } | TmuxError::NotRead { .. } | TmuxError::NotAsked => {
+                error.to_string()
+            }
             other => format!("tmux failed: {}", other.to_string().trim()),
         }
     }
@@ -73,6 +75,7 @@ impl<C: Context> TmuxPtyBackend<C> {
             | TmuxError::InvalidWindowId(_)
             | TmuxError::CommandFailed
             | TmuxError::NoAnswer { .. }
+            | TmuxError::NotRead { .. }
             | TmuxError::NotAsked => ConnectError::NotListed { reason },
         }
     }
