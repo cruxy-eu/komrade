@@ -29,51 +29,63 @@ impl KnownPullRequestsStore for SqliteKnownPullRequestsStore {
     /// and the delivery replaces the row.
     async fn load(&self) -> Result<Vec<KnownPullRequests>, KnownPullRequestsStoreError> {
         let failed = || KnownPullRequestsStoreError::Failed;
-        let connection = self.database.connect().or_raise(failed)?;
-        let mut rows = connection
-            .query("SELECT host, root FROM review_known_pull_requests", ())
-            .await
-            .or_raise(failed)?;
-        let mut known = Vec::new();
-        while let Some(row) = rows.next().await.or_raise(failed)? {
-            let host = text(&row, 0)?;
-            let root = text(&row, 1)?;
-            match kept::read(&host, &root) {
-                Ok(root) => known.push(root),
-                Err(error) => {
-                    tracing::warn!(%host, error = ?error, "what was kept of a forge is left out");
+        let done = self.database.read(async move |connection| {
+            let mut rows = connection
+                .query("SELECT host, root FROM review_known_pull_requests", ())
+                .await
+                .or_raise(failed)?;
+            let mut known = Vec::new();
+            while let Some(row) = rows.next().await.or_raise(failed)? {
+                let host = text(&row, 0)?;
+                let root = text(&row, 1)?;
+                match kept::read(&host, &root) {
+                    Ok(root) => known.push(root),
+                    Err(error) => {
+                        tracing::warn!(
+                            %host,
+                            error = ?error,
+                            "what was kept of a forge is left out",
+                        );
+                    }
                 }
             }
-        }
-        Ok(known)
+            Ok(known)
+        });
+        done.await.or_raise(failed)?
     }
 
     async fn save(&self, known: &KnownPullRequests) -> Result<(), KnownPullRequestsStoreError> {
         let failed = || KnownPullRequestsStoreError::Failed;
         let root = kept::write(known).or_raise(failed)?;
-        let connection = self.database.connect_to_write().await.or_raise(failed)?;
-        connection
-            .execute(
-                "INSERT INTO review_known_pull_requests (host, root) VALUES (?1, ?2) \
-                 ON CONFLICT(host) DO UPDATE SET root = excluded.root",
-                [known.host().as_str().to_owned(), root],
-            )
-            .await
-            .or_raise(failed)?;
-        Ok(())
+        let host = known.host().as_str().to_owned();
+        let done = self.database.write(async move |connection| {
+            connection
+                .execute(
+                    "INSERT INTO review_known_pull_requests (host, root) VALUES (?1, ?2) \
+                     ON CONFLICT(host) DO UPDATE SET root = excluded.root",
+                    [host, root],
+                )
+                .await
+                .or_raise(failed)?;
+            Ok(())
+        });
+        done.await.or_raise(failed)?
     }
 
     async fn remove(&self, host: &ForgeHost) -> Result<(), KnownPullRequestsStoreError> {
         let failed = || KnownPullRequestsStoreError::Failed;
-        let connection = self.database.connect_to_write().await.or_raise(failed)?;
-        connection
-            .execute(
-                "DELETE FROM review_known_pull_requests WHERE host = ?1",
-                [host.as_str().to_owned()],
-            )
-            .await
-            .or_raise(failed)?;
-        Ok(())
+        let host = host.as_str().to_owned();
+        let done = self.database.write(async move |connection| {
+            connection
+                .execute(
+                    "DELETE FROM review_known_pull_requests WHERE host = ?1",
+                    [host],
+                )
+                .await
+                .or_raise(failed)?;
+            Ok(())
+        });
+        done.await.or_raise(failed)?
     }
 }
 
@@ -95,6 +107,7 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
 
     const FORGE: &str = "example.com";
     const FORGE_WITH_A_DAMAGED_ROW: &str = "elsewhere.example";
@@ -110,6 +123,23 @@ mod tests {
             [],
             SourceStatus::Current { at },
         )
+    }
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_what_forges_said_holds_up_the_thread_that_waits_for_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.known_pull_requests();
+        let database = &store.database;
+        let known = known(FORGE);
+        let saved = while_the_disk_stands_still(database, store.save(&known)).await;
+        assert!(saved.is_ok());
+        let loaded = while_the_disk_stands_still(database, store.load()).await;
+        assert_eq!(loaded.expect("loaded"), std::slice::from_ref(&known));
+        let removed = while_the_disk_stands_still(database, store.remove(known.host())).await;
+        assert!(removed.is_ok());
     }
 
     #[tokio::test]

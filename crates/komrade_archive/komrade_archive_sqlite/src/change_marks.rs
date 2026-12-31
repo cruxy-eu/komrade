@@ -29,58 +29,71 @@ impl ChangeMarksStore for SqliteChangeMarksStore {
     /// change either is not named, since nothing would be written over it.
     async fn load(&self) -> Result<LoadedChangeMarks, ChangeMarksStoreError> {
         let failed = || ChangeMarksStoreError::Failed;
-        let connection = self.database.connect().or_raise(failed)?;
-        let mut rows = connection
-            .query(
-                "SELECT repository, branch, root FROM review_change_marks",
-                (),
-            )
-            .await
-            .or_raise(failed)?;
-        let mut loaded = LoadedChangeMarks::default();
-        while let Some(row) = rows.next().await.or_raise(failed)? {
-            let (repository, branch) = (text(&row, 0)?, text(&row, 1)?);
-            match kept_marks::read(&repository, &branch, &text(&row, 2)?) {
-                Ok(root) => loaded.marks.push(root),
-                Err(error) => {
-                    tracing::warn!(%repository, %branch, error = ?error, "what was kept of a change is left out");
-                    loaded.not_read.extend(named(&repository, &branch));
+        let done = self.database.read(async move |connection| {
+            let mut rows = connection
+                .query(
+                    "SELECT repository, branch, root FROM review_change_marks",
+                    (),
+                )
+                .await
+                .or_raise(failed)?;
+            let mut loaded = LoadedChangeMarks::default();
+            while let Some(row) = rows.next().await.or_raise(failed)? {
+                let (repository, branch) = (text(&row, 0)?, text(&row, 1)?);
+                match kept_marks::read(&repository, &branch, &text(&row, 2)?) {
+                    Ok(root) => loaded.marks.push(root),
+                    Err(error) => {
+                        tracing::warn!(
+                            %repository,
+                            %branch,
+                            error = ?error,
+                            "what was kept of a change is left out",
+                        );
+                        loaded.not_read.extend(named(&repository, &branch));
+                    }
                 }
             }
-        }
-        Ok(loaded)
+            Ok(loaded)
+        });
+        done.await.or_raise(failed)?
     }
 
     async fn save(&self, marks: &ChangeMarks) -> Result<(), ChangeMarksStoreError> {
         let failed = || ChangeMarksStoreError::Failed;
         let root = kept_marks::write(marks).or_raise(failed)?;
-        let connection = self.database.connect_to_write().await.or_raise(failed)?;
-        connection
+        let change = marks.change().clone();
+        let done = self.database.write(async move |connection| {
+            connection
             .execute(
                 "INSERT INTO review_change_marks (repository, branch, root) VALUES (?1, ?2, ?3) \
                  ON CONFLICT(repository, branch) DO UPDATE SET root = excluded.root",
                 [
-                    marks.change().repository.to_string(),
-                    marks.change().branch.to_string(),
+                    change.repository.to_string(),
+                    change.branch.to_string(),
                     root,
                 ],
             )
             .await
             .or_raise(failed)?;
-        Ok(())
+            Ok(())
+        });
+        done.await.or_raise(failed)?
     }
 
     async fn remove(&self, change: &ChangeId) -> Result<(), ChangeMarksStoreError> {
         let failed = || ChangeMarksStoreError::Failed;
-        let connection = self.database.connect_to_write().await.or_raise(failed)?;
-        connection
-            .execute(
-                "DELETE FROM review_change_marks WHERE repository = ?1 AND branch = ?2",
-                [change.repository.to_string(), change.branch.to_string()],
-            )
-            .await
-            .or_raise(failed)?;
-        Ok(())
+        let change = change.clone();
+        let done = self.database.write(async move |connection| {
+            connection
+                .execute(
+                    "DELETE FROM review_change_marks WHERE repository = ?1 AND branch = ?2",
+                    [change.repository.to_string(), change.branch.to_string()],
+                )
+                .await
+                .or_raise(failed)?;
+            Ok(())
+        });
+        done.await.or_raise(failed)?
     }
 }
 
@@ -109,6 +122,7 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
 
     const WIDGETS: &str = "example.com/acme/widgets";
 
@@ -119,6 +133,23 @@ mod tests {
         };
         let read = CommitId::new(&read.to_string().repeat(40)).expect("a commit");
         ChangeMarks::new(change, Some(read), None)
+    }
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_the_marks_holds_up_the_thread_that_waits_for_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.change_marks();
+        let database = &store.database;
+        let marks = marks("feature/one", '1');
+        let saved = while_the_disk_stands_still(database, store.save(&marks)).await;
+        assert!(saved.is_ok());
+        let loaded = while_the_disk_stands_still(database, store.load()).await;
+        assert_eq!(loaded.expect("loaded").marks, std::slice::from_ref(&marks));
+        let removed = while_the_disk_stands_still(database, store.remove(marks.change())).await;
+        assert!(removed.is_ok());
     }
 
     #[tokio::test]

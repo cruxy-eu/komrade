@@ -5,7 +5,7 @@ use komrade_review::{
     ChangeId, KeptReviewLog, ListedReviewLog, ListedReviewLogs, ReviewLog, ReviewLogSummary,
     ReviewStore, ReviewStoreError,
 };
-use turso::{Row, Value};
+use turso::{Connection, Row, Value};
 
 use crate::connection::SharedDatabase;
 use crate::kept_review_log;
@@ -23,24 +23,26 @@ impl SqliteReviewStore {
     pub(crate) fn new(database: SharedDatabase) -> Self {
         Self { database }
     }
+}
 
-    /// The document that is kept of `change`.
-    async fn root_of(&self, change: &ChangeId) -> Result<Option<String>, ReviewStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query(
-                "SELECT root FROM review_logs WHERE repository = ?1 AND branch = ?2",
-                [change.repository.to_string(), change.branch.to_string()],
-            )
-            .await
-            .map_err(failed)?;
-        let Some(row) = rows.next().await.map_err(failed)? else {
-            return Ok(None);
-        };
-        let root = row.get_value(0).map_err(failed)?;
-        let root = root.as_text().ok_or_else(|| failed("it is no text"))?;
-        Ok(Some(root.to_owned()))
-    }
+/// The document that is kept of `change`.
+async fn root_of(
+    connection: &Connection,
+    change: &ChangeId,
+) -> Result<Option<String>, ReviewStoreError> {
+    let mut rows = connection
+        .query(
+            "SELECT root FROM review_logs WHERE repository = ?1 AND branch = ?2",
+            [change.repository.to_string(), change.branch.to_string()],
+        )
+        .await
+        .map_err(failed)?;
+    let Some(row) = rows.next().await.map_err(failed)? else {
+        return Ok(None);
+    };
+    let root = row.get_value(0).map_err(failed)?;
+    let root = root.as_text().ok_or_else(|| failed("it is no text"))?;
+    Ok(Some(root.to_owned()))
 }
 
 /// The log that `row` names.
@@ -79,46 +81,55 @@ fn failed(error: impl std::fmt::Display) -> ReviewStoreError {
 impl ReviewStore for SqliteReviewStore {
     /// A row whose change or moment this build cannot read is only counted, and logged. It stays.
     async fn list(&self) -> Result<ListedReviewLogs, ReviewStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query(
-                "SELECT repository, branch, gone_since, root FROM review_logs",
-                (),
-            )
-            .await
-            .map_err(failed)?;
-        let mut listed_logs = ListedReviewLogs::default();
-        while let Some(row) = rows.next().await.map_err(failed)? {
-            match listed(&row) {
-                Some(log) => listed_logs.logs.push(log),
-                None => {
-                    listed_logs.nameless += 1;
-                    tracing::warn!("a review log of a change that cannot be read is left out");
+        let done = self.database.read(async move |connection| {
+            let mut rows = connection
+                .query(
+                    "SELECT repository, branch, gone_since, root FROM review_logs",
+                    (),
+                )
+                .await
+                .map_err(failed)?;
+            let mut listed_logs = ListedReviewLogs::default();
+            while let Some(row) = rows.next().await.map_err(failed)? {
+                match listed(&row) {
+                    Some(log) => listed_logs.logs.push(log),
+                    None => {
+                        listed_logs.nameless += 1;
+                        tracing::warn!("a review log of a change that cannot be read is left out",);
+                    }
                 }
             }
-        }
-        Ok(listed_logs)
+            Ok(listed_logs)
+        });
+        done.await.map_err(failed)?
     }
 
     async fn note_gone(&self, log: &KeptReviewLog) -> Result<(), ReviewStoreError> {
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        connection
-            .execute(
-                "UPDATE review_logs SET gone_since = ?3 WHERE repository = ?1 AND branch = ?2",
-                (
-                    log.change.repository.to_string(),
-                    log.change.branch.to_string(),
-                    log.gone_since.map(|since| since.to_rfc3339()),
-                ),
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
+        let log = log.clone();
+        let done = self.database.write(async move |connection| {
+            connection
+                .execute(
+                    "UPDATE review_logs SET gone_since = ?3 WHERE repository = ?1 AND branch = ?2",
+                    (
+                        log.change.repository.to_string(),
+                        log.change.branch.to_string(),
+                        log.gone_since.map(|since| since.to_rfc3339()),
+                    ),
+                )
+                .await
+                .map_err(failed)?;
+            Ok(())
+        });
+        done.await.map_err(failed)?
     }
 
     /// A row that is no log that this build reads is an error, and stays as it is: it may hold what I wrote.
     async fn load(&self, change: &ChangeId) -> Result<Option<ReviewLog>, ReviewStoreError> {
-        let Some(root) = self.root_of(change).await? else {
+        let of = change.clone();
+        let done = self
+            .database
+            .read(async move |connection| root_of(connection, &of).await);
+        let Some(root) = done.await.map_err(failed)?? else {
             return Ok(None);
         };
         let log = kept_review_log::read(change.clone(), &root);
@@ -127,44 +138,53 @@ impl ReviewStore for SqliteReviewStore {
 
     async fn save(&self, log: &ReviewLog) -> Result<(), ReviewStoreError> {
         let root = kept_review_log::write(log).map_err(failed)?;
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        connection
-            .execute(
-                "INSERT INTO review_logs (repository, branch, root) VALUES (?1, ?2, ?3) \
-                 ON CONFLICT(repository, branch) DO UPDATE SET root = excluded.root",
-                [
-                    log.change().repository.to_string(),
-                    log.change().branch.to_string(),
-                    root,
-                ],
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
+        let change = log.change().clone();
+        let done = self.database.write(async move |connection| {
+            connection
+                .execute(
+                    "INSERT INTO review_logs (repository, branch, root) VALUES (?1, ?2, ?3) \
+                     ON CONFLICT(repository, branch) DO UPDATE SET root = excluded.root",
+                    [
+                        change.repository.to_string(),
+                        change.branch.to_string(),
+                        root,
+                    ],
+                )
+                .await
+                .map_err(failed)?;
+            Ok(())
+        });
+        done.await.map_err(failed)?
     }
 
     async fn empty(&self, change: &ChangeId) -> Result<(), ReviewStoreError> {
-        let kept = self.root_of(change).await?;
-        let Some(root) = kept else {
-            return Ok(());
-        };
-        let log = kept_review_log::read(change.clone(), &root).map(ReviewLog::emptied);
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        let (repository, branch) = (change.repository.to_string(), change.branch.to_string());
-        let emptied = match log {
-            Ok(log) => {
-                let root = kept_review_log::write(&log).map_err(failed)?;
-                let update = "UPDATE review_logs SET root = ?3, gone_since = NULL \
+        let change = change.clone();
+        let done = self.database.write(async move |connection| {
+            let Some(root) = root_of(connection, &change).await? else {
+                return Ok(());
+            };
+            let log = kept_review_log::read(change.clone(), &root).map(ReviewLog::emptied);
+            let (repository, branch) = (change.repository.to_string(), change.branch.to_string());
+            let emptied = match log {
+                Ok(log) => {
+                    let root = kept_review_log::write(&log).map_err(failed)?;
+                    let update = "UPDATE review_logs SET root = ?3, gone_since = NULL \
                     WHERE repository = ?1 AND branch = ?2";
-                connection.execute(update, [repository, branch, root]).await
-            }
-            Err(error) => {
-                tracing::warn!(%change, %error, "a review log that cannot be read is removed with its numbers");
-                let delete = "DELETE FROM review_logs WHERE repository = ?1 AND branch = ?2";
-                connection.execute(delete, [repository, branch]).await
-            }
-        };
-        emptied.map(drop).map_err(failed)
+                    connection.execute(update, [repository, branch, root]).await
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        %change,
+                        %error,
+                        "a review log that cannot be read is removed with its numbers",
+                    );
+                    let delete = "DELETE FROM review_logs WHERE repository = ?1 AND branch = ?2";
+                    connection.execute(delete, [repository, branch]).await
+                }
+            };
+            emptied.map(drop).map_err(failed)
+        });
+        done.await.map_err(failed)?
     }
 }
 
@@ -174,6 +194,7 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
 
     fn log(branch: &str, last_comment: u32) -> ReviewLog {
         ReviewLog::from_parts(ReviewLogParts {
@@ -190,6 +211,31 @@ mod tests {
             ended: None,
         })
         .expect("a log")
+    }
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_a_review_log_holds_up_the_thread_that_waits_for_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.review_logs();
+        let database = &store.database;
+        let log = log("one", 1);
+        let gone = KeptReviewLog {
+            change: log.change().clone(),
+            gone_since: None,
+        };
+        let saved = while_the_disk_stands_still(database, store.save(&log)).await;
+        assert_eq!(saved, Ok(()));
+        let noted = while_the_disk_stands_still(database, store.note_gone(&gone)).await;
+        assert_eq!(noted, Ok(()));
+        let listed = while_the_disk_stands_still(database, store.list()).await;
+        assert_eq!(listed.map(|it| it.logs.len()), Ok(1));
+        let loaded = while_the_disk_stands_still(database, store.load(log.change())).await;
+        assert_eq!(loaded, Ok(Some(log.clone())));
+        let emptied = while_the_disk_stands_still(database, store.empty(log.change())).await;
+        assert_eq!(emptied, Ok(()));
     }
 
     #[tokio::test]
@@ -247,7 +293,7 @@ mod tests {
         store.empty(never.change()).await.expect("nothing to do");
         assert_eq!(store.load(never.change()).await, Ok(None));
 
-        let connection = store.database.connect_to_write().await.expect("open");
+        let connection = store.database.connect().expect("open");
         let answered = crate::kept_review_log::tests::with_an_answer();
         let answer = "UPDATE review_logs SET root = ?1";
         connection.execute(answer, [answered]).await.expect("kept");
@@ -273,7 +319,7 @@ mod tests {
         assert_eq!((emptied.last_thread, emptied.last_comment), (4, 6));
         assert_eq!(emptied.threads, []);
 
-        let connection = store.database.connect_to_write().await.expect("open");
+        let connection = store.database.connect().expect("open");
         let not_read = ListedReviewLog {
             log: back.clone(),
             says: None,
@@ -284,7 +330,7 @@ mod tests {
         assert!(store.load(first.change()).await.is_err());
         assert!(store.list().await.expect("listed").logs.contains(&not_read));
         // One that names no change is counted: what it names is not known, so nothing of that is removed.
-        let connection = store.database.connect_to_write().await.expect("open");
+        let connection = store.database.connect().expect("open");
         let nameless = "INSERT INTO review_logs (repository, branch, root) VALUES ('', '', '{}')";
         connection.execute(nameless, ()).await.expect("damaged");
         drop(connection);

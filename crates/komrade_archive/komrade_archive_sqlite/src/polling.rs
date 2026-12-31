@@ -48,24 +48,28 @@ pub(crate) async fn save(
 
 impl PollingStore for SqlitePollingStore {
     async fn load(&self) -> Result<Option<PollingChoice>, PollingStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query("SELECT root FROM polling WHERE id = ?1", [ROW])
-            .await
-            .map_err(failed)?;
-        let Some(row) = rows.next().await.map_err(failed)? else {
-            return Ok(None);
-        };
-        let value = row.get_value(0).map_err(failed)?;
-        let root = value
-            .as_text()
-            .ok_or_else(|| failed("the choice is kept as no text"))?;
-        kept_polling::read(root).map(Some).map_err(failed)
+        let done = self.database.read(async move |connection| {
+            let mut rows = connection
+                .query("SELECT root FROM polling WHERE id = ?1", [ROW])
+                .await
+                .map_err(failed)?;
+            let Some(row) = rows.next().await.map_err(failed)? else {
+                return Ok(None);
+            };
+            let value = row.get_value(0).map_err(failed)?;
+            let root = value
+                .as_text()
+                .ok_or_else(|| failed("the choice is kept as no text"))?;
+            kept_polling::read(root).map(Some).map_err(failed)
+        });
+        done.await.map_err(failed)?
     }
 
     async fn save(&self, choice: PollingChoice) -> Result<(), PollingStoreError> {
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        save(&connection, choice).await
+        let done = self
+            .database
+            .write(async move |connection| save(connection, choice).await);
+        done.await.map_err(failed)?
     }
 }
 
@@ -75,6 +79,7 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
 
     const STOPPED: PollingChoice = PollingChoice {
         stopped: true,
@@ -84,6 +89,20 @@ mod tests {
         stopped: false,
         github: false,
     };
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_the_choice_holds_up_the_thread_that_waits_for_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.polling();
+        let database = &store.database;
+        let saved = while_the_disk_stands_still(database, store.save(STOPPED)).await;
+        assert_eq!(saved, Ok(()));
+        let loaded = while_the_disk_stands_still(database, store.load()).await;
+        assert_eq!(loaded, Ok(Some(STOPPED)));
+    }
 
     #[tokio::test]
     async fn the_last_choice_is_kept_and_is_there_once_the_archive_is_opened_again() {
