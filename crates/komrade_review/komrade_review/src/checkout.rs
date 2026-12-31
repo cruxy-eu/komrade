@@ -29,10 +29,12 @@ pub struct LocalHead {
 /// How far a source of checkouts is with looking for them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Looked {
-    /// Not everywhere: it did not look yet in this run, looks in a new place, or failed to look in one. So a checkout that was there all along
+    /// Not everywhere yet: it did not look in this run, or looks in a new place. So a checkout that was there all along
     /// may still come, and one that is missing may be there.
     #[default]
     NotEverywhere,
+    /// Everywhere it could, and one place cannot be read. One that is missing may be there, and one that comes is new.
+    WhereItCould,
     Everywhere,
 }
 
@@ -66,17 +68,21 @@ impl StatedBranches {
         self.branches = stated.branches;
     }
 
-    /// Whether what is held is all that there is.
+    /// How far its source looked for what is held.
     pub(crate) fn looked(&self) -> Looked {
         self.looked
     }
 
-    /// Since when a change is known that comes with `next`. It is news only when the source had looked everywhere
-    /// before, and has since: what it finds as it goes on looking was there.
+    /// Since when a change is known that comes with `next`. It is news only when the source had looked wherever it could
+    /// before, and has since: what it finds as it goes on looking was there, and so was what it finds in a place that can
+    /// be read again.
     pub(crate) fn news_since(&self, next: &BranchesStated) -> KnownSince {
         match (self.looked, next.looked) {
-            (Looked::Everywhere, Looked::Everywhere) => KnownSince::ThisRun,
-            _ => KnownSince::BeforeTheStart,
+            (Looked::Everywhere, Looked::Everywhere | Looked::WhereItCould)
+            | (Looked::WhereItCould, Looked::WhereItCould) => KnownSince::ThisRun,
+            (Looked::NotEverywhere, _)
+            | (Looked::Everywhere | Looked::WhereItCould, Looked::NotEverywhere)
+            | (Looked::WhereItCould, Looked::Everywhere) => KnownSince::BeforeTheStart,
         }
     }
 

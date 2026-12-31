@@ -723,8 +723,16 @@ fn a_tree_does_not_know_everything_until_a_search_and_a_load_that_did_not_fail()
         let failed_later = hub.tree();
 
         assert_eq!(failed.search, TreeSearch::Done, "{what}: it is over");
-        assert_eq!(failed.known, TreeKnown::NotAll, "{what}: it failed");
-        assert_eq!(looks_again.known, TreeKnown::NotAll, "{what}: once more");
+        assert_eq!(
+            failed.known,
+            TreeKnown::WhatCouldBeRead,
+            "{what}: it failed"
+        );
+        assert_eq!(
+            looks_again.known,
+            TreeKnown::WhatCouldBeRead,
+            "{what}: once more"
+        );
         assert_eq!(succeeded.known, TreeKnown::All, "{what}: it did not fail");
         let stays = "what was known stays";
         assert_eq!(failed_later.known, TreeKnown::All, "{what}: {stays}");
@@ -751,9 +759,10 @@ fn a_project_with_another_directory_is_not_known_until_that_one_was_read() {
             ..FoundCheckouts::default()
         },
     };
+    assert_eq!(hub.tree().known, TreeKnown::NotAll);
     hub.handle(away, now());
 
-    assert_eq!(hub.tree().known, TreeKnown::NotAll);
+    assert_eq!(hub.tree().known, TreeKnown::WhatCouldBeRead);
 }
 
 #[test]

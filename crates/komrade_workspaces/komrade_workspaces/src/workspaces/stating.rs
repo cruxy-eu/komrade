@@ -104,9 +104,14 @@ impl Workspaces {
             FoundAll::NotYet => true,
             FoundAll::Once => false,
         };
-        match is_missing(self.outside.found_all()) || places.any(is_missing) {
-            true => TreeKnown::NotAll,
-            false => TreeKnown::All,
+        match self.tree_search() {
+            TreeSearch::First => TreeKnown::NotAll,
+            TreeSearch::Again | TreeSearch::Done => {
+                match is_missing(self.outside.found_all()) || places.any(is_missing) {
+                    true => TreeKnown::WhatCouldBeRead,
+                    false => TreeKnown::All,
+                }
+            }
         }
     }
 

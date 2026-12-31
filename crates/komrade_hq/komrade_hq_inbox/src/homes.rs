@@ -40,7 +40,7 @@ impl FirstSearch {
     fn by(sources: &[Source]) -> Self {
         let goes_on = sources.iter().any(|source| match source.kind {
             SourceKind::Rows { looked } => match looked {
-                Looked::NotEverywhere => true,
+                Looked::NotEverywhere | Looked::WhereItCould => true,
                 Looked::Everywhere => false,
             },
             SourceKind::Forge | SourceKind::Unknown => false,

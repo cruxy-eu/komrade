@@ -134,23 +134,26 @@ fn sources_json() -> Value {
 }
 
 #[test]
-fn a_source_of_rows_says_that_it_did_not_look_everywhere_yet() {
-    let source = Source {
-        kind: SourceKind::Rows {
-            looked: Looked::NotEverywhere,
-        },
-        ..sources().remove(0)
-    };
-    assert_eq!(
-        round_trip(&source),
-        json!({
-            "id": "sessions",
-            "title": "Sessions",
-            "kind": "rows",
-            "looked": "not-everywhere",
-            "status": { "status": "current", "at": NINE_O_CLOCK },
-        })
-    );
+fn a_source_of_rows_says_when_it_still_looks_and_when_a_place_cannot_be_read() {
+    for (looked, says) in [
+        (Looked::NotEverywhere, "not-everywhere"),
+        (Looked::WhereItCould, "where-it-could"),
+    ] {
+        let source = Source {
+            kind: SourceKind::Rows { looked },
+            ..sources().remove(0)
+        };
+        assert_eq!(
+            round_trip(&source),
+            json!({
+                "id": "sessions",
+                "title": "Sessions",
+                "kind": "rows",
+                "looked": says,
+                "status": { "status": "current", "at": NINE_O_CLOCK },
+            })
+        );
+    }
 }
 
 #[test]
