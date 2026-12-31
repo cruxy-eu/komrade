@@ -22,6 +22,17 @@ pub struct ServeOpts {
     pub socket: PathBuf,
 }
 
+/// Why a daemon has nowhere to listen.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ListenError {
+    /// The address over TCP could not be taken: something else listens there, or this machine has no such address.
+    #[error("`{address}` cannot be listened on: {reason}")]
+    Address { address: SocketAddr, reason: String },
+    /// The socket for the CLI could not be made, or another daemon answers on it.
+    #[error("`{}` cannot be listened on: {reason}", path.display())]
+    Socket { path: PathBuf, reason: String },
+}
+
 /// The listeners of a daemon, bound and not yet served: once it holds them, no other daemon runs next to it.
 pub struct Listeners {
     tcp: TcpListener,
@@ -34,16 +45,17 @@ impl Listeners {
     /// # Errors
     ///
     /// Fails when either cannot be bound, also when another daemon answers on the socket.
-    pub async fn bind(opts: &ServeOpts) -> io::Result<Self> {
-        let tcp = TcpListener::bind(opts.listen).await.map_err(|error| {
-            // The system does not say which address it is.
-            io::Error::new(
-                error.kind(),
-                format!("{}, `--listen`: {error}", opts.listen),
-            )
+    pub async fn bind(opts: &ServeOpts) -> Result<Self, ListenError> {
+        let tcp = TcpListener::bind(opts.listen).await;
+        let tcp = tcp.map_err(|error| ListenError::Address {
+            address: opts.listen,
+            reason: error.to_string(),
         })?;
         tracing::info!("listening on {}", opts.listen);
-        let unix = bind_socket(&opts.socket)?;
+        let unix = bind_socket(&opts.socket).map_err(|error| ListenError::Socket {
+            path: opts.socket.clone(),
+            reason: error.to_string(),
+        })?;
         tracing::info!("listening on {}", opts.socket.display());
         Ok(Self { tcp, unix })
     }
@@ -63,7 +75,7 @@ pub async fn serve<S: ServerOps>(
     control: Control,
     listening: impl FnOnce(),
 ) -> io::Result<()> {
-    let listeners = Listeners::bind(&opts).await?;
+    let listeners = Listeners::bind(&opts).await.map_err(io::Error::other)?;
     listening();
     serve_on(ops, listeners, control).await
 }
@@ -144,7 +156,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_port_that_is_taken_is_named_with_the_option_that_changes_it() {
+    async fn an_address_that_is_taken_is_named() {
         let dir = tempfile::tempdir().unwrap();
         let taken = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let listen = taken.local_addr().unwrap();
@@ -153,12 +165,11 @@ mod tests {
         let refused = Listeners::bind(&ServeOpts { listen, socket }).await;
 
         let error = refused.err().unwrap();
-        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
-        let said = error.to_string();
         assert!(
-            said.starts_with(&format!("{listen}, `--listen`: ")),
-            "{said}"
+            matches!(&error, ListenError::Address { address, .. } if *address == listen),
+            "{error:?}"
         );
+        assert!(error.to_string().contains(&listen.to_string()), "{error}");
     }
 
     #[tokio::test]

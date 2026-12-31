@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use backon::{ConstantBuilder, Retryable};
 use komrade_control_client::SubjectStreamError;
+use komrade_daemon::ServiceProcess;
 use tokio::net::UnixStream;
 
 use crate::error::CmdError;
@@ -25,19 +26,28 @@ pub enum CameUp {
     AnotherAnswers {
         process: u32,
     },
+    /// A daemon answers, and the service manager could not be asked whether it is the one of the service.
+    SomeoneAnswers {
+        process: u32,
+    },
     NothingAnswers,
 }
 
 impl CameUp {
-    /// Looks on `socket` until the process of the service answers, which `service` names while it runs, or until it had its
+    /// Looks on `socket` until the process of the service answers, as `service` says it, or until it had its
     /// time.
-    pub async fn on(socket: &Path, service: impl Fn() -> Option<u32>) -> Self {
+    pub async fn on(socket: &Path, service: impl Fn() -> ServiceProcess) -> Self {
         let looks = ConstantBuilder::new()
             .with_delay(LOOKS_EVERY)
             .with_max_times(LOOKS);
         let look = async || match answering(socket).await {
-            Some(process) if service() == Some(process) => Ok(()),
-            Some(process) => Err(Self::AnotherAnswers { process }),
+            Some(process) => match service() {
+                ServiceProcess::Runs(its_own) if its_own == process => Ok(()),
+                ServiceProcess::Runs(_) | ServiceProcess::Ended => {
+                    Err(Self::AnotherAnswers { process })
+                }
+                ServiceProcess::NotKnown => Err(Self::SomeoneAnswers { process }),
+            },
             None => Err(Self::NothingAnswers),
         };
         match look.retry(looks).await {
@@ -46,11 +56,15 @@ impl CameUp {
         }
     }
 
-    /// Why the installed daemon does not run, or nothing when it does.
-    pub fn said(self, socket: &Path) -> Result<(), CmdError> {
+    /// That the installed daemon runs, as far as that is known, or why it does not.
+    pub fn said(self, socket: &Path) -> Result<String, CmdError> {
         let socket = socket.display();
         match self {
-            Self::Yes => Ok(()),
+            Self::Yes => Ok(format!("The daemon runs, and answers on {socket}.")),
+            Self::SomeoneAnswers { process } => Ok(format!(
+                "A daemon answers on {socket}, the process {process}. Whether it is the one of the service is not known, \
+                 because the service manager did not say."
+            )),
             Self::AnotherAnswers { process } => Err(CmdError::failed(format!(
                 "The service is installed, and does not run: another daemon, the process {process}, answers on {socket}. \
                  Once you stop that one, the service starts by itself within seconds"
@@ -91,10 +105,17 @@ mod tests {
         let socket = daemon.socket().socket.unwrap();
         let own = std::process::id();
 
-        assert_eq!(CameUp::on(&socket, || Some(own)).await, CameUp::Yes);
+        let runs = CameUp::on(&socket, || ServiceProcess::Runs(own)).await;
+        assert_eq!(runs, CameUp::Yes);
         tokio::time::pause();
-        let another = CameUp::on(&socket, || None).await;
-        assert_eq!(another, CameUp::AnotherAnswers { process: own });
+        for service in [ServiceProcess::Ended, ServiceProcess::Runs(own + 1)] {
+            let another = CameUp::on(&socket, || service).await;
+            assert_eq!(another, CameUp::AnotherAnswers { process: own });
+        }
+        let someone = CameUp::on(&socket, || ServiceProcess::NotKnown).await;
+        assert_eq!(someone, CameUp::SomeoneAnswers { process: own });
+        let said = someone.said(&socket).unwrap();
+        assert!(said.contains("not known"), "{said}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -104,7 +125,7 @@ mod tests {
         let _listens = UnixListener::bind(&silent).unwrap();
 
         for socket in [gone, silent] {
-            let seen = CameUp::on(&socket, || Some(std::process::id())).await;
+            let seen = CameUp::on(&socket, || ServiceProcess::Runs(std::process::id())).await;
             assert_eq!(seen, CameUp::NothingAnswers, "{}", socket.display());
             let said = seen.said(&socket).unwrap_err().to_string();
             assert!(said.contains("nothing answers on"), "{said}");

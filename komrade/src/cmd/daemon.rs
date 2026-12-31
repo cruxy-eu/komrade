@@ -12,8 +12,8 @@ use std::time::Instant;
 use clap::Args;
 use komrade_archive_sqlite::{FormerFiles, OpenArchiveError};
 use komrade_daemon::{
-    AgentDirs, ClientIn, Control, CoreServer, Lingering, MeshPairing, MeshPlace, RepoCodesFile,
-    ServeOpts, Service, ServiceKind, read_former_polling,
+    AgentDirs, ClientIn, Control, CoreServer, Lingering, ListenError, MeshPairing, MeshPlace,
+    RepoCodesFile, ServeOpts, Service, ServiceKind, read_former_polling,
 };
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
@@ -124,9 +124,17 @@ pub fn daemon_install(args: DaemonArgs) -> Result<(), CmdError> {
     let service_runs = || manager.process(ServiceKind::Daemon);
     let came_up = CameUp::on(&socket, service_runs);
     let came_up = tokio::task::block_in_place(|| Handle::current().block_on(came_up));
-    came_up.said(&socket)?;
-    println!("\nThe daemon runs, and answers on {}.", socket.display());
+    println!("\n{}", came_up.said(&socket)?);
     Ok(())
+}
+
+/// Why the daemon does not start, with the option that has it listen elsewhere.
+fn cannot_listen(error: &ListenError) -> CmdError {
+    let option = match error {
+        ListenError::Address { .. } => "`--listen` names another address",
+        ListenError::Socket { .. } => "`--socket` names another socket",
+    };
+    CmdError::failed(format!("The daemon cannot start: {error}. {option}"))
 }
 
 /// What to know of a service that ends with the login of its user, and none when it goes on, or when that is not known.
@@ -240,7 +248,7 @@ pub async fn daemon(args: DaemonArgs, end: &StopEnd) -> Result<(), CmdError> {
     // archive open, nor the database it is moved from.
     let listeners = komrade_daemon::Listeners::bind(&opts)
         .await
-        .or_raise(|| CmdError::failed("The daemon cannot listen"))?;
+        .map_err(|error| cannot_listen(&error))?;
     // An archive that cannot be opened is an error: the daemon does not run with nowhere to keep what it must not
     // lose.
     let archive = open_archive(
@@ -543,6 +551,26 @@ mod tests {
         assert!(off.ends_with(": loginctl enable-linger"), "{off}");
         assert_eq!(ends_with_my_login(Lingering::On), None);
         assert_eq!(ends_with_my_login(Lingering::NotKnown), None);
+    }
+
+    #[test]
+    fn a_daemon_that_cannot_listen_names_the_option_that_changes_where() {
+        let reason = "Address already in use".to_owned();
+        let address = ListenError::Address {
+            address: "127.0.0.1:5667".parse().unwrap(),
+            reason: reason.clone(),
+        };
+        let socket = ListenError::Socket {
+            path: "/run/daemon.sock".into(),
+            reason,
+        };
+        for (error, place, option) in [
+            (address, "127.0.0.1:5667", "`--listen`"),
+            (socket, "/run/daemon.sock", "`--socket`"),
+        ] {
+            let said = cannot_listen(&error).to_string();
+            assert!(said.contains(place) && said.contains(option), "{said}");
+        }
     }
 
     #[test]

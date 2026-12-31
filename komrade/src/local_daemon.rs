@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use clap::Args;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
+use komrade_daemon::ServiceKind;
 use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::{Directory, FleetClient};
 use komrade_journal_client::JournalClient;
@@ -43,7 +44,8 @@ pub fn where_its_log_is() -> String {
         );
         return format!("its log says in {log}");
     }
-    "its log says with `journalctl --user -u komrade`".to_owned()
+    let unit = ServiceKind::Daemon.systemd_unit();
+    format!("its log says with `journalctl --user -u {unit}`")
 }
 
 /// That no daemon listens on `socket`, in words.

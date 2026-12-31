@@ -227,6 +227,28 @@ impl Lingering {
     }
 }
 
+/// What a service runs as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceProcess {
+    Runs(u32),
+    /// It does not run now, though it may be started again.
+    Ended,
+    /// The service manager could not be asked.
+    NotKnown,
+}
+
+impl ServiceProcess {
+    /// As the service manager `said` it, with the process as the number `name`.
+    fn said_by(said: Option<&str>, name: &str) -> Self {
+        match said.map(|said| named_number(said, name)) {
+            // systemd names the process 0 while none runs, and launchd names none.
+            Some(None | Some(0)) => Self::Ended,
+            Some(Some(process)) => Self::Runs(process),
+            None => Self::NotKnown,
+        }
+    }
+}
+
 /// The service manager of this machine, and where it keeps the definitions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceManager {
@@ -253,21 +275,22 @@ impl ServiceManager {
         }
     }
 
-    /// The process that the service of `kind` runs as now, or `None` while it does not run.
-    pub fn process(&self, kind: ServiceKind) -> Option<u32> {
+    /// What the service of `kind` runs as now.
+    pub fn process(&self, kind: ServiceKind) -> ServiceProcess {
         match self {
             Self::Launchd { uid, .. } => {
                 let target = Self::launchd_target(uid, kind);
-                named_number(&Self::said("launchctl", &["print", &target])?, "pid")
+                ServiceProcess::said_by(
+                    Self::said("launchctl", &["print", &target]).as_deref(),
+                    "pid",
+                )
             }
             Self::Systemd { .. } => {
                 let unit = kind.systemd_unit();
                 let asked = ["--user", "show", "--property=MainPID", unit];
-                named_number(&Self::said("systemctl", &asked)?, "MainPID")
+                ServiceProcess::said_by(Self::said("systemctl", &asked).as_deref(), "MainPID")
             }
         }
-        // systemd names the process 0 while none runs.
-        .filter(|process| *process != 0)
     }
 
     /// Write the definition of `service` and start it, replacing a service
@@ -480,9 +503,16 @@ mod tests {
     #[test]
     fn the_process_of_a_service_is_read_from_what_either_manager_prints() {
         let launchd = "gui/501/eu.cruxy.komrade.daemon = {\n\tactive count = 1\n\tpid = 31\n}\n";
-        assert_eq!(named_number(launchd, "pid"), Some(31));
-        assert_eq!(named_number("MainPID=31\n", "MainPID"), Some(31));
-        assert_eq!(named_number("", "MainPID"), None);
+        let waits = "gui/501/eu.cruxy.komrade.daemon = {\n\tactive count = 0\n}\n";
+        for (said, name, process) in [
+            (Some(launchd), "pid", ServiceProcess::Runs(31)),
+            (Some(waits), "pid", ServiceProcess::Ended),
+            (Some("MainPID=31\n"), "MainPID", ServiceProcess::Runs(31)),
+            (Some("MainPID=0\n"), "MainPID", ServiceProcess::Ended),
+            (None, "MainPID", ServiceProcess::NotKnown),
+        ] {
+            assert_eq!(ServiceProcess::said_by(said, name), process, "{said:?}");
+        }
     }
 
     #[test]
