@@ -4,8 +4,8 @@ mod common;
 
 use common::{API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying};
 use komrade_walkie_talkie::{
-    Actor, AddressesError, Arrived, CheckError, CheckMail, Input, MailStoreError, Reference,
-    SendError, SendMessage, Sought, Then, Writer,
+    Actor, AddressesError, Arrived, CheckError, CheckMail, Input, LooksAgain, MailStoreError,
+    Output, Reference, SendError, SendMessage, Sought, Then, Writer,
 };
 
 fn replies_to(message: u64) -> Sought {
@@ -274,4 +274,35 @@ async fn a_message_that_was_kept_although_its_save_failed_has_its_reader_look_ag
     assert_eq!(mail.look_again, [[session(MAIN)]]);
     let arrived = mail.look_for(agent(MAIN), Sought::Unread).await;
     assert_eq!(arrived, Ok(Arrived::Yes));
+}
+
+#[test]
+fn what_an_agent_does_has_only_whoever_waits_for_it_look_again() {
+    let mut mail = Mail::new();
+    let changed = Input::AgentChanged {
+        session: MAIN.into(),
+    };
+
+    let outputs = mail.walkie_talkie.handle(changed, mail.now);
+
+    let [Output::LookAgain { who }] = outputs.as_slice() else {
+        panic!("{outputs:?}");
+    };
+    assert!(who.holds(&session(MAIN)));
+    assert!(!who.holds(&session(API)));
+    assert!(!who.holds(&Writer::Me));
+}
+
+#[test]
+fn everybody_looks_again_when_somebody_else_may_read_the_mail() {
+    let ended = Input::SessionEnded {
+        session: MAIN.into(),
+    };
+    for input in [Input::AddressesChanged, ended] {
+        let mut mail = Mail::new();
+        let outputs = mail.walkie_talkie.handle(input, mail.now);
+        let who = LooksAgain::Everybody;
+        assert!(who.holds(&session(API)) && who.holds(&Writer::Me));
+        assert_eq!(outputs, [Output::LookAgain { who }]);
+    }
 }

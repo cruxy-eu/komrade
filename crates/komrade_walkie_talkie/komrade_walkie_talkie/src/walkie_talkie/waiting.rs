@@ -1,4 +1,4 @@
-//! Who looks again when a message arrived: those whose mail it is, and nobody else who waits.
+//! Who looks again. When a message arrived it is those whose mail it is, and nobody else who waits.
 
 use std::collections::BTreeSet;
 
@@ -7,6 +7,22 @@ use super::sending::writer;
 use crate::addresses::{AddressBook, AddressesError};
 use crate::message::{Holder, Writer};
 use crate::requests::Actor;
+
+/// Who of those who wait has to look again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LooksAgain {
+    Everybody,
+    These(Vec<Writer>),
+}
+
+impl LooksAgain {
+    pub fn holds(&self, who: &Writer) -> bool {
+        match self {
+            Self::Everybody => true,
+            Self::These(those) => those.contains(who),
+        }
+    }
+}
 
 /// Whose mail a session looked at next to its own, since the addresses changed last.
 #[derive(Debug, Clone, PartialEq, Eq)]
