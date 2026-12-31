@@ -1064,6 +1064,7 @@ One dialog starts a workspace.
   When the session runs and [its command](sessions.md#what-the-feature-serves) could not be typed in it, the dialog says so, and the session is there as a plain shell.
   The same goes for [an agent that did not start](../architecture/agents.md#starting-an-agent): the dialog says why, and how I start it there by hand, in the words that the CLI uses, and its button goes to that session.
   The daemon does both steps, so when it does not say how it went, neither is known, and the dialog says so.
+  It stays at the name that it asked for, and proposes no other: when the workspace is there after all, that name is refused, and no second one is made.
   When it is not known whether its session started, only the workspace is offered: another try could make two.
 - **Runs on names a machine only when I choose one.**
   It is drawn once there is a second machine, with [step F3](../plan.md#f3-machines-report-and-reconcile).

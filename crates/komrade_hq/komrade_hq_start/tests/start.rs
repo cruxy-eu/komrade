@@ -2079,6 +2079,25 @@ fn a_refusal_keeps_what_i_typed_and_is_gone_when_i_change_it() {
 }
 
 #[test]
+fn what_may_be_made_is_asked_for_again_by_the_same_name_and_not_by_a_new_one() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "Partition metrics");
+    let (question, first, _) = window.create();
+
+    // Not through the window, which answers at once.
+    let reason = "the daemon gave no answer".to_owned();
+    let outcome = Outcome::NotAnswered { reason };
+    let events = window.start.handle(StartInput::Ended { question, outcome });
+
+    let proposes = |it: &StartEvent| matches!(it, StartEvent::ProposalsAsked { .. });
+    assert!(!events.iter().any(proposes), "{events:?}");
+    let problem = window.form().problem.clone().expect("what is not known");
+    assert!(problem.contains("not known"), "{problem}");
+    let (_, second, _) = window.create();
+    assert_eq!(second, first, "the daemon refuses a name that is taken");
+}
+
+#[test]
 fn everything_made_closes_the_dialog_and_goes_to_the_workspace() {
     let (mut window, question) = making("login");
     let workspace = address("platform/0.19/login");

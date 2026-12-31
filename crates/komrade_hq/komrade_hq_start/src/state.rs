@@ -1792,7 +1792,7 @@ impl StartState {
             }
             Outcome::NotMade { reason } => dialog.fill_in_again(reason),
             Outcome::NotAnswered { reason } => {
-                dialog.fill_in_again(words::not_answered(&reason, not_told.as_ref()));
+                dialog.stay_at_the_same(words::not_answered(&reason, not_told.as_ref()));
             }
             half_way => {
                 dialog.not_told = not_told;
@@ -1808,6 +1808,16 @@ impl Dialog {
         self.stage = Stage::Filling;
         self.problem = Some(problem);
         self.proposed = None;
+    }
+
+    /// Goes back to what I filled in, with why it is not known whether it was made. The name that was asked for stays: when
+    /// it was made, that name is refused, and one that is proposed anew would make a second workspace.
+    fn stay_at_the_same(&mut self, problem: String) {
+        self.stage = Stage::Filling;
+        self.problem = Some(problem);
+        if let Some(proposed) = &mut self.proposed {
+            proposed.go_to(proposed.at);
+        }
     }
 
     fn starts(&self, session: FirstSession) -> bool {
