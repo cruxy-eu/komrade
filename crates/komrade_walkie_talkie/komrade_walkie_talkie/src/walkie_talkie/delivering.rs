@@ -55,7 +55,7 @@ pub(super) fn begin_delivery(
     as_of: AddressesAsOf,
     given: &BTreeMap<SessionId, Given>,
 ) -> Step {
-    let looks = match looks(&actor, addresses) {
+    let looks = match looks(&actor, &addresses) {
         Ok(looks) => looks,
         Err(error) => return refused(DeliveryError::Mail { error }),
     };
@@ -109,13 +109,13 @@ impl WalkieTalkie {
     }
 
     /// Who reads the mail of whom may be another one.
-    pub(super) fn other_addresses(&mut self) -> Output {
+    pub(super) fn other_addresses(&mut self) -> [Output; 2] {
         self.addresses.0 += 1;
         self.nothing_for.clear();
         self.looked_at.clear();
-        Output::LookAgain {
-            who: LooksAgain::Everybody,
-        }
+        let who = LooksAgain::Everybody;
+        // The names in it are those of the addresses.
+        [Output::LookAgain { who }, Output::MyMailChanged]
     }
 
     pub(super) fn printed(&mut self, actor: &Actor, printed: &DeliveryPrinted) -> Step {

@@ -65,6 +65,22 @@ pub struct Resting {
     pub since: DateTime<Utc>,
 }
 
+/// An agent that cannot be woken, for which nobody asks any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Silent {
+    pub agent: Resting,
+    pub since: DateTime<Utc>,
+}
+
+/// The agents that could not be woken for their mail.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NotWoken {
+    /// Those for which mail waits that is worth a turn.
+    pub all: Vec<Silent>,
+    /// The sessions whose mail could not be read.
+    pub not_known: BTreeSet<SessionId>,
+}
+
 /// Who waits last to wake the agent of one session, and how often each message woke it.
 #[derive(Debug)]
 pub(crate) struct Waiter {

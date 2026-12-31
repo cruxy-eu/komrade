@@ -233,10 +233,9 @@ pub(crate) fn answered(answer: Answer) -> Option<Reply> {
         }
         Answer::PrintedNoted => Reply::of::<wire::DeliveryPrinted>(Ok(())),
         // No operation asks for it.
-        Answer::Mine(_)
-        | Answer::IsWorthATurn(_)
-        | Answer::KnownWake(_)
-        | Answer::CannotBeWoken(_) => return None,
+        Answer::Mine(_) | Answer::NotWoken(_) | Answer::KnownWake(_) | Answer::CannotBeWoken(_) => {
+            return None;
+        }
     })
 }
 

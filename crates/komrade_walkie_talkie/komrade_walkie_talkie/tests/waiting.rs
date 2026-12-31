@@ -365,6 +365,6 @@ fn everybody_looks_again_when_somebody_else_may_read_the_mail() {
         let outputs = mail.walkie_talkie.handle(input, mail.now);
         let who = LooksAgain::Everybody;
         assert!(who.holds(&session(API)) && who.holds(&Writer::Me));
-        assert_eq!(outputs, [Output::LookAgain { who }]);
+        assert_eq!(outputs, [Output::LookAgain { who }, Output::MyMailChanged]);
     }
 }
