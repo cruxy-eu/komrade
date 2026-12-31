@@ -3479,6 +3479,21 @@ fn refused(inbox: &mut InboxState, reason: &str) -> Toast {
 }
 
 #[test]
+fn that_nobody_knows_whether_a_worktree_was_adopted_is_over_once_it_is_a_workspace() {
+    let mut inbox = adopting();
+    let reason = "the daemon gave no answer".to_owned();
+    let toast = said(answered(&mut inbox, AdoptionOutcome::NotKnown { reason }));
+    let title = "It is not known whether 0.19/fix_retry was adopted";
+    assert_eq!(toast.title, title);
+
+    let events = stated_as_adopted(&mut inbox);
+    assert!(
+        events.contains(&InboxEvent::Unsay(toast.about)),
+        "{events:?}"
+    );
+}
+
+#[test]
 fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_on_the_page() {
     let mut inbox = adopting();
     let toast = refused(&mut inbox, "its directory is gone");
@@ -4046,13 +4061,16 @@ fn a_repository_that_was_not_added_is_said_in_the_words_of_the_daemon_and_offere
 }
 
 #[test]
-fn a_refusal_to_add_is_over_once_the_repository_is_there_after_all() {
+fn that_nobody_knows_whether_a_repository_was_added_is_over_once_it_is_there() {
     let mut inbox = holding_links(links_that_can_take(&["widgets"]));
     add_the_first(&mut inbox);
-    let refused = AdditionOutcome::Refused {
-        reason: "the disk is full".to_owned(),
+    let not_known = AdditionOutcome::NotKnown {
+        reason: "the daemon gave no answer".to_owned(),
     };
-    let about = said(inbox.handle(addition(refused), morning())).about;
+    let toast = said(inbox.handle(addition(not_known), morning()));
+    let title = "It is not known whether widgets was added to platform/0.19/links";
+    assert_eq!(toast.title, title);
+    let about = toast.about;
     let with_widgets = |badges: &[&str]| {
         let widgets = Row {
             badges: badges.iter().map(|it| (*it).to_owned()).collect(),

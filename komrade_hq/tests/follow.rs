@@ -53,9 +53,9 @@ use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, 
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use komrade_sessions_client::{
-    AgentCli, AgentToStart, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened,
-    SessionId, Sizing, StartSession, StartSessionWithAgent, TerminalEnd, TerminalOf, TerminalSize,
-    TerminalView,
+    AgentCli, AgentToStart, EndSession, EndSessionError, Lasts, OpenTerminal, OpenTerminalError,
+    Opened, SessionId, Sizing, StartSession, StartSessionWithAgent, TerminalEnd, TerminalOf,
+    TerminalSize, TerminalView,
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_start_api::{
@@ -69,11 +69,11 @@ use komrade_walkie_talkie_client::{
 };
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
-    CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FileListChange, FilesIn, ForgeItem,
-    IssueState, ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId, PaneTab,
-    PaneTree, Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
-    StartWorkspaceError, Tree, TreeChange, Workspace, WorkspaceLayout, WorkspaceLayouts,
-    Workspaces, WorkspacesOperation, WorktreeFiles,
+    CloseTab, Consent, EndWorkspaceError, EveryWorkspace, FileList, FileListChange, FilesIn,
+    ForgeItem, IssueState, ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId,
+    PaneTab, PaneTree, Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace,
+    StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace, WorkspaceLayout,
+    WorkspaceLayouts, Workspaces, WorkspacesOperation, WorktreeFiles,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -883,6 +883,8 @@ enum Did {
 #[derive(Clone)]
 struct Echoing {
     runs: Arc<AtomicBool>,
+    /// For how long it cannot be shown, for each of the next times that somebody attaches to it.
+    not_shown: Arc<Mutex<VecDeque<Lasts>>>,
     did: tokio::sync::mpsc::UnboundedSender<Did>,
 }
 
@@ -891,7 +893,19 @@ impl Echoing {
     fn start() -> (Self, tokio::sync::mpsc::UnboundedReceiver<Did>) {
         let (did, told) = tokio::sync::mpsc::unbounded_channel();
         let runs = Arc::new(AtomicBool::new(true));
-        (Self { runs, did }, told)
+        let not_shown = Arc::default();
+        (
+            Self {
+                runs,
+                not_shown,
+                did,
+            },
+            told,
+        )
+    }
+
+    fn is_not_shown(&self, for_each: impl IntoIterator<Item = Lasts>) {
+        self.not_shown.lock().unwrap().extend(for_each);
     }
 
     fn tell(&self, did: Did) {
@@ -958,6 +972,8 @@ struct Opening {
     rows: Option<MemoryRows>,
 }
 
+const TMUX_HANGS: &str = "tmux did not answer within 5 seconds";
+
 /// The session that [`Opening`] starts.
 const ANOTHER: &str = "b2c3d4e5";
 
@@ -999,6 +1015,11 @@ impl SessionsContext for Opening {
             return Err(AttachError::Ended { end });
         }
         self.session.tell(Did::Attached(view));
+        if let Some(lasts) = self.session.not_shown.lock().unwrap().pop_front() {
+            let reason = TMUX_HANGS.to_owned();
+            let end = TerminalEnd::NotShown { reason, lasts };
+            return Err(AttachError::Ended { end });
+        }
         Ok(Echo {
             session: self.session.clone(),
             drawn: Mutex::new(VecDeque::from([Output::Bytes(b"$ ".to_vec())])),
@@ -1570,6 +1591,55 @@ async fn a_terminal_whose_stream_breaks_off_is_opened_again_as_it_was_last_drawn
     server.stop().await;
 }
 
+/// An app at a session that cannot be shown for as long as each of `not_shown` says, how the window says that it stands
+/// once that `is_over`, and how often it was attached to until then.
+async fn at_a_session_that_is_not_shown(
+    not_shown: impl IntoIterator<Item = Lasts>,
+    is_over: impl Fn(&Stand) -> bool,
+) -> (Stand, usize) {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (opened, _asked) = tokio::sync::mpsc::unbounded_channel();
+    let (session, mut did) = Echoing::start();
+    session.is_not_shown(not_shown);
+    let server = serve_a_session(&socket, FIRST_RUN, session, opened);
+    let mut app = App::open(&socket);
+    app.until(|view| view.tabs.front().is_some()).await;
+    resize(&mut app, 90, 30);
+    let at = app.hq.wakes_at().expect("it waits for a moment");
+    app.take(Input::TimePassed, at);
+
+    let stands = |view: &View| view.terminals.mine().map(|it| it.stand.clone());
+    let view = app.until(|view| stands(view).is_some_and(|it| is_over(&it)));
+    let stand = stands(&view.await).expect("it is shown");
+    let mut tries = 0;
+    while let Ok(did) = did.try_recv() {
+        tries += usize::from(matches!(did, Did::Attached(_)));
+    }
+    server.stop().await;
+    (stand, tries)
+}
+
+#[tokio::test]
+async fn a_terminal_that_cannot_be_attached_to_for_a_moment_is_tried_again_by_itself() {
+    let is_live = |stand: &Stand| *stand == Stand::Live;
+    let is_over = |stand: &Stand| matches!(stand, Stand::Ended(_));
+    let twice = [Lasts::ForNow; 2];
+    let shown = at_a_session_that_is_not_shown(twice, is_live).await;
+    assert_eq!(shown, (Stand::Live, 3));
+
+    let reason = TMUX_HANGS.to_owned();
+    let not_shown = Stand::Ended(End::NotShown { reason });
+    let has_an_end = at_a_session_that_is_not_shown([Lasts::ForNow; 100], is_over).await;
+    assert_eq!(
+        has_an_end,
+        (not_shown.clone(), 6),
+        "the first and five more"
+    );
+    let not_installed = at_a_session_that_is_not_shown([Lasts::ForGood], is_over).await;
+    assert_eq!(not_installed, (not_shown, 1), "it is said at once");
+}
+
 #[tokio::test]
 async fn a_session_that_ended_is_started_again_only_when_i_ask_to_see_it_again() {
     let dir = TempDir::new().unwrap();
@@ -1822,6 +1892,76 @@ async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_se
             "the daemon proposes the name"
         );
     }
+}
+
+/// Workspaces whose answers the app cannot read, so it does not know what came of what it asked.
+struct Unreadable {
+    changes: Publisher<TreeChange>,
+}
+
+impl FeatureServer for Unreadable {
+    type Feature = Workspaces;
+
+    async fn carry_out(&self, _: Actor, _: WorkspacesOperation) -> Reply {
+        let remove = RemoveWorkspace {
+            workspace: "platform/login".parse().unwrap(),
+            consent: Consent::default(),
+            caller: None,
+        };
+        Reply::of::<RemoveWorkspace>(Err(is_clone(&remove)))
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<Tree> {
+        panic!("the app follows no workspaces: the inbox brings what it shows");
+    }
+
+    fn publisher(&self) -> &Publisher<TreeChange> {
+        &self.changes
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+fn plane_that_nobody_can_read() -> ControlPlane {
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let changes = Publisher::new();
+    plane.mount(Unreadable { changes }).unwrap();
+    plane
+}
+
+#[tokio::test]
+async fn when_the_answer_is_lost_nobody_knows_whether_a_worktree_was_adopted() {
+    let adopting = said_of_an_adoption(plane_that_nobody_can_read()).await;
+    assert_eq!(
+        adopting.title,
+        "It is not known whether fix_retry was adopted"
+    );
+}
+
+#[tokio::test]
+async fn when_the_answer_is_lost_nobody_knows_whether_a_repository_was_added() {
+    let command = InboxCommand::AddRepository {
+        workspace: "platform/login".parse().unwrap(),
+        repository: widgets(),
+    };
+    let login = StatedRow {
+        full_title: Some("platform/login".to_owned()),
+        can_join: vec![widgets()],
+        ..row("login")
+    };
+    let lists_it = |view: &View| view.inbox.groups.iter().any(|it| it.tiles().count() > 0);
+    let adding = said_over(plane_that_nobody_can_read(), login, lists_it, |app| {
+        app.take(Input::Command(Command::Inbox(command)), nine());
+    })
+    .await;
+    assert_eq!(
+        adding.title,
+        "It is not known whether widgets was added to platform/login"
+    );
 }
 
 #[tokio::test]

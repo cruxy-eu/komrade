@@ -7,8 +7,8 @@ use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
     Agent, AgentCli, AgentEvent, AgentStartTaken, AgentState, AgentToStart, BlockedOn, Caller,
     ClientName, CommandLine, Conversation, EndSession, EndSessionError, EndSessionWithWorktree,
-    FirstMessage, Lobby, ModelName, NestedRepository, OpenTerminal, OpenTerminalError, Opened,
-    Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
+    FirstMessage, Lasts, Lobby, ModelName, NestedRepository, OpenTerminal, OpenTerminalError,
+    Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
     RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session,
     SessionList, SessionListChange, SessionTerminal, SessionTerminalName, SessionToken,
     SessionsOperation, SetMainSession, SetMainSessionError, Sizing, Speaker, StartSession,
@@ -1166,8 +1166,9 @@ fn a_terminal_without_a_column_or_a_row_is_none() {
 
 #[test]
 fn a_terminal_says_why_it_ended() {
-    let not_shown = TerminalEnd::NotShown {
-        reason: "tmux is not there".to_owned(),
+    let not_shown = |reason: &str, lasts| TerminalEnd::NotShown {
+        reason: reason.to_owned(),
+        lasts,
     };
     for (end, json) in [
         (
@@ -1176,13 +1177,23 @@ fn a_terminal_says_why_it_ended() {
         ),
         (TerminalEnd::Detached, json!({ "kind": "detached" })),
         (
-            not_shown,
-            json!({ "kind": "not-shown", "reason": "tmux is not there" }),
+            not_shown("tmux is not there", Lasts::ForGood),
+            json!({ "kind": "not-shown", "reason": "tmux is not there", "lasts": "for-good" }),
+        ),
+        (
+            not_shown("tmux hangs", Lasts::ForNow),
+            json!({ "kind": "not-shown", "reason": "tmux hangs", "lasts": "for-now" }),
         ),
     ] {
         assert_eq!(serde_json::to_value(&end).unwrap(), json);
         assert_eq!(serde_json::from_value::<TerminalEnd>(json).unwrap(), end);
     }
+    // As an older daemon says it.
+    let older = json!({ "kind": "not-shown", "reason": "tmux hangs" });
+    assert_eq!(
+        serde_json::from_value::<TerminalEnd>(older).unwrap(),
+        not_shown("tmux hangs", Lasts::ForGood)
+    );
 }
 
 #[test]

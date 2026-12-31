@@ -1411,7 +1411,7 @@ The bytes that come out are what a terminal draws, and those that go in are what
 | | Holds |
 |---|---|
 | The view | The `columns` and the `rows`, at least one of each, and the `sizing`: `fits`, or `gives-way` to my terminal windows. |
-| The end | Its `kind`: `session-ended`, `detached` when the session goes on without this follower, or `not-shown` with a `reason`. |
+| The end | Its `kind`: `session-ended`, `detached` when the session goes on without this follower, or `not-shown` with a `reason` and how long that `lasts`: `for-now` when it passes by itself, as when tmux does not answer in time, or `for-good`. |
 
 - **A new view tells the terminal what is news.**
   With `fits`, another size takes the size back from the client that I used since, because tmux takes a client that is resized for the one I use.

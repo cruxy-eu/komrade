@@ -14,7 +14,7 @@ use komrade_control_server::{
 use komrade_kernel::{AskedBy, WorkspaceAddress};
 use komrade_sessions_client::{
     Agent, AgentCli, AgentEvent, AgentState, AgentToStart, Caller, ClientName, EndSession,
-    EndSessionError, Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
+    EndSessionError, Lasts, Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
     PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, Received, RenameSession,
     RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
     SessionList, SessionListChange, SessionName, SessionRole, SessionsClient, SetMainSession,
@@ -222,6 +222,7 @@ impl SessionsContext for Told {
             TerminalState::Unknown => {
                 return ended(TerminalEnd::NotShown {
                     reason: "tmux hangs".to_owned(),
+                    lasts: Lasts::ForNow,
                 });
             }
             _ => return ended(TerminalEnd::SessionEnded),
@@ -1267,6 +1268,7 @@ async fn a_terminal_is_let_go_of_while_either_half_waits() {
 async fn a_terminal_that_cannot_be_followed_says_why() {
     let not_shown = TerminalEnd::NotShown {
         reason: "tmux hangs".to_owned(),
+        lasts: Lasts::ForNow,
     };
     for (state, why) in [
         (TerminalState::Down, TerminalEnd::SessionEnded),

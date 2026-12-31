@@ -1299,7 +1299,8 @@ where
         let agents = Arc::clone(&self.agents);
         self.attach_in_turn(move |client| async move {
             let sessions = client.sessions_now().await;
-            let sessions = sessions.map_err(|error| not_attached(error.reason))?;
+            let sessions =
+                sessions.map_err(|error| not_attached(error.reason, api::Lasts::ForNow))?;
             let session = sessions.records().iter().find(|session| session.id == id);
             let terminal = session.ok_or(AttachError::NotKnown)?.terminal();
             let (size, sizing) = (terminal_size(view.size), sizing(view.sizing));
@@ -1319,7 +1320,7 @@ where
             }
         })
         .await
-        .map_err(not_attached)?
+        .map_err(|reason| not_attached(reason, api::Lasts::ForGood))?
     }
 
     async fn state_places(
@@ -1688,7 +1689,10 @@ impl AttachedTerminal for MachineTerminal {
             }
             FromTerminal::Ended(AttachEnd::Detached) => Output::Ended(api::TerminalEnd::Detached),
             FromTerminal::Ended(AttachEnd::Failed { reason }) => {
-                Output::Ended(api::TerminalEnd::NotShown { reason })
+                Output::Ended(api::TerminalEnd::NotShown {
+                    reason,
+                    lasts: api::Lasts::ForGood,
+                })
             }
         }
     }
@@ -1743,19 +1747,22 @@ async fn why_not_attached<C: Context>(
     };
     match error {
         AttachTerminalError::NotThere { .. } => ended,
+        AttachTerminalError::NoRuntime { reason, .. } => not_attached(reason, api::Lasts::ForGood),
         AttachTerminalError::NotAttached { reason, .. } => {
             match client.read_terminal(terminal).await {
                 Err(ReadTerminalError::NotThere { .. }) => ended,
-                Ok(_) | Err(ReadTerminalError::NotRead { .. }) => not_attached(reason),
+                Ok(_) | Err(ReadTerminalError::NotRead { .. }) => {
+                    not_attached(reason, api::Lasts::ForNow)
+                }
             }
         }
     }
 }
 
-/// The terminal of a session cannot be shown, and its follower hears why.
-fn not_attached(reason: String) -> AttachError<api::TerminalEnd> {
+/// The terminal of a session cannot be shown for as long as this `lasts`, and its follower hears why.
+fn not_attached(reason: String, lasts: api::Lasts) -> AttachError<api::TerminalEnd> {
     AttachError::Ended {
-        end: api::TerminalEnd::NotShown { reason },
+        end: api::TerminalEnd::NotShown { reason, lasts },
     }
 }
 
@@ -2933,11 +2940,21 @@ pub(crate) mod tests {
             .unwrap()
             .mark_dead(&PtyName::from(TMUX));
         let once_it_ended = why().await;
+        let reason = "tmux could not be found".to_owned();
+        let not_installed = AttachTerminalError::NoRuntime {
+            name: terminal.clone(),
+            reason: reason.clone(),
+        };
+        let without_tmux = why_not_attached(&sessions.client, &terminal, not_installed).await;
 
         assert_eq!(
             while_it_runs,
-            not_attached("tmux does not know the session any more".to_owned())
+            not_attached(
+                "tmux does not know the session any more".to_owned(),
+                api::Lasts::ForNow
+            )
         );
+        assert_eq!(without_tmux, not_attached(reason, api::Lasts::ForGood));
         assert_eq!(
             once_it_ended,
             AttachError::Ended {
