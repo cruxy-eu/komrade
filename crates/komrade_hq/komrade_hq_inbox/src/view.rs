@@ -223,6 +223,16 @@ pub enum TileKind {
     NoWorkspace,
 }
 
+impl TileKind {
+    /// Whether it has files on this machine.
+    pub fn is_here(self) -> bool {
+        match self {
+            Self::Workspace | Self::NotAdopted | Self::Adopting => true,
+            Self::NoWorkspace => false,
+        }
+    }
+}
+
 /// Where a tile hangs on the line that comes down from the first of its item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hangs {
@@ -662,12 +672,15 @@ fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView 
                 ..heading
             })
         }));
-        if section.folding == Folding::Expanded {
-            let tiles = section
-                .items
-                .iter()
-                .flat_map(|item| tiles_of(item, listing));
-            lines.extend(tiles.map(LineView::Tile));
+        match section.folding {
+            Folding::Expanded => {
+                let tiles = section
+                    .items
+                    .iter()
+                    .flat_map(|item| tiles_of(item, listing));
+                lines.extend(tiles.map(LineView::Tile));
+            }
+            Folding::Collapsed => {}
         }
     }
     GroupView {
@@ -688,7 +701,7 @@ fn heading_view(group: &Group, section: &Section<'_>, listing: Listing<'_>) -> O
         .find(|letter| letter.is_alphanumeric());
     let tiles = section.items.iter().flat_map(|item| tiles::of_item(item));
     let needs_me = |item: &&Row| arrange::needs_me(item, listing.sessions);
-    let is_collapsed = section.folding == Folding::Collapsed;
+    let is_collapsed = section.folding.is_collapsed();
     let can_collapse = !section.items.is_empty() && listing.words.is_empty();
     (!path.is_empty()).then(|| HeadingView {
         id: section.heading.clone(),

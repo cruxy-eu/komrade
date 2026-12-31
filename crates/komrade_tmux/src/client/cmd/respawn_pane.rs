@@ -67,16 +67,8 @@ impl<B: Backend> Args for RespawnPane<'_, B> {
 impl<B: Backend> Cmd for RespawnPane<'_, B> {
     type Output = ();
 
-    fn handle(mut process: CmdProcess) -> Result<(), TmuxError> {
-        if let Some(mut child) = process.child {
-            let status = child.wait()?;
-            if !status.success() {
-                let mut err = String::new();
-                process.stderr.read_to_string(&mut err)?;
-                return Err(TmuxError::CommandError(err));
-            }
-        }
-        Ok(())
+    fn handle(process: CmdProcess) -> Result<(), TmuxError> {
+        succeeded(process)
     }
 }
 

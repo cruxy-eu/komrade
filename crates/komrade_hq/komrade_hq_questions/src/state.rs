@@ -1124,7 +1124,7 @@ impl QuestionsState {
     /// Whether I am at the question for long enough to take an answer that nothing takes back.
     fn has_stood(&self, question: &Question, now: Timestamp) -> bool {
         let since = self.stands_since.unwrap_or(now);
-        question.kind() != Kind::Final || is_over(since, FINAL_STANDS_FOR, now)
+        question.kind().is_answered_at_once() || is_over(since, FINAL_STANDS_FOR, now)
     }
 
     /// Changes what I have for the question that I am at, and answers it once `with` says with what.

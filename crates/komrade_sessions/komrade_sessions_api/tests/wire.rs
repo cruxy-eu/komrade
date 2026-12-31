@@ -619,6 +619,10 @@ fn every_other_error_is_named_by_its_error_key_and_says_what_it_is_about() {
         RenameSessionError::NotRenamed { reason: reason() },
         json!({ "error": "not-renamed", "reason": "no server" }),
     );
+    is_written_as(
+        RenameSessionError::NotKnown { reason: reason() },
+        json!({ "error": "not-known", "reason": "no server" }),
+    );
     for (error, name) in [
         (SetMainSessionError::NotYours, "not-yours"),
         (SetMainSessionError::UnknownSession, "unknown-session"),

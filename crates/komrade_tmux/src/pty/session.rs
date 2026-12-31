@@ -430,7 +430,13 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .then(&says_whom.target(&self.target))
             .then(&client.rename_session(to.as_str()).target(&self.target))
             .execute()
-            .map_err(|_| RenameError::Failed(to.clone()))?;
+            .map_err(|error| match error.carried_out() {
+                CarriedOut::NotKnown => RenameError::NotKnown {
+                    to: to.clone(),
+                    reason: error.to_string(),
+                },
+                CarriedOut::No => RenameError::Failed(to.clone()),
+            })?;
         Ok(())
     }
 
@@ -729,6 +735,23 @@ mod tests {
             matches!(*not_read, TypeError::NotKnown { .. }),
             "{not_read}"
         );
+    }
+
+    #[test]
+    fn a_rename_that_tmux_did_not_answer_may_have_renamed_it() {
+        let hangs = MockBackend::new().with_no_answer_to(&["set-option"]);
+        let not_read = MockBackend::new().with_unread_answer_to(&["set-option"]);
+        let refuses = MockBackend::new().with_refusal("duplicate session: login");
+        let rename = |tmux: MockBackend| {
+            let pty = TmuxPty::called(PtyName::new("claude"), Arc::new(MockContext::new(tmux)));
+            pty.rename(&PtyName::new("login"), "a1b2c3d4").unwrap_err()
+        };
+
+        for said in [rename(hangs), rename(not_read)] {
+            assert!(matches!(*said, RenameError::NotKnown { .. }), "{said}");
+        }
+        let refused = rename(refuses);
+        assert!(matches!(*refused, RenameError::Failed(_)), "{refused}");
     }
 
     #[test]
