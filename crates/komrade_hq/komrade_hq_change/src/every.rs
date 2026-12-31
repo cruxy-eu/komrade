@@ -120,7 +120,8 @@ impl EveryFile {
     ) -> Vec<String> {
         let mut collapsed = Vec::new();
         let is_collapsed = |path: &str, folder: &Folder| {
-            folds.get(path).copied().unwrap_or(folder.fold()) == Fold::Collapsed
+            let fold = folds.get(path).copied().unwrap_or(folder.fold());
+            fold.is_collapsed()
         };
         if folder.is_some() && is_collapsed("", &self.root) {
             collapsed.push(String::new());
@@ -302,7 +303,7 @@ impl Laying {
             end: at + 1,
             holds,
         }));
-        if fold == Fold::Collapsed {
+        if fold.is_collapsed() {
             return;
         }
         self.lay_in(of, folder, path, depth + 1);

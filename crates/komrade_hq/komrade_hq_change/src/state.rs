@@ -631,6 +631,15 @@ enum InChanges {
     TheOverview,
 }
 
+impl InChanges {
+    fn is_the_code(self) -> bool {
+        match self {
+            Self::TheCode => true,
+            Self::TheOverview => false,
+        }
+    }
+}
+
 /// On my way to the overview of another change of the stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Going {
@@ -663,6 +672,15 @@ enum HeldIs {
     FromBefore,
     /// Said by the stream that is open.
     Current,
+}
+
+impl HeldIs {
+    fn is_current(self) -> bool {
+        match self {
+            Self::FromBefore => false,
+            Self::Current => true,
+        }
+    }
 }
 
 /// How the files of a change stand, with the ones that are there read once.
@@ -923,6 +941,15 @@ enum Took {
     OtherFiles,
 }
 
+impl Took {
+    fn is_of_its_files(self) -> bool {
+        match self {
+            Self::NothingOfItsFiles => false,
+            Self::Marks | Self::OtherFiles => true,
+        }
+    }
+}
+
 /// What one window holds of the changes of its rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeState {
@@ -1152,7 +1179,7 @@ impl ChangeState {
         let was_writing = self.stamping.field();
         let was_listed = self.stamping.is_listed();
         let mut showed = self.shows;
-        let was_covered = self.shows == InChanges::TheOverview;
+        let was_covered = !self.shows.is_the_code();
         match input {
             ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
             ChangeInput::Written(answer) => {
@@ -1163,7 +1190,7 @@ impl ChangeState {
                     .was_written(answer, seen, refusals, &self.gone);
                 events.extend(written);
                 let before = self.before();
-                if self.list_what_was_not_sent() && before.shows == Shows::New {
+                if self.list_what_was_not_sent() && !before.shows.is_every_file() {
                     self.renew_the_list(&before, Jumping::Stays);
                 }
             }
@@ -1197,8 +1224,9 @@ impl ChangeState {
             }
             ChangeInput::Window(attention) => {
                 self.attention = attention;
-                if attention == Attention::Behind {
-                    self.stamping.close_the_ring();
+                match attention {
+                    Attention::Behind => self.stamping.close_the_ring(),
+                    Attention::InFront => {}
                 }
                 self.come_in_sight();
             }
@@ -1224,15 +1252,16 @@ impl ChangeState {
                 let heard = self.stamping.heard(&change);
                 let held = self.held.entry(change.clone()).or_default();
                 let took = held.take(*message, heard);
-                if took == Took::OtherFiles {
-                    self.whole_files.retain(|(of, _), _| *of != change);
+                match took {
+                    Took::OtherFiles => self.whole_files.retain(|(of, _), _| *of != change),
+                    Took::NothingOfItsFiles | Took::Marks => {}
                 }
-                if took != Took::NothingOfItsFiles {
+                if took.is_of_its_files() {
                     self.marking.heard(&change);
                 }
                 if let Some(before) = before {
-                    let is_another = self.list_what_was_not_sent() && before.shows == Shows::New;
-                    if is_another || took != Took::NothingOfItsFiles {
+                    let is_another = self.list_what_was_not_sent() && !before.shows.is_every_file();
+                    if is_another || took.is_of_its_files() {
                         self.renew_the_list(&before, Jumping::Stays);
                     }
                 }
@@ -1345,7 +1374,7 @@ impl ChangeState {
         self.keep_the_lines_in_sight();
         self.head_the_parts();
         self.go_on_to_the_stamp();
-        if self.shows == InChanges::TheCode {
+        if self.shows.is_the_code() {
             self.came_from.clear();
         }
         // What wants to come over the code waits until I am back at it.
@@ -1369,7 +1398,7 @@ impl ChangeState {
         let gone = &self.gone;
         // Its stream ends when I see it no more.
         let says_more = |change: &ChangeRef| {
-            let is_followed = held.get(change).is_some_and(|it| it.is == HeldIs::Current);
+            let is_followed = held.get(change).is_some_and(|it| it.is.is_current());
             is_followed && seen.contains(change) && !gone.contains(change)
         };
         events.extend(self.stamping.write_on(seen, head_of, says_more));
@@ -1559,7 +1588,7 @@ impl ChangeState {
 
     /// Whether the code is what the main area shows, and not the overview.
     pub fn code_is_in_front(&self) -> bool {
-        self.is_in_front() && self.shows == InChanges::TheCode
+        self.is_in_front() && self.shows.is_the_code()
     }
 
     /// Whether I can see the code: nothing covers it, and the window is in front.
@@ -1651,7 +1680,7 @@ impl ChangeState {
         }
         let (held, counting) = (&self.held, self.counting);
         self.opening.retain(|change| {
-            let Some(held) = held.get(change).filter(|held| held.is == HeldIs::Current) else {
+            let Some(held) = held.get(change).filter(|held| held.is.is_current()) else {
                 return true;
             };
             if matches!(held.heads.state, Some(ReadState::Unread { .. }))
@@ -1700,7 +1729,7 @@ impl ChangeState {
 
     /// The overview of the change I am at, while it is open and in front.
     pub fn overview(&self) -> Option<OverviewView> {
-        if self.shows == InChanges::TheCode || !self.is_in_front() {
+        if self.shows.is_the_code() || !self.is_in_front() {
             return None;
         }
         let on = self.on.as_ref()?;
@@ -1849,7 +1878,7 @@ impl ChangeState {
     pub fn first_command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
         match focus {
             Focus::Tab if self.stamping.has_a_ring() => Some(commands::on_the_ring(key)),
-            Focus::Tab if self.shows == InChanges::TheOverview => {
+            Focus::Tab if !self.shows.is_the_code() => {
                 commands::in_the_overview(key, &self.overview()?)
             }
             Focus::Tab if self.is_in_front() && self.stamping.is_listed() => {
@@ -2122,7 +2151,7 @@ impl ChangeState {
             let why = words::is_all_there(side).to_owned();
             return Some(self.does_not_open(&file, ToastTone::Warning, why));
         }
-        let is_shown = self.fold_of(&read, position) == Fold::Expanded;
+        let is_shown = !self.fold_of(&read, position).is_collapsed();
         let key = match &self.view {
             ChangeView::Files(files) => files.code.key(),
             _ => None,
@@ -2430,7 +2459,11 @@ impl ChangeState {
         let mut expanded = false;
         for folder in around.chain([""]) {
             let folder = (owner.clone(), FolderPath::new(folder));
-            if self.folders.get(&folder) == Some(&Fold::Collapsed) {
+            if self
+                .folders
+                .get(&folder)
+                .is_some_and(|it| it.is_collapsed())
+            {
                 self.folders.remove(&folder);
                 expanded = true;
             }
@@ -2757,7 +2790,7 @@ impl ChangeState {
             return Some(ChangeEvent::Say(words::no_code_of_it(&path)));
         };
         self.stamping.close_the_list();
-        if self.fold_of(&read, position) == Fold::Collapsed {
+        if self.fold_of(&read, position).is_collapsed() {
             self.folds.insert((change.clone(), path), Fold::Expanded);
             self.renew_the_code(Jumping::Stays);
         }
@@ -2772,9 +2805,7 @@ impl ChangeState {
         if self.go_on_to_the_stamp().is_some() {
             return came;
         }
-        let is_whole = read
-            .file(position)
-            .is_some_and(|it| it.extent == Extent::Whole);
+        let is_whole = read.file(position).is_some_and(|it| it.extent.is_whole());
         match is_whole {
             true => came,
             false => self.toggle_whole(position, None).or(came),

@@ -12,7 +12,7 @@ use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Among, Body, Entry, Follows, Handed, Holder, InList, KeptReplies, KeptReply, KeptSafehouse,
     Kind, LastMessage, LastOf, ListFilter, ListOf, MailBook, MailChanges, MailOf, MailStore,
-    MailStoreError, Mailbox, Message, MessageSummary, MoreReplies, NewMessage, OpenToReply, Reader,
+    MailStoreError, Mailbox, Message, MessageSummary, NewMessage, OpenToReply, Origin, Reader,
     RepliedTo, RequestId, Scope, ScopePage, Since, Subject, Wakes, Writer,
 };
 
@@ -34,6 +34,9 @@ pub trait StoreUnderTest {
     /// Has what the sender of the message `id` was called be nothing that this build reads. Who it was is known still.
     fn damage_sender(&self, id: &MessageId) -> impl Future<Output = ()>;
 
+    /// Has who sent the message `id` be nothing that this build reads.
+    fn damage_writer(&self, id: &MessageId) -> impl Future<Output = ()>;
+
     /// Has the mailbox that is kept of `holder` be nothing that this build reads.
     fn damage_mailbox(&self, holder: &Holder) -> impl Future<Output = ()>;
 }
@@ -49,6 +52,7 @@ pub async fn check<T: StoreUnderTest>() {
     a_damaged_message_may_be_a_reply_to_one_before_it::<T>().await;
     a_damaged_text_keeps_no_message_from_a_reply::<T>().await;
     a_message_of_a_sender_that_is_not_known_is_replied_to_by_nobody::<T>().await;
+    whoever_is_in_the_safehouse_of_a_message_of_nobody_is_known_still::<T>().await;
     a_mailbox_replaces_the_one_before_and_no_other::<T>().await;
     a_save_is_kept_whole_or_not_at_all::<T>().await;
     a_list_has_the_newest_message_first::<T>().await;
@@ -365,15 +369,13 @@ async fn the_replies_to_a_message_are_found_with_who_wrote_them<T: StoreUnderTes
 
     let found = store.replies_to(&asked.id).await;
     let expected = KeptReplies {
-        to: writer(API),
+        origin: Origin::Read { by: writer(API) },
         replies: vec![kept_reply(&more), kept_reply(&first), kept_reply(&second)],
-        more: MoreReplies::MayCome,
     };
     assert_eq!(found, Ok(Some(expected)));
     let none = KeptReplies {
-        to: writer(MAIN),
+        origin: Origin::Read { by: writer(MAIN) },
         replies: Vec::new(),
-        more: MoreReplies::MayCome,
     };
     assert_eq!(store.replies_to(&elsewhere.id).await, Ok(Some(none)));
     assert_eq!(store.replies_to(&message_id(9)).await, Ok(None));
@@ -399,9 +401,8 @@ async fn a_damaged_message_may_be_a_reply_to_one_before_it<T: StoreUnderTest>() 
         holder: Some(Holder::Me),
     };
     let expected = KeptReplies {
-        to: writer(API),
+        origin: Origin::Read { by: writer(API) },
         replies: vec![unreadable, kept_reply(&answer)],
-        more: MoreReplies::MayCome,
     };
     assert_eq!(found, Ok(Some(expected.clone())));
 
@@ -477,9 +478,35 @@ async fn a_message_of_a_sender_that_is_not_known_is_replied_to_by_nobody<T: Stor
     assert_eq!(store.open_to_reply(&asked.id, &me).await, Ok(None));
     let found = store.replies_to(&asked.id).await;
     let found = found.expect("the store reads").expect("it is there");
-    assert_eq!(found.to, writer(API));
     assert_eq!(found.replies, [kept_reply(&answer)], "it came before");
-    assert!(matches!(found.more, MoreReplies::NoneCan { .. }));
+    match found.origin {
+        Origin::Unreadable { by, holders, .. } => {
+            assert_eq!(by, Some(writer(API)));
+            assert_eq!(holders, [API, MAIN].map(holder).into());
+        }
+        Origin::Read { .. } => panic!("its sender cannot be read"),
+    }
+}
+
+async fn whoever_is_in_the_safehouse_of_a_message_of_nobody_is_known_still<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let asked = message(1, API, MAIN, None);
+    let aside = message(2, ME, MAIN, Some(&asked));
+    keep(store, &[&asked, &aside]).await;
+    under_test.damage_writer(&asked.id).await;
+
+    let api = Reader::These(vec![holder(API)]);
+    assert_eq!(store.open_to_reply(&asked.id, &api).await, Ok(None));
+    let found = store.replies_to(&asked.id).await;
+    let found = found.expect("the store reads").expect("it is there");
+    match found.origin {
+        Origin::Unreadable { by, holders, .. } => {
+            assert_eq!(by, None);
+            assert_eq!(holders, [ME, MAIN].map(holder).into());
+        }
+        Origin::Read { .. } => panic!("nobody knows who sent it"),
+    }
 }
 
 async fn a_mailbox_replaces_the_one_before_and_no_other<T: StoreUnderTest>() {
@@ -1063,6 +1090,10 @@ mod tests {
 
         async fn damage_sender(&self, id: &MessageId) {
             self.0.make_sender_unreadable(id.clone());
+        }
+
+        async fn damage_writer(&self, id: &MessageId) {
+            self.0.make_writer_unreadable(id.clone());
         }
 
         async fn damage_mailbox(&self, holder: &Holder) {

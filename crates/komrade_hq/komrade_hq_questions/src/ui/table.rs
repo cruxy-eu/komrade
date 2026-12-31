@@ -274,7 +274,7 @@ fn kind(row: &RowView, theme: &Theme) -> gpui::Svg {
 
 fn asks(row: &RowView, theme: &Theme) -> Div {
     let more = words::more_parts(&row.question);
-    let is_final = row.question.kind() == Kind::Final;
+    let is_final = row.question.kind().is_final();
     let says = div().child(words::asks(&row.question));
     let wants = words::wants(&row.question);
     div()

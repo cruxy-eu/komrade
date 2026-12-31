@@ -18,6 +18,14 @@ pub enum Shows {
 }
 
 impl Shows {
+    /// Whether no file is left out.
+    pub(crate) fn is_every_file(self) -> bool {
+        match self {
+            Self::New => false,
+            Self::All => true,
+        }
+    }
+
     /// The other one.
     pub(crate) fn toggled(self) -> Self {
         match self {
@@ -258,7 +266,7 @@ impl Narrowing {
 
     /// Whether the code goes to the first new file by itself once that is known.
     fn goes_by_itself(self) -> bool {
-        self.wanted == Shows::New && self.since_it_opened == SinceItOpened::Waiting
+        !self.wanted.is_every_file() && self.since_it_opened == SinceItOpened::Waiting
     }
 
     /// What is listed: the new files while I want those and some files are told apart from the others.
@@ -276,14 +284,14 @@ impl Narrowing {
         if goes_by_itself && !changes.is_empty() && changes.iter().all(is_known) {
             self.since_it_opened = SinceItOpened::Known;
         }
-        if self.shows(changes) == Shows::All {
+        if self.shows(changes).is_every_file() {
             return Goes::Nowhere;
         }
         if goes_by_itself {
             return Goes::ToTheFirstNew;
         }
         let i_did_something = self.since_it_opened == SinceItOpened::IDidSomething;
-        if my_file == MyFile::NotAmongTheNew || (was == Shows::All && i_did_something) {
+        if my_file == MyFile::NotAmongTheNew || (was.is_every_file() && i_did_something) {
             self.wanted = Shows::All;
         }
         Goes::Nowhere

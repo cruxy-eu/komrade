@@ -9,7 +9,7 @@ use super::{
     LoadedMailbox, LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer,
 };
 use crate::addresses::{AddressBook, AddressesError};
-use crate::contracts::{KeptReplies, KeptReply, MailChanges, MailOf, MoreReplies};
+use crate::contracts::{KeptReplies, KeptReply, MailChanges, MailOf, Origin};
 use crate::delivery::Given;
 use crate::mailbox::{Mailbox, Wakes};
 use crate::message::{Holder, Message, Writer};
@@ -495,8 +495,25 @@ fn replies_of_others(
     by: &Writer,
     kept: Option<KeptReplies>,
 ) -> Result<Vec<MessageId>, CheckError> {
-    let Some(kept) = kept.filter(|it| it.to == *by) else {
-        return Err(CheckError::NotSentByYou { message });
+    let not_sent = || CheckError::NotSentByYou {
+        message: message.clone(),
+    };
+    let kept = kept.ok_or_else(not_sent)?;
+    // Why nobody can reply to it any more.
+    let damage = match kept.origin {
+        Origin::Read { by: sender } if sender == *by => None,
+        Origin::Unreadable {
+            by: Some(sender),
+            reason,
+            ..
+        } if sender == *by => Some(reason),
+        // They may be the one who sent it, and are told of the damage as everybody in its safehouse is.
+        Origin::Unreadable {
+            by: None,
+            holders,
+            reason,
+        } if holders.contains(&Holder::from(by)) => return Err(CheckError::NotRead { reason }),
+        Origin::Read { .. } | Origin::Unreadable { .. } => return Err(not_sent()),
     };
     let theirs = Holder::from(by);
     let replies = kept.replies.into_iter().filter_map(|it| match it {
@@ -511,11 +528,9 @@ fn replies_of_others(
         }
     });
     let replies: Vec<_> = replies.collect();
-    match kept.more {
-        MoreReplies::NoneCan { reason } if replies.is_empty() => {
-            Err(CheckError::NotRead { reason })
-        }
-        MoreReplies::NoneCan { .. } | MoreReplies::MayCome => Ok(replies),
+    match damage {
+        Some(reason) if replies.is_empty() => Err(CheckError::NotRead { reason }),
+        Some(_) | None => Ok(replies),
     }
 }
 
