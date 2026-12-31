@@ -11,8 +11,8 @@ use std::time::Instant;
 use clap::Args;
 use komrade_archive_sqlite::{FormerFiles, OpenArchiveError};
 use komrade_daemon::{
-    AgentDirs, ClientIn, Control, CoreServer, MeshPairing, MeshPlace, RepoCodesFile, ServeOpts,
-    Service, ServiceKind, read_former_polling,
+    AgentDirs, ClientIn, Control, CoreServer, Lingering, MeshPairing, MeshPlace, RepoCodesFile,
+    ServeOpts, Service, ServiceKind, read_former_polling,
 };
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
@@ -114,7 +114,22 @@ pub fn daemon_install(args: DaemonArgs) -> Result<(), CmdError> {
     if cfg!(target_os = "macos") {
         println!("  log:        {}", service.log.display());
     }
+    if let Some(ends) = ends_with_my_login(manager.lingering()) {
+        println!("\n{ends}");
+    }
     Ok(())
+}
+
+/// What to know of a service that ends with the login of its user, and none when it goes on, or when that is not known.
+fn ends_with_my_login(lingering: Lingering) -> Option<&'static str> {
+    match lingering {
+        Lingering::Off => Some(
+            "Lingering is off for your user. So systemd ends the daemon after your last logout, together with the \
+             terminals that it opened,\nand starts it again only when you log in.\n\
+             To have them go on without you, switch it on: loginctl enable-linger",
+        ),
+        Lingering::On | Lingering::NotKnown => None,
+    }
 }
 
 /// Stop the daemon service and remove it.
@@ -510,6 +525,16 @@ mod tests {
     use std::process::{Child, Command, Stdio};
 
     use super::*;
+
+    #[test]
+    fn whoever_installs_the_daemon_hears_that_lingering_is_off_and_nothing_when_that_is_not_known()
+    {
+        let off = ends_with_my_login(Lingering::Off).unwrap();
+        assert!(off.contains("after your last logout"), "{off}");
+        assert!(off.ends_with(": loginctl enable-linger"), "{off}");
+        assert_eq!(ends_with_my_login(Lingering::On), None);
+        assert_eq!(ends_with_my_login(Lingering::NotKnown), None);
+    }
 
     #[test]
     fn whatever_a_stop_waits_for_it_is_over_before_launchd_kills_the_daemon() {

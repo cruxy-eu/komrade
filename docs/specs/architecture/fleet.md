@@ -40,6 +40,10 @@ There is one per machine and per user, so two users on one machine run two daemo
 Stopping, restarting or removing the service ends the daemon alone: the tmux server and its terminals go on, on Linux by `KillMode=process`.
 A stop has one end for all that it still waits for, 17 seconds after the daemon was told to: launchd kills a service that takes 20.
 
+On Linux, systemd ends the services of a user after the last logout, with the terminals that the daemon opened, and starts them at the next login.
+`loginctl enable-linger` keeps them running.
+komrade does not switch that on: when it is off, `komrade daemon install` says so, with this command, and when it cannot be known, it says nothing.
+
 | It listens on | For | Who may connect |
 |---|---|---|
 | A Unix socket, `daemon.sock` in the runtime directory, mode 0600 | The clients of its machine: HQ, the picker, the CLI, the menu bar item, and `komrade hook` in the sessions it runs. The whole [control plane](control-plane.md). | The user who owns the daemon. File permissions are the authentication, and a session adds [the token it was started with](agents.md#who-asks). |
