@@ -2,9 +2,9 @@
 
 use komrade_hq_start::fixtures::{self, Creating};
 use komrade_hq_start::{
-    BaseView, BesideView, ButtonView, Field, FirstSession, FormView, MenuOf, Model, NoAnswer,
-    Outcome, Places, ProjectPlace, Question, SessionsView, Setting, StartCommand, StartEvent,
-    StartInput, StartState, StartView, Symbol, Told, repeats,
+    BaseView, BesideView, ButtonView, Field, FirstSession, FoldersAre, FormView, MenuOf, Model,
+    NoAnswer, Outcome, Places, ProjectPlace, Question, SessionsView, Setting, StartCommand,
+    StartEvent, StartInput, StartState, StartView, Symbol, Told, repeats,
 };
 use komrade_kernel::{BranchName, FolderName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_review_api::ItemText;
@@ -1349,6 +1349,40 @@ fn searched_with(folders: &[&str]) -> Places {
     platform.unwrap().folders = folders.iter().map(|it| vec![folder(it)]).collect();
     places.searched = [project("platform")].into();
     places
+}
+
+#[test]
+fn the_folders_that_i_know_stay_when_the_daemon_says_the_projects_alone() {
+    let mut window = Window::in_0_19();
+    window
+        .start
+        .handle(StartInput::Command(StartCommand::Close));
+    let opened = window.start.handle(StartInput::Open {
+        project: Some(project("platform")),
+        folders: vec![folder("0.19")],
+    });
+    let question = opened.iter().find_map(|it| match it {
+        StartEvent::PlacesAsked { question, .. } => Some(*question),
+        _ => None,
+    });
+    let mut without = fixtures::places();
+    for project in &mut without.projects {
+        project.folders.clear();
+    }
+    without.folders = FoldersAre::NotSaid;
+    window.start.handle(StartInput::Places {
+        question: question.expect("it asks for the projects"),
+        answer: Ok(without),
+    });
+
+    window.look_for("");
+    let menu = window.form().menu.as_ref().expect("the list is open");
+    let folders = menu.lines.iter().map(|it| it.label.as_str());
+    let folders: Vec<_> = folders.filter(|it| it.contains('/')).collect();
+    assert_eq!(
+        folders,
+        ["platform/0.19", "platform/0.20", "platform/0.20/fixes"]
+    );
 }
 
 /// How long the dialog waits before it asks for the projects again, and the question it asks then.

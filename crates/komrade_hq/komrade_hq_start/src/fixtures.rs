@@ -12,7 +12,7 @@ use komrade_workspaces_api::{
     StartWorkspace, StartWorkspaceError,
 };
 
-use crate::places::{Places, ProjectPlace};
+use crate::places::{FoldersAre, Places, ProjectPlace};
 use crate::state::{NoAnswer, Outcome};
 
 /// What comes of creating a workspace without a daemon.
@@ -111,6 +111,7 @@ pub fn places() -> Places {
         .flatten()
         .collect(),
         searched: std::collections::BTreeSet::new(),
+        folders: FoldersAre::Said,
     }
 }
 

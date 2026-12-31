@@ -52,14 +52,29 @@ pub struct Places {
     pub projects: Vec<ProjectPlace>,
     /// Those of them whose directory is still searched: folders of them and repositories may be missing.
     pub searched: BTreeSet<ProjectName>,
+    pub folders: FoldersAre,
+}
+
+/// Whether the daemon said which folders the projects have.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FoldersAre {
+    #[default]
+    Said,
+    /// It said the projects alone.
+    NotSaid,
 }
 
 impl Places {
-    /// What the fleet and the workspaces say of the projects.
-    pub fn of(fleet: Directory, tree: &Tree) -> Self {
+    /// What the fleet and the workspaces say of the projects. Without a `tree` nobody said which folders there are.
+    pub fn of(fleet: Directory, tree: Option<&Tree>) -> Self {
+        let folders = match tree {
+            Some(_) => FoldersAre::Said,
+            None => FoldersAre::NotSaid,
+        };
+        let in_the_tree = tree.map_or(&[][..], |it| &it.projects);
         let folders_of = |name: &ProjectName| {
             let mut folders = BTreeSet::new();
-            if let Some(project) = tree.projects.iter().find(|it| it.name == *name) {
+            if let Some(project) = in_the_tree.iter().find(|it| it.name == *name) {
                 collect(&project.contents, &mut Vec::new(), &mut folders);
             }
             folders
@@ -72,12 +87,29 @@ impl Places {
             default_repositories: project.default_repositories,
         });
         let is_searched = |it: &&ProjectTree| it.status == ProjectStatus::Reading;
-        let searched = tree.projects.iter().filter(is_searched);
+        let searched = in_the_tree.iter().filter(is_searched);
         Self {
             factories: fleet.factories.into_iter().map(|it| it.name).collect(),
             projects: projects.collect(),
             searched: searched.map(|it| it.name.clone()).collect(),
+            folders,
         }
+    }
+
+    /// The same, with the folders as they were `before` when nobody said them now.
+    pub(crate) fn after(mut self, before: Option<&Self>) -> Self {
+        match (self.folders, before) {
+            (FoldersAre::NotSaid, Some(before)) => {
+                for project in &mut self.projects {
+                    if let Some(known) = before.project(&project.name) {
+                        project.folders.clone_from(&known.folders);
+                    }
+                }
+                self.searched.clone_from(&before.searched);
+            }
+            (FoldersAre::NotSaid, None) | (FoldersAre::Said, _) => {}
+        }
+        self
     }
 
     pub(crate) fn project(&self, name: &ProjectName) -> Option<&ProjectPlace> {
