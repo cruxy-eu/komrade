@@ -13,6 +13,11 @@ pub enum ServiceError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("failed to read {path}: {source}")]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("failed to remove {path}: {source}")]
     Remove {
         path: PathBuf,
@@ -301,6 +306,15 @@ impl ServiceManager {
                 let _ = Self::run("launchctl", &["bootout", &Self::launchd_target(uid, kind)]);
             }
             Self::Systemd { .. } => {
+                let unit =
+                    std::fs::read_to_string(&definition).map_err(|source| ServiceError::Read {
+                        path: definition.clone(),
+                        source,
+                    })?;
+                if let Some(unit) = Self::safe_to_stop(&unit, kind) {
+                    Self::write(&definition, &unit)?;
+                    Self::run("systemctl", &["--user", "daemon-reload"])?;
+                }
                 Self::run(
                     "systemctl",
                     &["--user", "disable", "--now", kind.systemd_unit()],
@@ -315,6 +329,18 @@ impl ServiceManager {
             Self::run("systemctl", &["--user", "daemon-reload"])?;
         }
         Ok(Some(definition))
+    }
+
+    /// `unit`, the definition of a service of `kind` that komrade wrote, as it has to be before the service is stopped.
+    /// None when it is so already.
+    ///
+    /// Up to 0.1.0 it did not say that the other processes of the service go on, and the tmux server may be one of them.
+    fn safe_to_stop(unit: &str, kind: ServiceKind) -> Option<String> {
+        let others = kind.systemd_other_processes();
+        if others.is_empty() || unit.contains("KillMode=") {
+            return None;
+        }
+        Some(unit.replacen("[Service]\n", &format!("[Service]\n{others}"), 1))
     }
 
     fn write_definition(&self, service: &Service) -> Result<PathBuf, ServiceError> {
@@ -634,6 +660,26 @@ WantedBy=default.target
         assert!(!ServiceManager::is_going_away(&command(
             "Bootstrap failed: 22: Invalid argument"
         )));
+    }
+
+    #[test]
+    fn a_service_of_an_older_komrade_takes_no_terminal_with_it_when_it_is_removed() {
+        let new = service().systemd_unit();
+        let older = new.replace("KillMode=process\nOOMPolicy=continue\n", "");
+        assert_ne!(older, new);
+
+        let stopped = ServiceManager::safe_to_stop(&older, ServiceKind::Daemon);
+        let stopped = stopped.expect("it ends the terminals as it is");
+        assert!(
+            stopped.contains("[Service]\nKillMode=process\n"),
+            "{stopped}"
+        );
+        let menu_bar = ServiceManager::safe_to_stop(&older, ServiceKind::MenuBar);
+        assert_eq!(menu_bar, None);
+        assert_eq!(
+            ServiceManager::safe_to_stop(&new, ServiceKind::Daemon),
+            None
+        );
     }
 
     #[test]
