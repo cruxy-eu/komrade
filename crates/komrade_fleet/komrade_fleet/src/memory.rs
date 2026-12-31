@@ -9,8 +9,8 @@ use std::time::Duration;
 use komrade_kernel::{MachineName, ProjectName, WorkspaceAddress};
 
 use crate::contracts::{
-    DirectoryStore, DirectoryStoreError, FleetStores, FoundClone, PollingStore, PollingStoreError,
-    ProjectDirs, ProjectDirsError, ProjectWorkspaces, ProjectWorkspacesError,
+    DirectoryStore, DirectoryStoreError, FleetStores, PollingStore, PollingStoreError, ProjectDirs,
+    ProjectDirsError, ProjectWorkspaces, ProjectWorkspacesError,
 };
 use crate::directory::FleetDirectory;
 use crate::health::{Activity, DaemonHealth, Health, PollingChange, PollingChoice};
@@ -185,28 +185,17 @@ impl FleetStores for MemoryFleetStores {
     }
 }
 
-/// Directories in memory: every one is there as soon as it is made, and holds the clones it is told of.
+/// Directories in memory: every one is there as soon as it is made.
 #[derive(Debug, Default)]
 pub struct MemoryProjectDirs {
-    clones: BTreeSet<FoundClone>,
     refused: Option<ProjectDir>,
 }
 
 impl MemoryProjectDirs {
-    /// Directories that hold `clones`, each below the directories its path is below.
-    pub fn holding(clones: impl IntoIterator<Item = FoundClone>) -> Self {
-        Self {
-            clones: clones.into_iter().collect(),
-            refused: None,
-        }
-    }
-
-    /// The same directories, of which `directory` cannot be made.
-    #[must_use]
-    pub fn refusing(self, directory: ProjectDir) -> Self {
+    /// Directories of which `directory` cannot be made.
+    pub fn refusing(directory: ProjectDir) -> Self {
         Self {
             refused: Some(directory),
-            ..self
         }
     }
 }
@@ -219,14 +208,6 @@ impl ProjectDirs for MemoryProjectDirs {
             });
         }
         Ok(directory.clone())
-    }
-
-    async fn clones_in(&self, directory: &ProjectDir) -> BTreeSet<FoundClone> {
-        self.clones
-            .iter()
-            .filter(|clone| directory.holds(&clone.path))
-            .cloned()
-            .collect()
     }
 }
 

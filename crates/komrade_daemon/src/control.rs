@@ -695,20 +695,17 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | QuestionsEvent::QuestionOver { .. },
         ) => {}
         FeatureEvent::Workspaces(event) => {
-            if let (WorkspacesEvent::TreeStated { tree, .. }, Some(fleet)) =
-                (&*event, mounted.fleet.get())
-            {
-                fleet.clones_stated(clones_in(tree));
-            }
-            // The rows are told also where no sessions are served.
-            if let (WorkspacesEvent::TreeStated { tree, .. }, Some(rows)) =
-                (&*event, mounted.rows.get())
-            {
-                rows.state(tree.clone());
-            }
-            if let (WorkspacesEvent::TreeStated { .. }, Some(mail)) = (&*event, mounted.mail.get())
-            {
-                mail.addresses_changed();
+            // These are told also where no sessions are served.
+            if let WorkspacesEvent::TreeStated { tree, .. } = &*event {
+                if let Some(fleet) = mounted.fleet.get() {
+                    fleet.clones_stated(clones_in(tree));
+                }
+                if let Some(rows) = mounted.rows.get() {
+                    rows.state(tree.clone());
+                }
+                if let Some(mail) = mounted.mail.get() {
+                    mail.addresses_changed();
+                }
             }
             let Some(sessions) = mounted.sessions.get() else {
                 return;
@@ -1766,7 +1763,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_fleet_hears_of_a_clone_that_came_since_it_searched() {
+    async fn the_fleet_hears_of_the_clones_in_its_projects() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let bus = MemoryBus::default();
@@ -1797,27 +1794,13 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(declared.repositories, []);
 
-        let by_hand = komrade_workspaces::Discovered {
-            worktree: komrade_workspaces::FoundWorktree {
-                path: declared.directory.unwrap().join("by-hand"),
-                origin: Some(format!("https://{WIDGETS}.git").parse().unwrap()),
-                branch: None,
-                kind: komrade_workspaces::WorktreeKind::Clone,
-            },
-            project: widgets.clone(),
-            proposed: None,
-        };
-        let project = komrade_workspaces::ProjectTree {
-            name: widgets,
-            status: komrade_workspaces::ProjectStatus::Ready,
-            contents: komrade_workspaces::Contents {
-                discovered: vec![by_hand],
-                ..Default::default()
-            },
+        let by_hand = komrade_workspaces::CloneInProject {
+            path: declared.directory.unwrap().join("by-hand"),
+            repository: WIDGETS.parse().unwrap(),
         };
         let stated = WorkspacesEvent::TreeStated {
             tree: komrade_workspaces::Tree {
-                projects: vec![project],
+                clones: BTreeMap::from([(widgets, [by_hand].into())]),
                 ..Default::default()
             },
             as_of: nine(),

@@ -990,7 +990,7 @@ Invariants:
 - It is bound once, and its binding never changes.
 - It is placed at its address once, and the moment of that never changes.
 - Its parent is in a project of the same factory, and it is not its parent's ancestor.
-- A branch of a repository belongs to one workspace of its project at most.
+- A branch of a repository belongs to one workspace of its project at most that is not archived.
 
 ### The layout of the panes
 
