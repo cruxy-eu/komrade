@@ -105,6 +105,7 @@ A session is named by its ID, and comes with the [address](../domains/workspaces
   An agent can leave its token out, and not whose child it is.
   The control server then takes the process at the other end of the socket, and asks `Proofs` whether an agent of a session is that process or one above it: such a request comes from that session.
   When that cannot be found out, the request is refused.
+  This holds for the operations of the feature, for its live stream, and for the streams and the bytes of its subjects.
   `ps` says which process is above which, and has ten seconds for that: after them it is not known, as when it fails.
   The [questions](../domains/questions.md) say so, because an agent would otherwise answer itself.
   Review says so too, because an agent would otherwise write [stamps](../domains/reviewing.md#stamps) for another one in my name.

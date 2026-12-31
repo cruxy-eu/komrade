@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use komrade_control_api::{AnyOperation, BYTES_PER_FRAME, ByteSubject, Feature, Token};
+use komrade_control_api::{Actor, AnyOperation, BYTES_PER_FRAME, ByteSubject, Feature, Token};
 use komrade_control_client::{
     ByteReader, ByteWriter, ControlClient, ControlClientConfiguration, Received, SubjectStreamError,
 };
 use komrade_control_server::{
     AttachError, Attached, ByteInput, ByteOutput, ByteSubjectServer, ControlPlane, ControlServer,
-    ControlServerConfiguration, MountSubjectError, Output, PingInterval,
+    ControlServerConfiguration, MountSubjectError, NotProven, Output, PingInterval, Proofs,
 };
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -265,12 +265,28 @@ struct Running {
     _directory: TempDir,
 }
 
+/// No agent runs whoever attaches: the feature is not mounted here, so the server asks.
+struct NoAgentAsks;
+
+impl Proofs for NoAgentAsks {
+    async fn prove(&self, _: Token) -> Result<Actor, NotProven> {
+        Err(NotProven::DoesNotHold {
+            reason: "this daemon gives out no tokens".to_owned(),
+        })
+    }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        Ok(None)
+    }
+}
+
 fn start(configuration: ControlServerConfiguration) -> Running {
     let directory = tempfile::tempdir().expect("a directory for the socket");
     let socket = directory.path().join("daemon.sock");
     let listener = UnixListener::bind(&socket).expect("a socket");
     let (attached, far_ends) = mpsc::unbounded_channel();
     let mut plane = ControlPlane::new(configuration);
+    plane.prove_with(NoAgentAsks);
     plane
         .mount_byte_subject(Pipes { attached })
         .expect("the pipes mount");

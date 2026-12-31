@@ -1,6 +1,6 @@
 //! The routes of the operations and of the live streams of every feature, and a server that serves them alone.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,24 +57,21 @@ impl Ending {
     }
 }
 
-/// What every request of one feature reaches.
+/// Who counts as me for one feature and for its subjects, and who can say whom an agent runs.
 #[derive(Clone)]
-struct Shared {
-    mounted: Arc<dyn Mounted>,
+struct Callers {
+    me_is: MeIs,
     proofs: Arc<dyn AnyProofs>,
-    request_limit: RequestSizeLimit,
-    stream: StreamContext,
-    ending: Ending,
 }
 
-impl Shared {
+impl Callers {
     /// Who asks, as the feature has it.
     async fn known(
         &self,
         actor: Actor,
         peer: Option<Extension<ConnectInfo<Peer>>>,
     ) -> Result<Actor, RequestError> {
-        match self.mounted.me_is() {
+        match self.me_is {
             MeIs::WhoeverShowsNoToken => Ok(actor),
             MeIs::NoAgent => {
                 let peer = peer.map(|Extension(ConnectInfo(peer))| peer);
@@ -84,10 +81,21 @@ impl Shared {
     }
 }
 
+/// What every request of one feature reaches.
+#[derive(Clone)]
+struct Shared {
+    mounted: Arc<dyn Mounted>,
+    callers: Callers,
+    request_limit: RequestSizeLimit,
+    stream: StreamContext,
+    ending: Ending,
+}
+
 /// What every request for the stream or the bytes of a subject of one kind reaches.
 #[derive(Clone)]
 struct SharedKind {
     mounted: Arc<dyn MountedKind>,
+    callers: Callers,
     stream: StreamContext,
 }
 
@@ -136,6 +144,15 @@ impl ControlPlane {
         };
         let mounted_features: Arc<BTreeSet<&'static str>> =
             Arc::new(features.keys().copied().collect());
+        let me_is: BTreeMap<&'static str, MeIs> = features
+            .iter()
+            .map(|(name, mounted)| (*name, mounted.me_is()))
+            .collect();
+        let callers_of = |feature: &'static str| Callers {
+            // A feature that is not mounted does not say, so the stricter one holds for its subjects.
+            me_is: me_is.get(feature).copied().unwrap_or(MeIs::NoAgent),
+            proofs: Arc::clone(&proofs),
+        };
         let unmounted = Router::new()
             .route(UNMOUNTED_OPERATIONS, post(not_mounted))
             .route(UNMOUNTED_STREAM, get(not_mounted))
@@ -152,7 +169,7 @@ impl ControlPlane {
             .fold(unmounted, |router, (name, mounted)| {
                 let shared = Shared {
                     mounted,
-                    proofs: Arc::clone(&proofs),
+                    callers: callers_of(name),
                     request_limit: configuration.request_limit,
                     stream: context.clone(),
                     ending: ending.clone(),
@@ -169,6 +186,7 @@ impl ControlPlane {
                 .fold(router, |router, ((feature, kind), mounted)| {
                     let shared = SharedKind {
                         mounted,
+                        callers: callers_of(feature),
                         stream: context.clone(),
                     };
                     let subject = Router::new()
@@ -184,6 +202,7 @@ impl ControlPlane {
             .fold(router, |router, ((feature, kind), mounted)| {
                 let shared = SharedKind {
                     mounted,
+                    callers: callers_of(feature),
                     stream: context.clone(),
                 };
                 let subject = Router::new()
@@ -305,7 +324,7 @@ async fn operation(
     peer: Option<Extension<ConnectInfo<Peer>>>,
     body: Body,
 ) -> Response {
-    let actor = match shared.known(actor, peer).await {
+    let actor = match shared.callers.known(actor, peer).await {
         Ok(actor) => actor,
         Err(error) => return refused(&error),
     };
@@ -341,7 +360,7 @@ async fn stream(
         Ok(upgrade) => upgrade,
         Err(rejection) => return rejection.into_response(),
     };
-    let actor = match shared.known(actor, peer).await {
+    let actor = match shared.callers.known(actor, peer).await {
         Ok(actor) => actor,
         Err(error) => return refused(&error),
     };
@@ -358,6 +377,7 @@ async fn stream(
 async fn subject_stream(
     State(shared): State<SharedKind>,
     Extension(actor): Extension<Actor>,
+    peer: Option<Extension<ConnectInfo<Peer>>>,
     RawQuery(query): RawQuery,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
@@ -365,38 +385,45 @@ async fn subject_stream(
         Ok(upgrade) => upgrade,
         Err(rejection) => return rejection.into_response(),
     };
-    open_subject(shared, &actor, query, upgrade)
+    open_subject(shared, actor, peer, query, upgrade).await
 }
 
 /// Opens the stream of the bytes of the subject that the query names, for one follower.
 async fn subject_bytes(
     State(shared): State<SharedKind>,
     Extension(actor): Extension<Actor>,
+    peer: Option<Extension<ConnectInfo<Peer>>>,
     RawQuery(query): RawQuery,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     match upgrade {
-        Ok(upgrade) => open_subject(
-            shared,
-            &actor,
-            query,
-            upgrade
+        Ok(upgrade) => {
+            let upgrade = upgrade
                 .max_message_size(BYTES_PER_FRAME)
-                .max_frame_size(BYTES_PER_FRAME),
-        ),
+                .max_frame_size(BYTES_PER_FRAME);
+            open_subject(shared, actor, peer, query, upgrade).await
+        }
         Err(rejection) => rejection.into_response(),
     }
 }
 
-/// Upgrades a request of `actor` to the stream of the subject that `query` names.
-fn open_subject(
+/// Upgrades a request of `actor` to the stream of the subject that `query` names. Who asks is found out as for the live
+/// stream of the feature.
+async fn open_subject(
     shared: SharedKind,
-    actor: &Actor,
+    actor: Actor,
+    peer: Option<Extension<ConnectInfo<Peer>>>,
     query: Option<String>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let SharedKind { mounted, stream } = shared;
-    match mounted.open(actor, query.as_deref().unwrap_or_default()) {
+    let actor = match shared.callers.known(actor, peer).await {
+        Ok(actor) => actor,
+        Err(error) => return refused(&error),
+    };
+    let SharedKind {
+        mounted, stream, ..
+    } = shared;
+    match mounted.open(&actor, query.as_deref().unwrap_or_default()) {
         Ok(opening) => upgrade.on_upgrade(move |socket| opening(socket, stream)),
         Err(error) => refused(&error),
     }
