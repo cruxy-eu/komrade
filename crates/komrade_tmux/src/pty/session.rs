@@ -236,6 +236,23 @@ fn parse_pane(said: &str) -> Option<Pane> {
     })
 }
 
+/// Whether tmux failed because it has no session that is called or numbered so: `set-option` says `no such session`, and
+/// `rename-session` says `can't find session`.
+fn says_no_session(error: &TmuxError) -> bool {
+    match error {
+        TmuxError::CommandError(said) => {
+            said.contains("no such session") || said.contains("can't find session")
+        }
+        TmuxError::NotAvailable
+        | TmuxError::InvalidWindowId(_)
+        | TmuxError::IoError(_)
+        | TmuxError::CommandFailed
+        | TmuxError::NoAnswer { .. }
+        | TmuxError::NotRead { .. }
+        | TmuxError::NotAsked => false,
+    }
+}
+
 /// Why a window was not changed, or may have been.
 fn not_changed(error: TmuxError) -> WindowError {
     match error.carried_out() {
@@ -445,6 +462,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
                     to: to.clone(),
                     reason: error.to_string(),
                 },
+                CarriedOut::No if says_no_session(&error) => RenameError::NotThere,
                 CarriedOut::No => RenameError::Failed(to.clone()),
             })?;
         Ok(())

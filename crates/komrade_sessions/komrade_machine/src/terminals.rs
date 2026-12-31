@@ -181,6 +181,7 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
         pty.rename(&pty_name(to), of.as_str())
             .map_err(|error| match &*error {
                 RenameError::NotKnown { reason, .. } => unclear(reason.clone()),
+                RenameError::NotThere => unclear(error.to_string()),
                 RenameError::Failed(_) => failed(error.to_string()),
             })
     }
@@ -207,21 +208,53 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
 #[cfg(test)]
 mod tests {
     use komrade_pty::MockPtyBackend;
+    use komrade_session::MemoryTerminals;
 
     use super::*;
 
-    #[tokio::test]
-    async fn a_terminal_that_went_since_it_was_listed_may_have_the_new_name() {
-        let backend = MockPtyBackend::default();
-        let terminals = PtyTerminals::new(Some(&backend));
+    /// How it ends to rename the terminal `claude` of `terminals` to `login`.
+    async fn to_login(terminals: &impl Terminals) -> RenameTerminalError {
         let [from, to] = ["claude", "login"].map(TerminalName::new);
         let id = SessionId::from("a1b2c3d4".to_owned());
+        terminals.rename(&id, &from, &to).await.unwrap_err()
+    }
 
-        let said = terminals.rename(&id, &from, &to).await.unwrap_err();
+    #[tokio::test]
+    async fn a_terminal_that_went_since_it_was_listed_may_have_the_new_name() {
+        let gone = MockPtyBackend::default();
+        let renamed = MockPtyBackend::default().with_alive("login");
+        let goes = MockPtyBackend::default().with_alive("claude");
+        goes.next_rename_is_too_late();
 
-        assert!(
-            matches!(said, RenameTerminalError::Unclear { .. }),
-            "{said}"
-        );
+        for said in [
+            to_login(&PtyTerminals::new(Some(&gone))).await,
+            to_login(&PtyTerminals::new(Some(&renamed))).await,
+            to_login(&PtyTerminals::new(Some(&goes))).await,
+            to_login(&MemoryTerminals::new()).await,
+            to_login(&MemoryTerminals::with_live([("login", "/work")])).await,
+        ] {
+            assert!(
+                matches!(said, RenameTerminalError::Unclear { .. }),
+                "{said}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_terminal_keeps_its_name_when_another_one_has_the_new_one() {
+        let both = [("claude", "/work"), ("login", "/work")];
+        let backend = MockPtyBackend::default()
+            .with_alive("claude")
+            .with_alive("login");
+
+        for said in [
+            to_login(&PtyTerminals::new(Some(&backend))).await,
+            to_login(&MemoryTerminals::with_live(both)).await,
+        ] {
+            assert!(
+                matches!(said, RenameTerminalError::NotRenamed { .. }),
+                "{said}"
+            );
+        }
     }
 }
