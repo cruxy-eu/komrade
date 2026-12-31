@@ -706,7 +706,11 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                     Some(message) => self.take(message),
                     None => is_open = false,
                 },
-                input = done(&mut self.working), if self.working.is_some() => self.handle(input),
+                input = done(&mut self.working), if self.working.is_some() => {
+                    // Before the mail goes on: many may have left while the disk stood still.
+                    self.let_go_of_who_left();
+                    self.handle(input);
+                }
                 addresses = done(&mut self.look.asking), if self.look.asking.is_some() => {
                     self.look_with(addresses);
                 }
@@ -772,6 +776,18 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
             self.look(None);
         }
     }
+    fn let_go_of_who_left(&mut self) {
+        let has_left = |waiting: &Waiting| match waiting {
+            Waiting::Reply(reply) => reply.is_closed(),
+            Waiting::Snapshots(_) => false,
+        };
+        let left = self.waiting.iter().filter(|(_, it)| has_left(it));
+        let left: Vec<_> = left.map(|(&ticket, _)| ticket).collect();
+        for ticket in left {
+            self.handle(Input::AskerLeft { ticket });
+        }
+    }
+
 
     fn ask(
         &mut self,
