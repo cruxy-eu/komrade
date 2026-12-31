@@ -274,7 +274,7 @@ pub enum StartTerminalError {
     NotStarted { name: TerminalName, reason: String },
     /// Nobody said in time how it went, so it may run.
     #[error("whether the terminal `{name}` started is not known: {reason}")]
-    NotKnown { name: TerminalName, reason: String },
+    Unclear { name: TerminalName, reason: String },
 }
 
 /// Why a terminal was not attached to.

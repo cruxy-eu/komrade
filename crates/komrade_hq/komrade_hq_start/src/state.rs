@@ -1817,6 +1817,8 @@ impl Dialog {
         self.problem = Some(problem);
         if let Some(proposed) = &mut self.proposed {
             proposed.go_to(proposed.at);
+            // What the forges would add may be the same item with a workspace of another name.
+            proposed.asked = AskForge::IfOn;
         }
     }
 

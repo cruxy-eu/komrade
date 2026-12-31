@@ -616,19 +616,48 @@ fn a_session_whose_terminal_may_have_started_stays_kept_and_says_that_it_is_not_
     saved(&mut sessions);
     let reason = || "tmux hangs".to_owned();
 
-    let result = Err(StartTerminalError::NotKnown {
+    let result = Err(StartTerminalError::Unclear {
         name: name("fix-login"),
         reason: reason(),
     });
     let ticket = TICKET;
     let outputs = sessions.handle(Input::Started { ticket, result }, now());
 
-    let not_known = StartSessionError::NotKnown {
+    let not_known = StartSessionError::StartUnclear {
         name: name("fix-login"),
         reason: reason(),
     };
     assert_eq!(outputs, [answer(Answer::Started(Err(not_known)))]);
     assert_eq!(sessions.records().len(), 1);
+}
+
+#[test]
+fn a_shell_and_a_terminal_that_is_started_again_may_have_started_too() {
+    let mut sessions = with_terminals(&[session("abc123", "fix-login")], &[]);
+    let mut unclear = |request, terminal: &str| {
+        ask(&mut sessions, request);
+        let result = Err(StartTerminalError::Unclear {
+            name: name(terminal),
+            reason: "tmux hangs".to_owned(),
+        });
+        let ticket = TICKET;
+        sessions.handle(Input::Started { ticket, result }, now())
+    };
+
+    let shell = unclear(open_shell("/work/new", &["new"], None), "new");
+    let again = unclear(open("abc123", Show::LastUsed), "fix-login");
+
+    let reason = || "tmux hangs".to_owned();
+    let of_shell = OpenShellError::StartUnclear {
+        name: name("new"),
+        reason: reason(),
+    };
+    let of_session = OpenSessionError::StartUnclear {
+        name: name("fix-login"),
+        reason: reason(),
+    };
+    assert_eq!(shell, [answer(Answer::ShellOpened(Err(of_shell)))]);
+    assert_eq!(again, [answer(Answer::Opened(Err(of_session)))]);
 }
 
 #[test]

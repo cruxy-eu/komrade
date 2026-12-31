@@ -1364,16 +1364,17 @@ In the target, HQ shows a session in a [tab](../domains/hq.md#the-tabs-of-a-work
 | `directory-unreachable` | The directory of the session cannot be looked at, and may be there still. |
 | `directory-unusable` | No shell starts there: the directory is no absolute path, or is not there. |
 | `not-started` | Its tmux session, or the shell, was not there and could not be started, or tmux could not say what runs. |
+| `not-known` | tmux did not say in time whether it started its tmux session, or the shell, so that may run. |
 | `started-not-kept` | Its tmux session was started again and runs, but the record of the session could not be kept, and nothing shows it. |
 | `not-shown` | The tmux session runs, but the client is not there, or no terminal shows tmux. |
 
 `start-terminal` takes the `id` of a session, starts its tmux session again when that is gone, and shows it to nobody.
 It is for a caller in a terminal without tmux, who attaches to it themselves.
 It answers the `session`, whose `terminal` says what to attach to, and the `outcome`: `"ran"` or `"started"`.
-It refuses with `unknown-session`, `directory-gone`, `directory-unreachable`, `not-started` and `started-not-kept`.
+It refuses with `unknown-session`, `directory-gone`, `directory-unreachable`, `not-started`, `not-known` and `started-not-kept`.
 
 `start-shell` does the same for my shell in a `directory`, and answers what tmux calls it as `terminal`, with the `outcome`.
-It refuses with `directory-unusable` and `not-started`.
+It refuses with `directory-unusable`, `not-started` and `not-known`.
 
 ```json
 { "operation": "start-shell", "directory": "/home/me/git/komrade/main" }

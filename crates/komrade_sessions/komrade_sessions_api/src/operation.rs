@@ -440,6 +440,9 @@ pub enum StartTerminalError {
     DirectoryUnreachable { directory: PathBuf, reason: String },
     #[error("the tmux session could not be started: {reason}")]
     NotStarted { reason: String },
+    /// tmux did not say in time whether it started, so it may run.
+    #[error("whether the tmux session started is not known: {reason}")]
+    NotKnown { reason: String },
     /// It was started again, and it runs; the session that names it could not be kept.
     #[error(
         "the tmux session `{terminal}` was started again, and the session could not be kept: {reason}"
@@ -459,6 +462,9 @@ pub enum StartShellError {
     /// It could not be started, or tmux could not say what runs.
     #[error("the shell did not start: {reason}")]
     NotStarted { reason: String },
+    /// tmux did not say in time whether it started, so it may run.
+    #[error("whether the shell started is not known: {reason}")]
+    NotKnown { reason: String },
 }
 
 /// Why a tmux session was not shown.
@@ -485,6 +491,9 @@ pub enum OpenTerminalError {
     /// The tmux session of the session was gone and could not be started again, a shell could not be started, or tmux could not say what runs.
     #[error("the tmux session could not be started: {reason}")]
     NotStarted { reason: String },
+    /// tmux did not say in time whether it started, so it may run.
+    #[error("whether the tmux session started is not known: {reason}")]
+    NotKnown { reason: String },
     /// It was started again, and it runs; the session that names it could not be kept, and it was not shown.
     #[error(
         "the tmux session `{terminal}` was started again, and the session could not be kept: {reason}"

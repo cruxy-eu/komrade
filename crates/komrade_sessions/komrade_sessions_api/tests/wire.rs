@@ -680,6 +680,12 @@ fn a_shell_is_named_by_its_directory_and_answered_by_what_tmux_calls_it() {
         unusable,
     );
     is_written_as(
+        StartShellError::NotKnown {
+            reason: "tmux hangs".to_owned(),
+        },
+        json!({ "error": "not-known", "reason": "tmux hangs" }),
+    );
+    is_written_as(
         StartShellError::NotStarted {
             reason: "no server".to_owned(),
         },
@@ -734,6 +740,12 @@ fn every_error_about_a_terminal_and_of_pruning_is_named_by_its_error_key() {
         gone.clone(),
     );
     is_written_as(
+        StartTerminalError::NotKnown {
+            reason: "tmux hangs".to_owned(),
+        },
+        json!({ "error": "not-known", "reason": "tmux hangs" }),
+    );
+    is_written_as(
         StartTerminalError::NotStarted { reason: reason() },
         json!({ "error": "not-started", "reason": "no server" }),
     );
@@ -757,6 +769,12 @@ fn every_error_about_a_terminal_and_of_pruning_is_named_by_its_error_key() {
             directory: "/gone".into(),
         },
         gone,
+    );
+    is_written_as(
+        OpenTerminalError::NotKnown {
+            reason: "tmux hangs".to_owned(),
+        },
+        json!({ "error": "not-known", "reason": "tmux hangs" }),
     );
     is_written_as(
         OpenTerminalError::NotStarted { reason: reason() },

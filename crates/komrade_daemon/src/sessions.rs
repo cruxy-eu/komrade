@@ -499,7 +499,7 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                         api::StartSessionError::DirectoryUnusable { directory, reason }
                     }
                     StartInDirectoryError::Refused {
-                        error: StartRefusal::NotKnown { reason, .. },
+                        error: StartRefusal::StartUnclear { reason, .. },
                     } => api::StartSessionError::NotKnown { reason },
                     other => not_started(other.to_string()),
                 })?;
@@ -1010,14 +1010,17 @@ where
                 .await
                 .map_err(|error| match error {
                     StartSessionError::Refused {
-                        error: StartRefusal::NotKnown { reason, .. },
+                        error: StartRefusal::StartUnclear { reason, .. },
                     } => api::StartSessionError::NotKnown {
                         reason: and_where(reason),
                     },
                     other => not_started(other.to_string()),
                 })?;
             let now = client.sessions_now().await;
-            let now = now.map_err(|error| not_started(error.reason))?;
+            // tmux started it, so it is not said to be missing.
+            let now = now.map_err(|error| api::StartSessionError::NotKnown {
+                reason: and_where(error.reason),
+            })?;
             let started = now.records().iter().find(|session| session.id == id);
             let started =
                 started.ok_or_else(|| not_started("it ended as it started".to_owned()))?;
@@ -1174,6 +1177,9 @@ where
                 OpenShellError::DirectoryUnusable { directory, reason } => {
                     api::StartShellError::DirectoryUnusable { directory, reason }
                 }
+                OpenShellError::Refused {
+                    error: ShellRefusal::StartUnclear { reason, .. },
+                } => api::StartShellError::NotKnown { reason },
                 other => not_started(other.to_string()),
             })?;
         Ok(api::StartedShell {
@@ -1648,6 +1654,7 @@ fn terminal_not_started(error: OpenSessionError) -> api::StartTerminalError {
                     reason,
                 }
             }
+            Refusal::StartUnclear { reason, .. } => api::StartTerminalError::NotKnown { reason },
             Refusal::NotRestarted { reason, .. }
             | Refusal::TerminalsNotListed { reason, .. }
             | Refusal::NotShown { reason, .. } => api::StartTerminalError::NotStarted { reason },
@@ -1754,6 +1761,9 @@ fn shell_not_shown(error: OpenShellError) -> api::OpenTerminalError {
         OpenShellError::Refused {
             error: ShellRefusal::NotShown { reason, .. },
         } => api::OpenTerminalError::NotShown { reason },
+        OpenShellError::Refused {
+            error: ShellRefusal::StartUnclear { reason, .. },
+        } => api::OpenTerminalError::NotKnown { reason },
         other => api::OpenTerminalError::NotStarted {
             reason: other.to_string(),
         },
@@ -1779,6 +1789,7 @@ fn session_not_shown(error: OpenSessionError) -> api::OpenTerminalError {
         api::StartTerminalError::NotStarted { reason } => {
             api::OpenTerminalError::NotStarted { reason }
         }
+        api::StartTerminalError::NotKnown { reason } => api::OpenTerminalError::NotKnown { reason },
         api::StartTerminalError::StartedNotKept { terminal, reason } => {
             api::OpenTerminalError::StartedNotKept { terminal, reason }
         }
@@ -3104,6 +3115,27 @@ pub(crate) mod tests {
             Err(api::OpenTerminalError::NotStarted { .. })
         ));
         assert!(shown(&sessions).is_empty());
+    }
+
+    #[tokio::test]
+    async fn what_tmux_does_not_answer_when_a_terminal_starts_again_or_a_shell_is_not_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let hangs = MockPtyBackend::new().with_start_not_known("tmux hangs");
+        let sessions = machine(&dir, hangs).await;
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+
+        let opened = sessions.open(by_id(SESSION)).await;
+        let started = sessions.start_terminal(SESSION.into()).await;
+        let shell = sessions.start_shell(elsewhere).await;
+
+        let reason = || "tmux hangs".to_owned();
+        let not_known = api::OpenTerminalError::NotKnown { reason: reason() };
+        assert_eq!(opened, Err(not_known));
+        let not_known = api::StartTerminalError::NotKnown { reason: reason() };
+        assert_eq!(started, Err(not_known));
+        let not_known = api::StartShellError::NotKnown { reason: reason() };
+        assert_eq!(shell, Err(not_known));
     }
 
     #[tokio::test]

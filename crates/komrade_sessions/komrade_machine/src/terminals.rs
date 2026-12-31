@@ -114,7 +114,7 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
             Runs::Command { command } => backend.spawn(command, &name, &start.directory),
         };
         started.map(drop).map_err(|error| match &*error {
-            SpawnError::NotKnown { reason, .. } => StartTerminalError::NotKnown {
+            SpawnError::NotKnown { reason, .. } => StartTerminalError::Unclear {
                 name: start.name.clone(),
                 reason: reason.clone(),
             },
