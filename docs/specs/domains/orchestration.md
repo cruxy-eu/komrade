@@ -38,7 +38,7 @@ A mission is an objective that groups tasks.
 | ID | A `MissionId`, from the hub. | `mis-3c1d9x7a…` |
 | Factory | The factory it belongs to. | `komrade` |
 | Objective | One line that says what is wanted, *assumed*: of 200 characters at most. | `Search in the inbox` |
-| Coordinator | The address that coordinates it. | `yuri`, `claude@komrade/hq-search`, `tom` |
+| Coordinator | Who coordinates it: me, or a session. *Assumed*: a session is kept by its ID, because its address changes with its name, and the address is only shown. | `yuri`, `claude@komrade/hq-search`, `tom` |
 | Workspace | Where its workers are shown: the coordinator's workspace, when it has one. | `komrade/hq-search` |
 | State | Open, or closed. | |
 | Tasks | Its [tasks](#task). | |
@@ -47,6 +47,7 @@ A mission is an objective that groups tasks.
   A `done` or an `escalation` about one of its dispatches is sent to its coordinator.
 - **A mission is closed by its coordinator, or by me.**
   A closed mission keeps its tasks as they were, and none of them is dispatched again.
+- *Assumed*: **only its coordinator and I add a task to it, or give one up.**
 - **A mission belongs to one factory.**
   This is proposed: see [a mission belongs to one factory](../open-questions.md#a-mission-belongs-to-one-factory).
   Its tasks may be in several projects of that factory.
@@ -74,6 +75,7 @@ A task is a brief with dependencies and a status.
   *Assumed*: it has 64 KiB at most.
   A worker gets the brief and nothing of the coordinator's context, so the brief says everything.
 - **Dependencies stay inside one mission, and have no cycle.**
+  *Assumed*: a task depends only on tasks that were in the mission before it, and that never changes.
 - **A task whose dependencies are all done is ready.**
   That is an event of orchestration, `TaskReady`, which a [Komrade's trigger](komrades.md#triggers) can wake on.
 - **A task that is done unblocks its dependents, whatever its report says.**
@@ -89,6 +91,8 @@ A task is a brief with dependencies and a status.
 | `done` | I approved each of its changes, or it reported done with no change. | Done |
 | `failed` | The breaker tripped, or its coordinator or I gave it up. | Failed |
 
+*Assumed*: a task can be given up while it is pending too, and what depends on it then waits until I open it again.
+
 ```mermaid
 stateDiagram-v2
   [*] --> pending: made with open dependencies
@@ -101,6 +105,7 @@ stateDiagram-v2
   working --> failed: the third attempt failed
   review --> done: I approve every change
   review --> working: I request changes
+  pending --> failed: given up
   ready --> failed: given up
   failed --> ready: I reopen it
   done --> [*]
