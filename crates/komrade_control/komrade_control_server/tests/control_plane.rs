@@ -1175,6 +1175,8 @@ mod followers {
         let mut stream = client.follow::<Notes>().await.expect("a stream");
         soon(stream.next()).await.expect("the snapshot");
 
+        // A paused clock goes on from one ping to the next, however busy the machine is.
+        tokio::time::pause();
         let next = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
         assert!(next.is_err(), "nothing changed, and the stream ended");
     }
