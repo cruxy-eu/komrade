@@ -461,6 +461,7 @@ What each does is in [the life of a workspace](workspaces.md#the-life-of-a-works
 - **"Keep it" is the answer I am on, each time that it asks.**
   So `⏎` alone never ends anything, and `esc` or a click beside the dialog keeps the workspace too.
 - **What would be lost is asked about once more**, with every path that the daemon named and what is there: files that are not committed, commits on no remote, another repository.
+  A worktree that was not found is said to be forgotten, and not to be lost.
   Nothing went by then, and no session ended.
   The first question cannot say it: only the daemon knows what a workspace holds, and says so when it is asked to end it.
   The question says at how many paths, and so does its answer: "Remove and lose all 12".

@@ -386,14 +386,27 @@ pub(crate) fn lost(holds: &[Held]) -> usize {
     holds.iter().filter(|it| it.goes == Goes::Lost).count()
 }
 
+/// Whether anything but the work of agents would be lost with `to_give_up`. What is only forgotten is not.
+pub(crate) fn loses_work(to_give_up: &ToGiveUp) -> bool {
+    lost(&held(to_give_up, Came::Before)) > 0
+}
+
 /// What the question says over `holds`: how many there are, and how many of them are new.
 pub(crate) fn loses(holds: &[Held]) -> Option<String> {
     let paths = count(holds.len(), "path", "paths");
     let new = holds.iter().filter(|it| it.came == Came::Since).count();
-    let what = match (lost(holds), holds.len()) {
-        (0, _) => "What stays",
-        (lost, all) if lost == all => "What would be lost",
-        (_, _) => "What would be lost, and what stays",
+    let is_any = |goes| holds.iter().any(|it| it.goes == goes);
+    // What stays is forgotten too.
+    let what = match (
+        is_any(Goes::Lost),
+        is_any(Goes::Stays),
+        is_any(Goes::Forgotten),
+    ) {
+        (true, false, false) => "What would be lost",
+        (true, true, false) => "What would be lost, and what stays",
+        (true, _, true) => "What would be lost, and what Komrade forgets",
+        (false, _, false) => "What stays",
+        (false, _, true) => "What Komrade forgets",
     };
     match (holds.len(), new) {
         (0, _) => None,
@@ -488,7 +501,10 @@ pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
         .map(|it| held(&it.path, format!("Cannot be read: {}", it.reason)));
     let not_found = not_found.iter().map(|it| {
         let what = format!("Was not found, and is forgotten: {}", it.reason);
-        held(&it.path, what)
+        Held {
+            goes: Goes::Forgotten,
+            ..held(&it.path, what)
+        }
     });
     let without_git = without_git.iter().map(|path| Held {
         goes: Goes::Stays,
@@ -524,10 +540,11 @@ pub(crate) fn holds_back(
     to_give_up: &ToGiveUp,
     unfinished: Option<WorkspaceEnd>,
 ) -> Toast {
-    let holds = match (to_give_up.loses_work(), to_give_up.working.is_empty()) {
+    let holds = match (loses_work(to_give_up), to_give_up.working.is_empty()) {
         (true, true) => "It holds work that would be lost",
         (true, false) => "It holds work that would be lost, and an agent works in it",
         (false, false) => "An agent works in it",
+        (false, true) if to_give_up.without_git.is_empty() => "A worktree in it was not found",
         (false, true) => "The .git of a worktree in it is gone",
     };
     let mut reason = format!("{holds}. Ask for it again to see more.");
