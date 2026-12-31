@@ -18,8 +18,8 @@ use komrade_hq_shell::{
     ToastTone,
 };
 use komrade_review_api::{
-    AddComment, ChangeFiles, CodeLines, Columns, DraftError, Given, NamedThread, Place, Says, Sits,
-    Span, StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, WrittenText,
+    AddComment, ChangeFiles, CodeLines, Columns, DraftError, Given, NamedThread, OnThePlace, Place,
+    Says, Sits, Span, StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, WrittenText,
 };
 
 use komrade_review_diff::{self as review, Anchor, FileSides, Patch, Sided};
@@ -296,6 +296,7 @@ fn thread(number: u32, kind: StampKind, place: Place, stands: Stands) -> ThreadN
             words: None,
             suggestion: None,
         },
+        saw: OnThePlace::Nothing,
     });
     let wrote = desk.write(add, Timestamp::UNIX_EPOCH).expect("it is added");
     let komrade_hq_change::Wrote::Changed(changed) = wrote else {

@@ -914,11 +914,8 @@ fn main(tile: &Tile<'_>, said: &Sessions) -> OpenWorkspace {
     }
 }
 
-/// The row of the open tile, the one of a repository, that names `change`.
-pub(crate) fn repository_of_the_open_tile(
-    inbox: &InboxState,
-    change: &ChangeRef,
-) -> Option<String> {
+/// The tile that is selected, at whichever of its repositories.
+pub(crate) fn open_tile(inbox: &InboxState) -> Option<Tile<'_>> {
     let selected = inbox.selected()?;
     let mut items = inbox
         .apart()
@@ -926,10 +923,18 @@ pub(crate) fn repository_of_the_open_tile(
         .groups
         .iter()
         .flat_map(|group| &group.rows);
-    let tile = items.find_map(|item| {
+    items.find_map(|item| {
         let mut tiles = tiles::of_item(item).into_iter();
         tiles.find(|tile| tile.opened(selected).is_some())
-    })?;
+    })
+}
+
+/// The row of the open tile, the one of a repository, that names `change`.
+pub(crate) fn repository_of_the_open_tile(
+    inbox: &InboxState,
+    change: &ChangeRef,
+) -> Option<String> {
+    let tile = open_tile(inbox)?;
     let mut opens = tile.opens().iter();
     let row = opens.find(|row| row.change_ref().as_ref() == Some(change))?;
     Some(row.id.clone())

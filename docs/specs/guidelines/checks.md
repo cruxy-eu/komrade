@@ -33,6 +33,7 @@ The error checks hold every crate but those written before [the error rules](err
 `cargo xtask` holds those as two lists that only shrink: the crates that use `exn`, and the older crates that break the rules without it.
 A crate that depends on `exn` and is not on the first list fails, and so does a name on either list that is no crate, a crate on the first list that no longer builds with `exn`, and a crate on the second that breaks none of the rules.
 
+`boundaries` knows one crate that [puts operations of several features together](../architecture/crates.md#principles), `komrade_start_api`: it may name the `_api` of each, and no feature may name it.
 `boundaries` lets off one dependency, of `komrade_machine` on `komrade_workspaces`, until [step D6](../plan.md#d6-the-old-factory-leaves).
 It lets off `komrade_sessions_server` too, which does not name `komrade_session` until it owns the core of [the sessions](../architecture/crates/sessions.md).
 Its lists only shrink as well: what is on them and gone fails.

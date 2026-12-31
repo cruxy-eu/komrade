@@ -47,7 +47,9 @@ Review works that out for the local head and for the pushed head, each by itself
 - **Seeing a change never takes the read mark back.**
   The screen can have an earlier head than the one I read up to, as when the new one could not be fetched.
   So that `mark-read` says that the mark only goes forward, and review asks its clone which of the two is later.
-  When git cannot tell, as after a rebase, the mark goes to a head that the change has now, and not to one from before.
+  When neither is, as after a rebase, the mark goes to a head that the change has now, and not to one from before.
+  So it does when the clone lacks one of the two, unless the mark is at another head that the change has now.
+  When the clone cannot be read, the mark stays, and review asks again the next time that I open the change.
 - **An undo takes the read mark back only from where it left it.**
   Its `mark-read` or `mark-unread` names that commit, and review leaves a mark that is at another one by then.
 - **I can mark a change unread again.**
@@ -62,6 +64,7 @@ Review works that out for the local head and for the pushed head, each by itself
   Review asks its clones for a head that moved: at once when the change is followed, and [ahead](#content) for the unread ones.
   A local head is fetched from the git directory of my clone, with no network.
   When the clone has the head, review says `HeadFetched`, and counts.
+  A head with no base is not fetched: it is counted when I read it, and that count is kept too.
 - **The inbox shows one state for each item.**
   Whoever follows the inbox says which head counts, and each item says `read` or `unread` for that head, with the count when it is known: see [read state](changes.md#read-state).
   An item names no head.

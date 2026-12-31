@@ -39,10 +39,21 @@ impl SqliteMailStore {
         Self { database }
     }
 
+    async fn read<T: Send + 'static>(
+        &self,
+        work: impl AsyncFnOnce(&mut Connection) -> Result<T, MailStoreError> + Send + 'static,
+    ) -> Result<T, MailStoreError> {
+        self.database.read(work).await.map_err(failed)?
+    }
+
     /// The messages that `after` selects with `value`, in the order in which they were kept.
-    async fn rows(&self, after: &str, value: &str) -> Result<Vec<FoundRow>, MailStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        rows(&connection, after, vec![value.to_owned()]).await
+    async fn rows(
+        &self,
+        after: &'static str,
+        value: String,
+    ) -> Result<Vec<FoundRow>, MailStoreError> {
+        self.read(async move |connection| rows(connection, after, vec![value]).await)
+            .await
     }
 }
 
@@ -239,12 +250,12 @@ async fn book_of(connection: &Connection) -> Result<Option<MailBook>, MailStoreE
 
 impl MailStore for SqliteMailStore {
     async fn book(&self) -> Result<Option<MailBook>, MailStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        book_of(&connection).await
+        self.read(async |connection| book_of(connection).await)
+            .await
     }
 
     async fn message(&self, id: &MessageId) -> Result<Option<Message>, MailStoreError> {
-        let rows = self.rows("id = ?1", &id.to_string()).await?;
+        let rows = self.rows("id = ?1", id.to_string()).await?;
         rows.first().map(FoundRow::read).transpose()
     }
 
@@ -253,7 +264,7 @@ impl MailStore for SqliteMailStore {
         id: &MessageId,
         reader: &Reader,
     ) -> Result<Option<SafehouseId>, MailStoreError> {
-        let rows = self.rows("id = ?1", &id.to_string()).await?;
+        let rows = self.rows("id = ?1", id.to_string()).await?;
         let Some(row) = rows.first().filter(|row| reader.sees_mail_of(&row.ends)) else {
             return Ok(None);
         };
@@ -270,7 +281,7 @@ impl MailStore for SqliteMailStore {
         reader: &Reader,
     ) -> Result<Option<Safehouse>, MailStoreError> {
         let id = id.to_string();
-        let rows = self.rows("safehouse = ?1", &id).await?;
+        let rows = self.rows("safehouse = ?1", id.clone()).await?;
         if !rows.iter().any(|row| reader.sees_mail_of(&row.ends)) {
             return Ok(None);
         }
@@ -282,75 +293,81 @@ impl MailStore for SqliteMailStore {
         by: &Writer,
         request: &RequestId,
     ) -> Result<Option<Message>, MailStoreError> {
-        let connection = self.database.connect().map_err(unavailable)?;
         let writer = kept_message::write_holder(&Holder::from(by));
         let values = vec![writer, request.to_string()];
-        let rows = rows(&connection, "writer = ?1 AND request = ?2", values).await;
+        let sent = async move |connection: &mut Connection| {
+            rows(connection, "writer = ?1 AND request = ?2", values).await
+        };
+        let rows = self.database.read(sent).await.map_err(unavailable)?;
         // A message that is found and cannot be read was sent. Of a file that is damaged nobody knows.
         let rows = rows.map_err(unavailable)?;
         rows.first().map(FoundRow::read).transpose()
     }
 
     async fn mailbox(&self, holder: &Holder) -> Result<Mailbox, MailStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query(
-                "SELECT mailbox FROM mailboxes WHERE holder = ?1",
-                [kept_message::write_holder(holder)],
-            )
-            .await
-            .map_err(failed)?;
-        let Some(row) = rows.next().await.map_err(failed)? else {
-            return Ok(Mailbox::empty(holder.clone()));
-        };
-        let what = || format!("the mailbox of {holder}");
-        let mailbox = text(&row, 0)?.ok_or_else(|| unreadable(what(), NO_TEXT))?;
-        kept_mailbox::read(holder.clone(), &mailbox).map_err(|error| unreadable(what(), error))
+        let holder = holder.clone();
+        self.read(async move |connection| {
+            let mut rows = connection
+                .query(
+                    "SELECT mailbox FROM mailboxes WHERE holder = ?1",
+                    [kept_message::write_holder(&holder)],
+                )
+                .await
+                .map_err(failed)?;
+            let Some(row) = rows.next().await.map_err(failed)? else {
+                return Ok(Mailbox::empty(holder));
+            };
+            let what = || format!("the mailbox of {holder}");
+            let mailbox = text(&row, 0)?.ok_or_else(|| unreadable(what(), NO_TEXT))?;
+            kept_mailbox::read(holder.clone(), &mailbox).map_err(|error| unreadable(what(), error))
+        })
+        .await
     }
 
     async fn holders_at(&self, address: &Address) -> Result<BTreeSet<Holder>, MailStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut holders = BTreeSet::new();
-        for (who, called) in [("writer", "sender"), ("holder", "recipient")] {
-            let query = format!("SELECT DISTINCT {who} FROM mail_messages WHERE {called} = ?1");
-            let rows = connection.query(&query, [address.to_string()]).await;
-            let mut rows = rows.map_err(failed)?;
-            while let Some(row) = rows.next().await.map_err(failed)? {
-                let who = text(&row, 0)?;
-                let Some(holder) = who.and_then(|it| kept_message::read_holder(&it)) else {
-                    tracing::warn!("somebody that this build does not know had mail at an address");
-                    continue;
-                };
-                holders.insert(holder);
+        let address = address.to_string();
+        self.read(async move |connection| {
+            let mut holders = BTreeSet::new();
+            for (who, called) in [("writer", "sender"), ("holder", "recipient")] {
+                let query = format!("SELECT DISTINCT {who} FROM mail_messages WHERE {called} = ?1");
+                let rows = connection.query(&query, [address.clone()]).await;
+                let mut rows = rows.map_err(failed)?;
+                while let Some(row) = rows.next().await.map_err(failed)? {
+                    let who = text(&row, 0)?;
+                    let Some(holder) = who.and_then(|it| kept_message::read_holder(&it)) else {
+                        tracing::warn!(
+                            "somebody that this build does not know had mail at an address"
+                        );
+                        continue;
+                    };
+                    holders.insert(holder);
+                }
             }
-        }
-        Ok(holders)
+            Ok(holders)
+        })
+        .await
     }
 
     async fn list(&self, filter: &ListFilter) -> Result<Vec<InList>, MailStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut listed = Vec::new();
-        for spans in safehouses_of(&connection, &filter.of).await? {
-            if listed.len() >= filter.most {
-                break;
-            }
-            let Ok(id) = spans.id.parse::<SafehouseId>() else {
-                tracing::warn!("a safehouse whose ID is none is left out of a list");
-                continue;
-            };
-            if !filter.among.holds(&id) {
-                continue;
-            }
-            listed.push(match kept_safehouse(&connection, &id, &spans, filter.last).await {
-                Ok(safehouse) => InList::Safehouse(Box::new(safehouse)),
-                Err(error @ MailStoreError::Unreadable { .. }) => {
-                    tracing::warn!(safehouse = %id, %error, "a safehouse in a list cannot be read");
-                    InList::Unreadable { id }
+        let filter = filter.clone();
+        self.read(async move |connection| {
+            let mut listed = Vec::new();
+            for spans in safehouses_of(connection, &filter.of).await? {
+                if listed.len() >= filter.most {
+                    break;
                 }
-                Err(error @ MailStoreError::Unavailable { .. }) => return Err(error),
-            });
-        }
-        Ok(listed)
+                let Ok(id) = spans.id.parse::<SafehouseId>() else {
+                    tracing::warn!("a safehouse whose ID is none is left out of a list");
+                    continue;
+                };
+                if !filter.among.holds(&id) {
+                    continue;
+                }
+                listed.push(in_list(connection, id, &spans, filter.last).await?);
+            }
+            Ok(listed)
+        })
+        .await
     }
 
     async fn page(
@@ -359,37 +376,42 @@ impl MailStore for SqliteMailStore {
         since: Since,
         most: usize,
     ) -> Result<ScopePage, MailStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
         let held = Held::by(scope);
-        let newest = held.position_before(&connection, 0).await?;
-        // What is kept from here on is in no statement below, so all of them speak of the same messages.
-        let last = newest.unwrap_or(0);
-        let after = match since {
-            Since::After(after) => i64::try_from(after).unwrap_or(i64::MAX),
-            Since::Last(count) => held.position_before(&connection, count).await?.unwrap_or(0),
-        };
-        let messages = held.messages(&connection, after, last, most).await?;
-        let following = held.count(&connection, after, last).await?;
-        Ok(ScopePage {
-            after: position(after)?,
-            left: following.saturating_sub(messages.len()),
-            messages,
-            newest: newest.map(position).transpose()?,
+        self.read(async move |connection| {
+            let newest = held.position_before(connection, 0).await?;
+            // What is kept from here on is in no statement below, so all of them speak of the same messages.
+            let last = newest.unwrap_or(0);
+            let after = match since {
+                Since::After(after) => i64::try_from(after).unwrap_or(i64::MAX),
+                Since::Last(count) => held.position_before(connection, count).await?.unwrap_or(0),
+            };
+            let messages = held.messages(connection, after, last, most).await?;
+            let following = held.count(connection, after, last).await?;
+            Ok(ScopePage {
+                after: position(after)?,
+                left: following.saturating_sub(messages.len()),
+                messages,
+                newest: newest.map(position).transpose()?,
+            })
         })
+        .await
     }
 
     async fn save(&self, changes: &MailChanges) -> Result<(), MailStoreError> {
-        let mut connection = self.database.connect_to_write().await.map_err(failed)?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .await
-            .map_err(failed)?;
-        let kept = keep(&transaction, changes).await;
-        let ended = match kept {
-            Ok(()) => transaction.commit().await,
-            Err(_) => transaction.rollback().await,
+        let changes = changes.clone();
+        let save = async move |connection: &mut Connection| {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await
+                .map_err(failed)?;
+            let kept = keep(&transaction, &changes).await;
+            let ended = match kept {
+                Ok(()) => transaction.commit().await,
+                Err(_) => transaction.rollback().await,
+            };
+            kept.and(ended.map_err(failed))
         };
-        kept.and(ended.map_err(failed))
+        self.database.write(save).await.map_err(failed)?
     }
 }
 
@@ -493,6 +515,23 @@ impl Held {
             });
         }
         Ok(messages)
+    }
+}
+
+/// The safehouse `id` as a list has it, also when it is damaged.
+async fn in_list(
+    connection: &Connection,
+    id: SafehouseId,
+    spans: &Spans,
+    last: LastOf,
+) -> Result<InList, MailStoreError> {
+    match kept_safehouse(connection, &id, spans, last).await {
+        Ok(safehouse) => Ok(InList::Safehouse(Box::new(safehouse))),
+        Err(error @ MailStoreError::Unreadable { .. }) => {
+            tracing::warn!(safehouse = %id, %error, "a safehouse in a list cannot be read");
+            Ok(InList::Unreadable { id })
+        }
+        Err(error @ MailStoreError::Unavailable { .. }) => Err(error),
     }
 }
 
@@ -781,6 +820,7 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
 
     fn note(number: u64) -> MailChanges {
         let id: MessageId = format!("msg-7f3a9c-{number}").parse().unwrap();
@@ -833,6 +873,60 @@ mod tests {
         let id = "msg-7f3a9c-1".parse().unwrap();
         let message = again.mail().message(&id).await.expect("read");
         assert_eq!(message, note(1).sent.map(|it| it.message));
+    }
+
+    #[tokio::test]
+    async fn no_read_and_no_save_holds_up_the_thread_that_waits_for_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("it opens");
+        let store = archive.mail();
+        let database = &store.database;
+        let NewMessage { book, message } = note(1).sent.expect("a message");
+        let me = Holder::Me;
+        let filter = ListFilter {
+            of: ListOf::Scope(Scope::Everything),
+            among: Among::All,
+            most: 1,
+            last: LastOf::LeftOut,
+        };
+
+        while_the_disk_stands_still(database, store.save(&note(1)))
+            .await
+            .expect("kept");
+        let kept = while_the_disk_stands_still(database, store.book()).await;
+        assert_eq!(kept, Ok(Some(book)));
+        let read = while_the_disk_stands_still(database, store.message(&message.id)).await;
+        assert_eq!(read, Ok(Some(message.clone())));
+        let of = while_the_disk_stands_still(
+            database,
+            store.safehouse_of(&message.id, &Reader::Everything),
+        )
+        .await;
+        assert_eq!(of, Ok(Some(message.safehouse.clone())));
+        let safehouse = while_the_disk_stands_still(
+            database,
+            store.safehouse(&message.safehouse, &Reader::Everything),
+        )
+        .await;
+        assert!(safehouse.is_ok_and(|it| it.is_some()));
+        let sent =
+            while_the_disk_stands_still(database, store.sent_with(&message.by, &message.request))
+                .await;
+        assert_eq!(sent, Ok(Some(message.clone())));
+        let mailbox = while_the_disk_stands_still(database, store.mailbox(&me)).await;
+        assert_eq!(mailbox, Ok(Mailbox::empty(me.clone())));
+        let holders = while_the_disk_stands_still(database, store.holders_at(&message.to)).await;
+        assert_eq!(holders, Ok([me].into()));
+        let listed = while_the_disk_stands_still(database, store.list(&filter)).await;
+        assert_eq!(listed.map(|it| it.len()), Ok(1));
+        let page = while_the_disk_stands_still(
+            database,
+            store.page(&Scope::Everything, Since::Last(1), 1),
+        )
+        .await;
+        assert_eq!(page.map(|it| it.messages.len()), Ok(1));
     }
 
     #[tokio::test]

@@ -221,7 +221,11 @@ impl Stamping {
         };
         let threads = self.heard.get(&at.change).map(Heard::latest);
         let standing = threads.map(|it| Standing::at(it, &at.path, &at.place));
-        let were = match (self.drafting.words_at(&at), standing) {
+        let comment = match standing {
+            Some(Standing::NotSent(it)) => Some(it.thread.comment.number),
+            Some(Standing::Nothing | Standing::OnItsWay | Standing::Sent(_)) | None => None,
+        };
+        let were = match (self.drafting.words_at(&at, comment), standing) {
             (Some(words), _) => words.cloned(),
             (None, Some(Standing::OnItsWay)) => return Some(self.is_on_its_way(&at.path, None)),
             (None, Some(Standing::NotSent(it))) => {
@@ -274,9 +278,13 @@ impl Stamping {
         if words == writing.were.as_str().trim() {
             return;
         }
+        let were = writing.were.clone();
         let does = match words.is_empty() {
-            true => Does::SayNothing,
-            false => Does::Say(WrittenText::new(words)),
+            true => Does::SayNothing { were },
+            false => Does::Say {
+                words: WrittenText::new(words),
+                were,
+            },
         };
         self.drafting.push(match writing.about {
             About::Code { at, .. } => Intent::At { at, does },
@@ -454,10 +462,9 @@ impl Stamping {
     /// own, so nothing that is said later takes their place.
     fn about(&mut self, does: Option<&Does>) -> ToastSubject {
         match does {
-            Some(Does::Say(_)) => self.about_my_words(),
-            Some(Does::Stamp(_) | Does::SayNothing | Does::TakeOff | Does::AskAgain) | None => {
-                about_the_stamps()
-            }
+            Some(Does::Say { .. }) => self.about_my_words(),
+            Some(Does::Stamp(_) | Does::SayNothing { .. } | Does::TakeOff | Does::AskAgain)
+            | None => about_the_stamps(),
         }
     }
 
@@ -533,11 +540,17 @@ impl Stamping {
                         // Those of the other one went with what is not there any more.
                         let not_there = match &why {
                             NotWritten::Refused(
-                                DraftError::UnknownChange { .. } | DraftError::NoSuchComment { .. },
+                                DraftError::UnknownChange { .. }
+                                | DraftError::NoSuchComment { .. }
+                                | DraftError::SaysAnother { .. },
                             ) => other.words(),
                             NotWritten::Refused(_) | NotWritten::NotAnswered { .. } => None,
                         };
-                        let mine = asks.words().or(not_there);
+                        let mine = match goes {
+                            // What I wrote last, and not what stood there before it.
+                            Goes::Back => not_there.or(asks.words()),
+                            Goes::Again => asks.words().or(not_there),
+                        };
                         self.not_gone(goes, reason, mine)
                     }
                 }];
@@ -750,9 +763,14 @@ impl Stamping {
         }
     }
 
-    /// Whether I am on my way to something on the code.
-    pub(crate) fn wants_to_show(&self) -> bool {
-        self.shows.is_some()
+    /// Whether what I want to see is on one of `changes`.
+    pub(crate) fn wants_to_see_one_of(&self, changes: &[ChangeRef]) -> bool {
+        self.shows.as_ref().is_some_and(|it| changes.contains(it))
+    }
+
+    /// `change` is not listed, so what I wanted to see on it stays closed, also when it is listed again.
+    pub(crate) fn cannot_see(&mut self, change: &ChangeRef) {
+        self.shows.take_if(|it| it == change);
     }
 
     /// I did something else.
@@ -987,8 +1005,8 @@ fn is_no_place(why: NoPlace) -> ChangeEvent {
 /// The button that copies the words that `does` was to keep.
 fn copies_my_words(does: &Does) -> Option<ToastButton> {
     match does {
-        Does::Say(words) => Some(copies(words)),
-        Does::Stamp(_) | Does::SayNothing | Does::TakeOff | Does::AskAgain => None,
+        Does::Say { words, .. } => Some(copies(words)),
+        Does::Stamp(_) | Does::SayNothing { .. } | Does::TakeOff | Does::AskAgain => None,
     }
 }
 

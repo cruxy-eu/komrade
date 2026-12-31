@@ -421,6 +421,7 @@ For a session, what the recipient is doing decides how and when.
   That the mail was printed is said last, once the report is done, and the daemon has 200 ms again to hear it: Claude Code throws away what a hook that takes too long has printed.
   So the end of a turn takes 400 ms on a daemon that never answers, with the write to disk.
   Reading the event and writing the report to disk have a second in all, so on a disk that hangs an agent waits that long at each batch of its tools.
+  What an agent asks in a dialog is written next to that report, and neither waits for the other.
 - **Two things go wrong on a machine that is that slow, and are known.**
   A disk that takes some 800 ms for the report leaves no time to say that the mail was printed, so it comes a second time, or to tell the daemon that the agent is done.
   When the hook at the end of a turn takes some 1.8 seconds to start, Claude Code, which counts from before that, throws away what it prints: the agent stops, and counts as working until my next prompt.
@@ -465,6 +466,7 @@ For a session, what the recipient is doing decides how and when.
   Claude Code did not begin the turn, as at its limit, or a turn failed, also the first one, after which no waiter begins.
   Whatever I write to it begins a turn, and its mail comes with that.
   Nothing of this is kept: a daemon that starts waits those 35 seconds for the waiters to ask, and knows it then.
+  It waits them once more after the machine slept, as nobody could ask meanwhile.
 - **The shell of the hook decides that there is a reason to wake**: a text of a komrade that ended well.
   Claude Code wakes for the exit code 2, which is also what a komrade says that does not know its arguments, and each turn would then begin the next one.
 - **An agent that ran before its komrade had the waiter has none** until it is started again, because Claude Code reads its hooks at the start.

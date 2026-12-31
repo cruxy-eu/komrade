@@ -288,9 +288,9 @@ impl Workspace {
         }
     }
 
-    /// It got its place `at` that moment.
+    /// It got its place `at` that moment. One that has a moment keeps it: it tells the workspace from the next one there.
     pub(crate) fn place(&mut self, at: DateTime<Utc>) {
-        self.parts.placed_at = Some(at);
+        self.parts.placed_at.get_or_insert(at);
     }
 
     /// `joins` is a repository of it from now on, and its worktree is being made.
@@ -307,17 +307,26 @@ impl Workspace {
         Ok(())
     }
 
-    /// The worktree of `repository`, which was joining, was not made, and nothing of it is left.
+    /// The worktree of `repository`, which was joining, was not made, and nothing of it is left. Nothing changes when it
+    /// is not joining: then it has a worktree, or its workspace is ending.
     pub(crate) fn leave_out(&mut self, repository: &Repository) {
-        self.parts.unfinished = None;
-        self.parts
-            .repositories
-            .retain(|it| it.repository != *repository);
+        let joins = Unfinished::Adding {
+            repository: repository.clone(),
+        };
+        if self.parts.unfinished == Some(joins) {
+            self.parts.unfinished = None;
+            self.parts
+                .repositories
+                .retain(|it| it.repository != *repository);
+        }
     }
 
-    /// Every worktree that was being made is there.
+    /// Every worktree that was being made is there. One that is ending still ends.
     pub(crate) fn worktrees_made(&mut self) {
-        self.parts.unfinished = None;
+        match self.parts.unfinished {
+            Some(Unfinished::Making | Unfinished::Adding { .. }) => self.parts.unfinished = None,
+            Some(Unfinished::Ending { .. }) | None => {}
+        }
     }
 
     pub(crate) fn rename(&mut self, title: WorkspaceTitle) {
@@ -372,12 +381,21 @@ impl Workspace {
         self
     }
 
-    /// The same, which goes or stays as `other` does. It may have another title by now.
-    pub(crate) fn ending_as(mut self, other: &Self) -> Self {
-        self.parts.metadata = other.parts.metadata.clone();
-        self.parts.archived_at = other.parts.archived_at;
-        self.parts.unfinished = other.parts.unfinished.clone();
-        self
+    /// The same, whose end stands again where it stood `before`. What else changed since stays, such as its title. Nothing
+    /// changes when `before` is of another workspace, also when that one had this address.
+    pub(crate) fn with_end_of(self, before: &Self) -> Self {
+        let this = (&self.parts.address, self.parts.placed_at);
+        if this != (&before.parts.address, before.parts.placed_at) {
+            return self;
+        }
+        Self {
+            parts: WorkspaceParts {
+                metadata: before.parts.metadata.clone(),
+                archived_at: before.parts.archived_at,
+                unfinished: before.parts.unfinished.clone(),
+                ..self.parts
+            },
+        }
     }
 
     /// Whether its worktrees are to go, and that was not finished.
@@ -546,6 +564,12 @@ mod tests {
         workspace
     }
 
+    /// `workspace` once it is to end, before anything of it went.
+    fn ends(mut workspace: Workspace, how: End) -> Workspace {
+        workspace.end(how, IfWorkIsLost::Refuse, DateTime::UNIX_EPOCH);
+        workspace
+    }
+
     #[test]
     fn a_workspace_does_not_start_on_two_repositories_that_would_have_one_directory() {
         let both = started(Layout::HoldsWorktrees, &[PLATFORM, DOCS]);
@@ -562,6 +586,73 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_that_ends_still_ends_when_its_worktrees_were_made() {
+        let mut joined = made(Layout::HoldsWorktrees);
+        joined.add(on(DOCS)).expect("the docs join");
+
+        for how in [End::Archive, End::Remove] {
+            let ending = ends(joined.clone(), how);
+            let mut workspace = ending.clone();
+            workspace.worktrees_made();
+            assert_eq!(workspace, ending, "{how:?}");
+        }
+        joined.worktrees_made();
+        assert_eq!(joined.parts().unfinished, None);
+    }
+
+    #[test]
+    fn only_the_repository_that_is_joining_is_left_out() {
+        let docs: Repository = DOCS.parse().expect("a repository");
+        let before = made(Layout::HoldsWorktrees);
+        let mut joining = before.clone();
+        joining.add(on(DOCS)).expect("the docs join");
+        let mut joined = joining.clone();
+        joined.worktrees_made();
+
+        for (what, stays, repository) in [
+            ("ending", ends(joining.clone(), End::Archive), &docs),
+            ("joined", joined, &docs),
+            ("another one", joining.clone(), &on(PLATFORM).repository),
+        ] {
+            let mut workspace = stays.clone();
+            workspace.leave_out(repository);
+            assert_eq!(workspace, stays, "{what}");
+        }
+        joining.leave_out(&docs);
+        assert_eq!(joining, before);
+    }
+
+    #[test]
+    fn only_the_end_of_the_same_workspace_is_taken_back() {
+        let before = made(Layout::HoldsWorktrees);
+        let mut renamed = ends(before.clone(), End::Remove);
+        renamed.rename(WorkspaceTitle::new("Links").expect("a title"));
+        let mut at_another_address = renamed.clone();
+        at_another_address.parts.address.name = "links".parse().expect("a name");
+        let mut the_next_one_there = renamed.clone();
+        the_next_one_there.place(DateTime::UNIX_EPOCH);
+
+        for other in [at_another_address, the_next_one_there] {
+            assert_eq!(other.clone().with_end_of(&before), other);
+        }
+        let stays = renamed.with_end_of(&before).into_parts();
+        assert_eq!(stays.metadata, before.parts().metadata);
+        assert_eq!(stays.unfinished, None);
+        assert_eq!(stays.title.as_str(), "Links", "it keeps its title");
+    }
+
+    #[test]
+    fn a_workspace_gets_its_place_once() {
+        let mut workspace = started(Layout::IsWorktree, &[PLATFORM]).expect("a workspace");
+        let first = DateTime::UNIX_EPOCH;
+
+        workspace.place(first);
+        workspace.place(first + chrono::TimeDelta::hours(1));
+
+        assert_eq!(workspace.parts().placed_at, Some(first));
+    }
+
+    #[test]
     fn a_workspace_that_starts_on_several_repositories_is_no_worktree_itself() {
         let layout_on = |repositories: &[&str]| {
             let workspace = started(Layout::IsWorktree, repositories);
@@ -575,20 +666,19 @@ mod tests {
     #[test]
     fn a_repository_joins_only_a_workspace_that_has_a_place_for_it_and_nothing_else_to_finish() {
         let holds = Layout::HoldsWorktrees;
-        let ends = |how| {
-            let mut workspace = made(holds);
-            workspace.end(how, IfWorkIsLost::Refuse, DateTime::UNIX_EPOCH);
-            workspace
-        };
-        let mut archived = ends(End::Archive);
+        let mut archived = ends(made(holds), End::Archive);
         archived.worktrees_removed(End::Archive);
         let mut docs_join = made(holds);
         docs_join.add(on(DOCS)).expect("the docs join");
         let making = started(holds, &[PLATFORM]).expect("a workspace");
 
         for (what, before, why) in [
-            ("archiving", ends(End::Archive), JoinError::Ended),
-            ("removing", ends(End::Remove), JoinError::Ended),
+            (
+                "archiving",
+                ends(made(holds), End::Archive),
+                JoinError::Ended,
+            ),
+            ("removing", ends(made(holds), End::Remove), JoinError::Ended),
             ("archived", archived, JoinError::Ended),
             (
                 "a worktree itself",

@@ -81,6 +81,13 @@ impl Session {
             .unwrap_or_else(|| TerminalName::for_directory(&self.path))
     }
 
+    /// Its terminal is there under the name `terminal`. Returns the name that it had until then.
+    pub(crate) fn found_in(&mut self, terminal: TerminalName) -> TerminalName {
+        let before = self.terminal();
+        self.terminal = Some(terminal);
+        before
+    }
+
     /// Whether its directory is a worktree that was made for it, and not one that it was handed.
     ///
     /// Its branch says so, and not a key of its own, because an older komrade keeps the branch when it writes the

@@ -12,6 +12,8 @@
 //! The core has no mark of its own, so the server names every domain crate of the feature that no other one depends on.
 //! An `_api`, a `_client` and HQ name none, but HQ may name those of [`OPEN_TO_HQ`].
 //!
+//! [`PUTS_TOGETHER`] is a feature of its own here, so no other one names it. It may name the `_api` of each.
+//!
 //! [`LET_OFF`] and [`SERVERS_LET_OFF`] hold what is older than this check. None joins them, and one that is gone fails,
 //! so that it is taken off.
 //!
@@ -40,6 +42,9 @@ const HQ: &str = "komrade_hq";
 /// The directories in `crates/` that hold crates and are no feature: where the features keep things,
 /// what they are served on, and the app that shows them.
 const NO_FEATURE: [&str; 3] = ["komrade_archive", "komrade_control", HQ];
+
+/// The crate whose operation is made of operations of several features, as `crates.md` says under "Principles".
+const PUTS_TOGETHER: &str = "komrade_start_api";
 
 /// The dependencies on another feature that are let off, each as the crate and what it depends on.
 ///
@@ -96,6 +101,9 @@ pub fn violations(workspace: &Workspace) -> Vec<BoundaryViolation> {
 
 /// The feature that a crate is of: the directory it lives in, or, beside those, the one of the domain it declares.
 fn feature(member: &Member) -> Option<String> {
+    if member.name == PUTS_TOGETHER {
+        return Some(PUTS_TOGETHER.to_owned());
+    }
     match place(&member.dir) {
         Some(Place::Group { group, .. }) => {
             (!NO_FEATURE.contains(&group)).then(|| group.to_owned())
@@ -289,6 +297,7 @@ fn crossings<'a>(
         for dependency in &member.dependencies {
             if let Some(other) = features.get(dependency.as_str())
                 && other != feature
+                && !(member.name == PUTS_TOGETHER && dependency.ends_with("_api"))
             {
                 crossings.push(Crossing {
                     name: &member.name,
@@ -504,6 +513,35 @@ mod tests {
         ]);
 
         assert_eq!(violations(&workspace), []);
+    }
+
+    #[test]
+    fn what_puts_features_together_names_their_apis_alone_and_no_feature_names_it() {
+        let violations = violations(&workspace(vec![
+            member("komrade_sessions/komrade_sessions_api", &[]),
+            member(
+                "komrade_workspaces/komrade_workspaces_api",
+                &["komrade_start_api"],
+            ),
+            member(
+                "komrade_start_api",
+                &[
+                    "komrade_sessions_api",
+                    "komrade_workspaces_api",
+                    "komrade_workspaces",
+                ],
+            ),
+            member("komrade_daemon", &["komrade_start_api"]),
+        ]));
+
+        let names: Vec<_> = violations.iter().map(ToString::to_string).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names[0].starts_with(
+            "`komrade_workspaces_api` is of the feature `komrade_workspaces`, and depends on `komrade_start_api`"
+        ));
+        assert!(names[1].starts_with(
+            "`komrade_start_api` is of the feature `komrade_start_api`, and depends on `komrade_workspaces`"
+        ));
     }
 
     #[test]

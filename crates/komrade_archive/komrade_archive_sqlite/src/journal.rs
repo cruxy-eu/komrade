@@ -254,17 +254,19 @@ async fn cut(
 
 impl JournalStore for SqliteJournalStore {
     async fn load(&self, tail: usize) -> Result<Option<KeptJournal>, JournalStoreError> {
-        let mut connection = self.database.connect().map_err(failed)?;
-        // What is read belongs together, whatever is written meanwhile.
-        let transaction = connection.transaction().await.map_err(failed)?;
-        let Some((id, span)) = journal_of(&transaction).await? else {
-            return Ok(None);
-        };
-        let last = "ORDER BY number DESC LIMIT ?1";
-        let mut tail = entries(&transaction, last, vec![limit(tail)]).await?;
-        tail.reverse();
-        transaction.commit().await.map_err(failed)?;
-        Ok(Some(KeptJournal { id, span, tail }))
+        let done = self.database.read(async move |connection| {
+            // What is read belongs together, whatever is written meanwhile.
+            let transaction = connection.transaction().await.map_err(failed)?;
+            let Some((id, span)) = journal_of(&transaction).await? else {
+                return Ok(None);
+            };
+            let last = "ORDER BY number DESC LIMIT ?1";
+            let mut tail = entries(&transaction, last, vec![limit(tail)]).await?;
+            tail.reverse();
+            transaction.commit().await.map_err(failed)?;
+            Ok(Some(KeptJournal { id, span, tail }))
+        });
+        done.await.map_err(failed)?
     }
 
     async fn append(
@@ -275,17 +277,20 @@ impl JournalStore for SqliteJournalStore {
         if entries.is_empty() {
             return Ok(());
         }
-        let mut connection = self.database.connect_to_write().await.map_err(failed)?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .await
-            .map_err(failed)?;
-        let kept = keep(&transaction, journal, entries).await;
-        let ended = match kept {
-            Ok(()) => transaction.commit().await,
-            Err(_) => transaction.rollback().await,
-        };
-        kept.and(ended.map_err(failed))
+        let (journal, entries) = (journal.clone(), entries.to_vec());
+        let done = self.database.write(async move |connection| {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await
+                .map_err(failed)?;
+            let kept = keep(&transaction, &journal, &entries).await;
+            let ended = match kept {
+                Ok(()) => transaction.commit().await,
+                Err(_) => transaction.rollback().await,
+            };
+            kept.and(ended.map_err(failed))
+        });
+        done.await.map_err(failed)?
     }
 
     async fn page(
@@ -294,19 +299,22 @@ impl JournalStore for SqliteJournalStore {
         after: Option<EntryNumber>,
         most: usize,
     ) -> Result<Option<Page>, JournalStoreError> {
-        let mut connection = self.database.connect().map_err(failed)?;
-        // As in `load`.
-        let transaction = connection.transaction().await.map_err(failed)?;
-        let Some((kept, span)) = journal_of(&transaction).await? else {
-            return Ok(None);
-        };
-        is_the_one(kept, journal)?;
-        // Nothing comes after a number that the database cannot hold.
-        let after = after.map_or(0, |after| column(after).unwrap_or(i64::MAX));
-        let next = "WHERE number > ?1 ORDER BY number LIMIT ?2";
-        let entries = entries(&transaction, next, vec![after, limit(most)]).await?;
-        transaction.commit().await.map_err(failed)?;
-        Ok(Some(Page { entries, span }))
+        let journal = journal.clone();
+        let done = self.database.read(async move |connection| {
+            // As in `load`.
+            let transaction = connection.transaction().await.map_err(failed)?;
+            let Some((kept, span)) = journal_of(&transaction).await? else {
+                return Ok(None);
+            };
+            is_the_one(kept, &journal)?;
+            // Nothing comes after a number that the database cannot hold.
+            let after = after.map_or(0, |after| column(after).unwrap_or(i64::MAX));
+            let next = "WHERE number > ?1 ORDER BY number LIMIT ?2";
+            let entries = entries(&transaction, next, vec![after, limit(most)]).await?;
+            transaction.commit().await.map_err(failed)?;
+            Ok(Some(Page { entries, span }))
+        });
+        done.await.map_err(failed)?
     }
 
     async fn cut(
@@ -315,17 +323,20 @@ impl JournalStore for SqliteJournalStore {
         keep: Keep,
         now: Timestamp,
     ) -> Result<Cut, JournalStoreError> {
-        let mut connection = self.database.connect_to_write().await.map_err(failed)?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .await
-            .map_err(failed)?;
-        let cut = cut(&transaction, journal, keep, now).await;
-        let ended = match cut {
-            Ok(_) => transaction.commit().await,
-            Err(_) => transaction.rollback().await,
-        };
-        cut.and_then(|cut| ended.map(|()| cut).map_err(failed))
+        let journal = journal.clone();
+        let done = self.database.write(async move |connection| {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await
+                .map_err(failed)?;
+            let cut = cut(&transaction, &journal, keep, now).await;
+            let ended = match cut {
+                Ok(_) => transaction.commit().await,
+                Err(_) => transaction.rollback().await,
+            };
+            cut.and_then(|cut| ended.map(|()| cut).map_err(failed))
+        });
+        done.await.map_err(failed)?
     }
 }
 
@@ -337,6 +348,7 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
 
     /// An archive in a temporary directory of its own.
     struct InArchive {
@@ -391,6 +403,25 @@ mod tests {
     #[tokio::test]
     async fn the_journal_in_the_archive_passes_what_every_store_of_it_does() {
         komrade_journal_conformance::check::<InArchive>().await;
+    }
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_the_journal_holds_up_the_thread_that_waits_for_it() {
+        let kept = InArchive::new().await;
+        let store = kept.store();
+        let database = &store.database;
+        let (journal, entries) = (journal(), [entry(1), entry(2)]);
+
+        let saved = store.append(&journal, &entries);
+        let saved = while_the_disk_stands_still(database, saved).await;
+        assert_eq!(saved, Ok(()));
+        let loaded = while_the_disk_stands_still(database, store.load(2)).await;
+        assert!(loaded.is_ok_and(|it| it.is_some_and(|it| it.tail.len() == 2)));
+        let page = while_the_disk_stands_still(database, store.page(&journal, None, 2)).await;
+        assert!(page.is_ok_and(|it| it.is_some_and(|it| it.entries.len() == 2)));
+        let cut = store.cut(&journal, Keep::default(), Timestamp::UNIX_EPOCH);
+        let cut = while_the_disk_stands_still(database, cut).await;
+        assert_eq!(cut, Ok(Cut::Done));
     }
 
     #[tokio::test]

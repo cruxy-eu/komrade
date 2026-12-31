@@ -30,6 +30,7 @@ It brings its own operations, its own errors and its own live state.
 - **The plumbing is shared, and knows no feature.**
   `komrade_control_api`, `komrade_control_server` and `komrade_control_client` carry any feature the same way.
 - **A feature is three crates of its own**: its `api` holds its operations and its live state as types, its `server` binds them to its logic, and its `client` is a typed facade.
+  `start` is one crate alone, because it only [puts two operations together](#starting-a-workspace-with-its-session).
 - **A daemon serves the features it mounts.**
   A request to a feature that is not mounted is answered the same way for every feature: [`501`](#operations-over-http).
 
@@ -484,7 +485,7 @@ For looking at changes, in the first milestone:
 | Operation | Does | Answer | Error |
 |---|---|---|---|
 | `refresh` | Asks the forge of one repository, or every forge, now. A followed change has its local head fetched again, and every source of rows [reads its rows again](../domains/changes.md#what-wakes-the-rows). | Nothing. | The repository is not known. |
-| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit: the head I had on the screen. Its `moves` says where a mark that is there may go: `anywhere`, also back, only `forward`, or only `from` the commit that it names. | The read mark that there `was` before, and where it `is` now: the same when it stayed, and `null` when there is none and it moves `from` one. | The change is not known. |
+| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit: the head I had on the screen. Its `moves` says where a mark that is there may go: only `forward`, which it is when nothing is said, or only `from` the commit that it names. | The read mark that there `was` before, and where it `is` now: the same when it stayed, and `null` when there is none and it moves `from` one. | The change is not known. |
 | `mark-unread` | Removes the read mark, or only when it is at the commit that `from` names. | The read mark it removed, or `null`. | The change is not known. |
 | `check-pull-requests` | Asks the forges now how the pull request of each of some branches stands, before something is done that only a merge makes safe. | Each branch, with its pull request: `merged`, `open` or `closed` and its number, `none`, `not-answered` and why, or `no-forge`. | One is no name of a branch. |
 | `read-item-text` | Asks the forge now for the text of the pull request or the issue that has a number in a repository, for an [agent that starts on it](agents.md#starting-an-agent). Review keeps nothing of it. | The text, empty when there is none. | The repository is on a host without a forge. Nothing that can be read there has the number. The forge is switched off, and is not asked. It gave no answer within five seconds, or another reason why not. |
@@ -505,14 +506,19 @@ For reviews, in the second milestone.
   Beside what the table says: what I wrote could not be read, or could not be kept, and then nothing was done.
 - **A thread travels whole**, with the code that it was written on, so that `restore-comment` can hand it back after a restart of komrade.
   Its `of_head` says at which head it was written: `pushed` or `local`.
+- **What writes on a comment names what it `saw`**: `change-comment` and `delete-comment` what the comment said, `add-comment`, `restore-comment` and `reopen-thread` what was not sent on the place, which may be nothing.
+  When something else is there by now, as when another window wrote on it, nothing changes and the answer says so.
+  When the client saw a comment and the place is empty by now, `add-comment` writes a new one.
+  A field for my words names the ones that it held when I opened it.
+  The same operation again counts once: what says already what it would say is no refusal.
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
-| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a part of a line, a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. The lines can be [any of the file at that head](../domains/reviewing.md#where-a-thread-sits), also when the diff does not have them. It has a [stamp](../domains/reviewing.md#stamps), a text or both, and says whether I spoke the text. On a place that has a comment of mine that was not sent, it [changes that one or takes its place](../domains/reviewing.md#stamps). | The thread, and the comment that was there as it was before. | The change is not known. The lines or the columns are not in the file at that head, or at its base for old lines. It has no stamp, no text and no suggestion, or a stamp and a suggestion. The suggestion has no lines, or is not on whole lines of the file at that head. |
-| `change-comment`, `delete-comment` | Changes or deletes a comment of my draft. A comment that is on its way, was sent, or is of a finished review does not change. | The comment as it was before. | The comment is not known, it is on its way or was sent, or its review is finished. |
-| `restore-comment` | Puts back a comment that went, as it was: with its number, its thread and its anchor. One of mine on its place that was not sent goes. One that is back already as it was stays, so the same operation counts once. Undo and redo send it. | The thread, and the comment that went. | The change is not known. Its number was never handed out, or is in use. |
+| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a part of a line, a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. The lines can be [any of the file at that head](../domains/reviewing.md#where-a-thread-sits), also when the diff does not have them. It has a [stamp](../domains/reviewing.md#stamps), a text or both, and says whether I spoke the text. On a place that has a comment of mine that was not sent, it [changes that one or takes its place](../domains/reviewing.md#stamps). | The thread, and the comment that was there as it was before. | The change is not known. The lines or the columns are not in the file at that head, or at its base for old lines. Something else is on the place than the client `saw`. It has no stamp, no text and no suggestion, or a stamp and a suggestion. The suggestion has no lines, or is not on whole lines of the file at that head. |
+| `change-comment`, `delete-comment` | Changes or deletes a comment of my draft. A comment that is on its way, was sent, or is of a finished review does not change. | The comment as it was before. | The comment is not known, it is on its way or was sent, or its review is finished. It says something else than the client `saw`. |
+| `restore-comment` | Puts back a comment that went, as it was: with its number, its thread and its anchor. One of mine on its place that was not sent goes. One that is back already as it was stays, so the same operation counts once. Undo and redo send it. | The thread, and the comment that went. | The change is not known. Its number was never handed out, or is in use. Something else is on its place than the client `saw`. |
 | `reply` | Says something [under the comment of a thread](../domains/reviewing.md#threads) that was sent. Mine goes to the agent with the next `take-comments-to-send`, and until then another one takes its place. An agent sends it too, and what it says twice in a row is there once. | The thread, and as it was before. | The thread is not known, was not sent, or has as many replies as one takes. For me: the change is gone, the thread is resolved, or my reply is on its way. For a session: it was sent to somebody else, or the answers on the change have as many characters as they may. |
-| `reopen-thread` | [Asks again](../domains/reviewing.md#stamps) for what a resolved thread asked for: with a new thread on the same place, while the old one stays resolved. Asked twice, the same. | The new thread, and the comment that was there as it was before. | The thread is not known, or is not resolved. Its file cannot be read. |
+| `reopen-thread` | [Asks again](../domains/reviewing.md#stamps) for what a resolved thread asked for: with a new thread on the same place, while the old one stays resolved. Asked twice, the same. | The new thread, and the comment that was there as it was before. | The thread is not known, or is not resolved. Its file cannot be read. Something else that was not sent is on its place than the client `saw`. |
 | `resolve-thread` | Closes a thread. An agent sends it too, once it [did what a stamp asks](../domains/reviewing.md#what-an-agent-does-with-stamps). | The thread. Asked twice, the same. | The thread is not known. It was not sent. For a session: it was sent to somebody else. One that is on its way was sent, for the session that it goes to. |
 | `finish-review` | Finishes my draft, under a `request`, with a [verdict](../domains/reviewing.md#reviews) and a text, on the `head` and the `base` that were on the screen, and sets the seen mark. The review is kept by komrade, and goes nowhere else: what was not sent goes with the next `take-comments-to-send`. | The number of the review, its verdict, its head, when, and whether its diff is kept or was too large for that. The same `request` again is answered with the same review. | The change is not known. It says nothing, and is no approval. Its `request` finished another review. Its diff cannot be read, or it cannot be kept, and then nothing is finished. |
 | `review-as-text` | Returns the `review` of that number, or my draft without one, as text for a session: each comment with its file, its lines, the code it is on, its stamp and its suggestion, all as I wrote them, and a finished one with its verdict and its text. It reads, and changes nothing. | The text. | The change or the review is not known, or nothing is in the draft. |
@@ -937,6 +943,33 @@ The stream carries review's state to its clients, and the bus carries what happe
 { "error": "not-ended", "workspace": "platform/0.19/fix-inbox", "reason": "…", "worktrees": ["/git/platform/0.19/fix-inbox/docs"] }
 ```
 
+### Starting a workspace with its session
+
+`start-workspace-with-session` makes a workspace and then starts a session in it, so that no client does the two steps itself.
+It is the one operation of the feature `start`, which has no live state and which nobody may follow.
+
+| Key | Holds |
+|---|---|
+| `workspace` | What `start-workspace` takes. |
+| `runs` | What the session runs: `shell`, a `command`, or an `agent` with its model and its first message. |
+
+```json
+{ "operation": "start-workspace-with-session",
+  "workspace": { "project": "kp", "prompt": "Inbox stays empty" },
+  "runs": { "kind": "agent", "agent": { "cli": "claude", "message": "github.com/acme/platform#12: Inbox stays empty" } } }
+```
+
+- **The answer has both**: the `workspace` and the `session`.
+- **`not-made` says why there is no workspace**, or why it is not finished, and no session was started.
+  Its `why` is the error of `start-workspace`.
+- **`session-not-started` has the `workspace`, which stays**, and its `why` is the error of the session.
+  After `command-not-started` and `agent-not-started` the session is there too.
+- **The first message is what the client sends**, and not the prompt of the workspace: for an issue that is its title alone.
+  The daemon keeps the message nowhere.
+- **Nothing is tried again**, also not by the next daemon when this one stops between the two steps.
+
+A workspace without a session is `start-workspace` alone.
+
 ### The live state of workspaces
 
 The live state is the tree of every project that the daemon is the hub of.
@@ -1244,9 +1277,9 @@ A change that I made in tmux without the daemon comes five seconds late at most:
 | `take-agent-start` | The `session` that the caller runs in, the `ticket` that the daemon typed there, and the `cli` it is about to become, from `komrade agent --asked`. It answers the `agent` that `start-session-with-agent` was given, once, while that operation runs. With `refused`, which says why it cannot start, it answers none, and `start-session-with-agent` refuses with that. | `nothing-asked` |
 | `take-session-token` | The `session`. It answers the `token` with which a request [comes from that session](#who-asks), the same one each time, and its `address`, which a free session has none of. | `unknown-session`. `not-given` when the daemon has no key to sign one with, or cannot read the record of the session. |
 | `who-am-i` | Nothing. It answers the actor that the request came from: `{ "actor": "me" }`, or `{ "actor": "session", "id": "a1b2c3d4", "address": "claude@komrade/fix-inbox" }`. | — |
-| `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs. | `unknown-session`, `name-taken`, `not-renamed` |
+| `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs, and says whose it is from then on: a daemon that is killed before the record has the new name leaves a session that still has its terminal, under the old name. | `unknown-session`, `name-taken`, `not-renamed` |
 | `set-main-session` | The `id` of the session that becomes the main one of its workspace. | `not-yours` for a session, `unknown-session`, `in-no-workspace`, `not-saved` |
-| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. Its tmux session ends first, so a daemon that is killed in between leaves a session that is down. `not-ended` when it could not be forgotten: it stays, and can be ended again. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` comes from an older daemon alone. |
+| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. Its tmux session ends first, so a daemon that is killed in between leaves a session that is down. `not-ended` when it could not be forgotten: it stays, and can be ended again. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. |
 | `prune-sessions` | The `ids` of the sessions that I saw as `gone` in the live state. It forgets those whose directory is gone still, and ends the tmux session of each that still runs. It leaves out the others, and prunes none that became gone since. | `not-pruned`, with the IDs of those that were `pruned` before one could not be forgotten or its tmux session did not end. That one stays |
 
 ```json

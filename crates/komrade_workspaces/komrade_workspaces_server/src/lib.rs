@@ -75,8 +75,8 @@ use komrade_workspaces_api::{
     AddRepository, AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
     CleanBuildDirectories, CleanBuildDirectoriesError, Ended, EveryWorkspace, FileList, FilesIn,
     ForgetWorkspace, Forgotten, LayoutList, ListBranches, PlaceTab, ProposeWorkspace,
-    RemoveWorkspace, RemoveWorktree, RenameWorkspace, StartWorkspace, Tree, TreeChange,
-    WorkspaceLayouts, WorkspacesOperation, WorktreeFiles,
+    RemoveWorkspace, RemoveWorktree, RenameWorkspace, StartWorkspace, StartWorkspaceError, Tree,
+    TreeChange, Workspace, WorkspaceLayouts, WorkspacesOperation, WorktreeFiles,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -202,6 +202,8 @@ impl WorkspacesEvents {
 /// What the task of the workspaces takes, one at a time.
 enum Message {
     Operation(Actor, Box<WorkspacesOperation>, oneshot::Sender<Reply>),
+    /// The daemon itself starts a workspace, for whoever asked it.
+    Start(AskedBy, Box<StartWorkspace>, oneshot::Sender<Started>),
     Snapshot(oneshot::Sender<Snapshot<Tree>>),
     ProjectsStated(Vec<HubProject>),
     ProjectRemoved(ProjectName),
@@ -230,6 +232,16 @@ enum Message {
     ),
     Claimed(oneshot::Sender<Claimed>),
     Layouts(LayoutWork),
+}
+
+/// How starting a workspace went.
+type Started = Result<Workspace, StartWorkspaceError>;
+
+/// Who waits for the answer to a request.
+enum Waits {
+    Client(oneshot::Sender<Reply>),
+    /// The daemon itself, which asks for nothing else than to start a workspace.
+    Host(oneshot::Sender<Started>),
 }
 
 /// What is asked of the layouts of the panes, or told to them.
@@ -446,6 +458,21 @@ impl WorkspacesServer {
         answered.await.ok()
     }
 
+    /// Starts a workspace for the host itself, as `asked_by` whoever asked it to, and answers what a client gets that asks
+    /// for one. `None` when the workspaces do not run.
+    ///
+    /// The workspace is made to the end, also when this is dropped.
+    pub async fn start_workspace(
+        &self,
+        asked_by: AskedBy,
+        start: StartWorkspace,
+    ) -> Option<Result<Workspace, StartWorkspaceError>> {
+        let (answer, answered) = oneshot::channel();
+        let message = Message::Start(asked_by, Box::new(start), answer);
+        self.messages.send(message).ok()?;
+        answered.await.ok()
+    }
+
     /// This daemon is the hub of `projects` now, and of no other. The worktrees of one that is not among them, and
     /// what was kept of it, stay as they are.
     pub fn state_projects(&self, projects: Vec<HubProject>) {
@@ -642,7 +669,7 @@ struct Task<C, O, M, W> {
     /// What no search could read, which is in the log.
     unread: Unread,
     /// Who waits for the answer to each request.
-    replies: BTreeMap<RequestId, oneshot::Sender<Reply>>,
+    replies: BTreeMap<RequestId, Waits>,
     emitted: mpsc::UnboundedSender<WorkspacesEvent>,
     publisher: Arc<Publisher<TreeChange>>,
     /// What the build directories take, and what of it is to be measured.
@@ -707,21 +734,27 @@ where
         }
     }
 
+    /// Hands `request` to the workspaces, whose answer goes to who `waits`.
+    fn ask(&mut self, asked_by: AskedBy, request: Request, waits: Waits) {
+        let id = self.next_id();
+        self.replies.insert(id, waits);
+        self.take(Input::Asked {
+            id,
+            asked_by,
+            request,
+        });
+    }
+
     fn hear(&mut self, message: Message) {
         match message {
             Message::Operation(actor, operation, reply) => match wire::asked(*operation) {
-                Asked::Of(request) => {
-                    let id = self.next_id();
-                    self.replies.insert(id, reply);
-                    self.take(Input::Asked {
-                        id,
-                        asked_by: actor.into(),
-                        request: *request,
-                    });
-                }
+                Asked::Of(request) => self.ask(actor.into(), *request, Waits::Client(reply)),
                 Asked::Clean { path } => self.clean(path, reply),
                 Asked::LayOut(change) => self.lay_out(LayoutWork::Change(change, reply)),
             },
+            Message::Start(asked_by, start, started) => {
+                self.ask(asked_by, wire::start(*start), Waits::Host(started));
+            }
             Message::Layouts(work) => self.lay_out(work),
             Message::ProjectRemoved(project) => self.take(Input::ProjectRemoved { project }),
             Message::SizesFollowed(project, followed) => {
@@ -1320,9 +1353,9 @@ where
         self.measure_next();
     }
 
-    /// Hands `answer` to the client that asked, or logs it: what was cut off is finished for nobody.
+    /// Hands `answer` to whoever asked, or logs it: what was cut off is finished for nobody.
     fn answer(&mut self, id: RequestId, answer: Answer) {
-        let Some(reply) = self.replies.remove(&id) else {
+        let Some(waits) = self.replies.remove(&id) else {
             match answer {
                 Answer::Started(Err(error)) => {
                     tracing::warn!(%error, "a workspace that was cut off is not finished");
@@ -1350,6 +1383,16 @@ where
             return;
         };
         let listed = |workspace| wire::workspace(&self.workspaces.listed(&workspace));
+        let reply = match waits {
+            Waits::Client(reply) => reply,
+            Waits::Host(host) => {
+                if let Answer::Started(started) = answer {
+                    // A host that stopped waiting is gone.
+                    let _ = host.send(started.map(listed).map_err(wire::start_error));
+                }
+                return;
+            }
+        };
         let answered = match answer {
             Answer::Started(started) => {
                 Reply::of::<StartWorkspace>(started.map(listed).map_err(wire::start_error))

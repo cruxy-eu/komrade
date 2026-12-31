@@ -18,6 +18,7 @@ members = [
     "crates/komrade_logging",
     "crates/komrade_picker",
     "crates/komrade_pty",
+    "crates/komrade_start_api",
     "crates/komrade_text",
     "crates/komrade_tmux",
     "crates/komrade_control/*",

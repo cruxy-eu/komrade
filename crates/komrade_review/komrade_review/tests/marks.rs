@@ -16,7 +16,7 @@ use komrade_review::{
     CommitId, CommitRange, CommitsSince, Input, KeptReviewLog, LastVerdict, ListedReviewLog,
     ListedReviewLogs, LoadedChangeMarks, Looked, MarkError, MarkMoves, MarkedRead, Output,
     PullRequestSummary, ReadError, ReadState, Request, Review, ReviewEvent, ReviewLogSummary,
-    SinceMark, SinceVerdict, Ticket, Verdict, VerdictNow,
+    SinceMark, SinceVerdict, StatedBranch, Ticket, Verdict, VerdictNow,
 };
 
 /// The commit that every head is compared with.
@@ -94,6 +94,8 @@ struct Stage {
     review: Review,
     one: ChangeId,
     next_request: u64,
+    /// Where review said last that my read mark is.
+    read: Option<CommitId>,
 }
 
 impl Stage {
@@ -110,6 +112,7 @@ impl Stage {
             scene,
             review,
             next_request: 0,
+            read: None,
         };
         stage.deliver(0, HEAD);
         stage
@@ -131,7 +134,21 @@ impl Stage {
     }
 
     fn handle(&mut self, minutes: i64, input: Input) -> Vec<Output> {
-        self.review.handle(input, self.scene.at(minutes))
+        let outputs = self.review.handle(input, self.scene.at(minutes));
+        for output in &outputs {
+            match output {
+                Output::Answer {
+                    answer: Answer::MarkedRead(Ok(MarkedRead { is, .. })),
+                    ..
+                } => self.read.clone_from(is),
+                Output::Answer {
+                    answer: Answer::MarkedUnread(Ok(Some(_))),
+                    ..
+                } => self.read = None,
+                _ => {}
+            }
+        }
+        outputs
     }
 
     fn ask(&mut self, minutes: i64, request: Request) -> Vec<Output> {
@@ -140,8 +157,14 @@ impl Stage {
         self.handle(minutes, Input::Requested { id, request })
     }
 
+    /// The read mark goes to `head` at once, wherever it is, and no clone is asked.
     fn mark_read(&mut self, minutes: i64, head: &str) -> Vec<Output> {
-        self.mark_read_moving(minutes, head, MarkMoves::Anywhere)
+        let is = self.read.clone();
+        self.mark_read_moving(
+            minutes,
+            head,
+            is.map_or(MarkMoves::Forward, MarkMoves::From),
+        )
     }
 
     /// I saw all of `head`, so the read mark goes there, and never back.
@@ -273,11 +296,6 @@ fn a_mark_that_only_moves_forward_stays_when_the_head_has_nothing_past_it() {
     let goes = stage.looked(NEXT_HEAD, LOCAL_HEAD, Ok(CommitsSince::Counted(1)));
     assert_eq!(answer(&goes), went(Some(NEXT_HEAD), LOCAL_HEAD));
     assert_eq!(stage.state(), Some(ReadState::Read));
-
-    // Whoever may move it anywhere takes it back, as an undo does, and no clone is asked.
-    let back = stage.mark_read(5, HEAD);
-    assert_eq!(asks_the_clone(&back), []);
-    assert_eq!(answer(&back), went(Some(LOCAL_HEAD), HEAD));
 }
 
 #[test]
@@ -360,6 +378,90 @@ fn when_git_cannot_say_which_is_later_a_mark_that_moves_forward_goes_to_a_head_o
 }
 
 #[test]
+fn a_mark_that_moves_forward_stays_when_the_clone_cannot_be_read_and_is_asked_about_the_next_time()
+{
+    let mut stage = Stage::new();
+    stage.mark_read(1, NEXT_HEAD);
+    // The branch was set back: the head of now is one from before my mark.
+    let asked = stage.mark_read_forward(2, HEAD);
+    assert_eq!(asks_the_clone(&asked), [from_to(NEXT_HEAD, HEAD)]);
+    let stays = stage.looked(NEXT_HEAD, HEAD, Err(ReadError::Failed));
+    assert_eq!(answer(&stays), went(Some(NEXT_HEAD), NEXT_HEAD));
+    assert_eq!(about_marks(&stays), []);
+
+    let again = stage.mark_read_forward(3, HEAD);
+    assert_eq!(asks_the_clone(&again), [from_to(NEXT_HEAD, HEAD)]);
+}
+
+#[test]
+fn a_mark_at_one_head_of_now_does_not_go_to_the_other_one_while_the_clone_lacks_a_commit() {
+    let mut stage = Stage::new();
+    stage.checkout_at(1, LOCAL_HEAD);
+    stage.mark_read(2, LOCAL_HEAD);
+
+    stage.mark_read_forward(3, HEAD);
+    let stays = stage.looked(LOCAL_HEAD, HEAD, Err(ReadError::NotFetched));
+    assert_eq!(answer(&stays), went(Some(LOCAL_HEAD), LOCAL_HEAD));
+}
+
+/// A checkout on `main` of widgets at `head`, compared with no branch, so its head is never fetched.
+fn on_main_at(stage: &mut Stage, minutes: i64, head: &str) {
+    let widgets = stage.scene.widgets();
+    let checkout = StatedBranch {
+        base: None,
+        ..stage
+            .scene
+            .checkout_at(&widgets, "main", "main", head, minutes)
+    };
+    stage.one = checkout.change.clone();
+    let stated = stage.scene.stated(minutes, vec![checkout]);
+    stage.handle(minutes, stated);
+}
+
+fn local_state(stage: &Stage) -> Option<ReadState> {
+    let changes = stage.review.changes();
+    changes.read_state(&stage.one, ChangeHead::Local)
+}
+
+#[test]
+fn a_head_without_a_base_that_was_set_back_is_read_once_i_opened_it() {
+    let mut stage = Stage::new();
+    on_main_at(&mut stage, 1, NEXT_HEAD);
+    stage.mark_read(2, NEXT_HEAD);
+    on_main_at(&mut stage, 3, HEAD);
+    assert_eq!(local_state(&stage), Some(ReadState::Unread { new: None }));
+
+    stage.mark_read_forward(4, HEAD);
+    let looked = stage.looked(NEXT_HEAD, HEAD, Ok(CommitsSince::Counted(0)));
+    assert_eq!(answer(&looked), went(Some(NEXT_HEAD), NEXT_HEAD));
+    assert_eq!(local_state(&stage), Some(ReadState::Read));
+    // The inbox writes its row again.
+    let is_counted = Output::Emit(ReviewEvent::HeadFetched {
+        change: stage.one.clone(),
+        head: commit(HEAD),
+    });
+    assert_eq!(about_marks(&looked), [is_counted]);
+
+    // It is told once, and stays read.
+    stage.mark_read_forward(5, HEAD);
+    let again = stage.looked(NEXT_HEAD, HEAD, Ok(CommitsSince::Counted(0)));
+    assert_eq!(about_marks(&again), []);
+    assert_eq!(local_state(&stage), Some(ReadState::Read));
+}
+
+#[test]
+fn a_new_commit_without_a_base_is_read_once_i_opened_it_though_no_clone_has_it() {
+    let mut stage = Stage::new();
+    on_main_at(&mut stage, 1, HEAD);
+    stage.mark_read(2, HEAD);
+    on_main_at(&mut stage, 3, NEXT_HEAD);
+
+    stage.mark_read_forward(4, NEXT_HEAD);
+    stage.looked(HEAD, NEXT_HEAD, Err(ReadError::NotFetched));
+    assert_eq!(local_state(&stage), Some(ReadState::Read));
+}
+
+#[test]
 fn what_i_ask_of_the_read_mark_after_one_that_waits_for_its_clone_is_done_after_it() {
     let mut stage = Stage::new();
     stage.mark_read(1, HEAD);
@@ -400,7 +502,7 @@ fn a_change_that_review_does_not_know_is_not_marked() {
         Request::MarkRead {
             change: unknown.clone(),
             head: commit(HEAD),
-            moves: MarkMoves::Anywhere,
+            moves: MarkMoves::Forward,
         },
     );
     let unread = stage.ask(

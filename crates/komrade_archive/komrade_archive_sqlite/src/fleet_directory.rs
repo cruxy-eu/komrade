@@ -34,46 +34,68 @@ fn failed(reason: impl ToString) -> DirectoryStoreError {
 
 impl DirectoryStore for SqliteDirectoryStore {
     async fn load(&self) -> Result<Option<FleetDirectory>, DirectoryStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query("SELECT root FROM fleet_directory WHERE id = ?1", [ROW])
-            .await
-            .map_err(failed)?;
-        let Some(row) = rows.next().await.map_err(failed)? else {
-            return Ok(None);
-        };
-        let value = row.get_value(0).map_err(failed)?;
-        let root = value
-            .as_text()
-            .ok_or_else(|| failed("the directory is kept as no text"))?;
-        let (directory, left_out) = kept_directory::read(root).map_err(failed)?;
-        for LeftOut { project, error } in left_out {
-            tracing::warn!(%project, %error, "a part that was kept of a project is left out");
-        }
-        Ok(Some(directory))
+        let done = self.database.read(async move |connection| {
+            let mut rows = connection
+                .query("SELECT root FROM fleet_directory WHERE id = ?1", [ROW])
+                .await
+                .map_err(failed)?;
+            let Some(row) = rows.next().await.map_err(failed)? else {
+                return Ok(None);
+            };
+            let value = row.get_value(0).map_err(failed)?;
+            let root = value
+                .as_text()
+                .ok_or_else(|| failed("the directory is kept as no text"))?;
+            let (directory, left_out) = kept_directory::read(root).map_err(failed)?;
+            for LeftOut { project, error } in left_out {
+                tracing::warn!(%project, %error, "a part that was kept of a project is left out");
+            }
+            Ok(Some(directory))
+        });
+        done.await.map_err(failed)?
     }
 
     async fn save(&self, directory: &FleetDirectory) -> Result<(), DirectoryStoreError> {
         let root = kept_directory::write(directory).map_err(failed)?;
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        connection
-            .execute(
-                "INSERT INTO fleet_directory (id, root) VALUES (?1, ?2) \
-                 ON CONFLICT(id) DO UPDATE SET root = excluded.root",
-                (ROW, root),
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
+        let done = self.database.write(async move |connection| {
+            connection
+                .execute(
+                    "INSERT INTO fleet_directory (id, root) VALUES (?1, ?2) \
+                     ON CONFLICT(id) DO UPDATE SET root = excluded.root",
+                    (ROW, root),
+                )
+                .await
+                .map_err(failed)?;
+            Ok(())
+        });
+        done.await.map_err(failed)?
     }
 }
 
 #[cfg(test)]
 mod tests {
     use komrade_fleet::FleetStores;
+    use komrade_kernel::{KomradeName, MachineName};
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_the_directory_holds_up_the_thread_that_waits_for_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.directory();
+        let database = &store.database;
+        let laptop = MachineName::new("laptop").expect("a name");
+        let fleet = FleetDirectory::new(laptop, KomradeName::new("tom").expect("a name"));
+        let saved = while_the_disk_stands_still(database, store.save(&fleet)).await;
+        assert_eq!(saved, Ok(()));
+        let loaded = while_the_disk_stands_still(database, store.load()).await;
+        assert_eq!(loaded, Ok(Some(fleet)));
+    }
 
     #[tokio::test]
     async fn a_row_that_is_no_directory_is_an_error_and_never_none() {
