@@ -138,6 +138,8 @@ A session is a tmux session with my shell, in the directory of its [place](../do
   Today it says its directory and that komrade started it, and once it was renamed also the ID of its session.
   Its name is only what it is listed as.
   This replaces `@komrade_worktree`, which named a directory.
+- **A directory and a name reach tmux as they are**, also with a `#` in them, which tmux reads as the beginning of a format there.
+  komrade escapes it at the one place where such a value becomes an argument.
 - **The session keeps running while I am elsewhere**, detached or disconnected, and with no daemon running.
   Killing that tmux session, or the tmux server, ends it.
 - **tmux has ten seconds to answer a command**, but for one that waits for me: a question in a popup, and a terminal that I attached to.

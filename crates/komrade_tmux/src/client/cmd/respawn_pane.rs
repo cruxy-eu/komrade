@@ -1,3 +1,4 @@
+use super::literal::literal;
 use super::*;
 
 /// respawn-pane [-k] [-c start-directory] [-t target-pane] [shell-command]
@@ -54,7 +55,7 @@ impl<B: Backend> Args for RespawnPane<'_, B> {
             builder.arg("-k");
         }
         if let Some(dir) = &self.start_directory {
-            builder.arg("-c").arg(dir);
+            builder.arg("-c").arg(&literal(dir));
         }
         builder.arg("-t").arg(&self.target.to_string());
         if let Some(command) = &self.shell_command {

@@ -1,3 +1,4 @@
+use super::literal::literal;
 use super::*;
 
 /// rename-session [-t target-session] new-name
@@ -37,7 +38,7 @@ impl<B: Backend> Args for RenameSession<'_, B> {
         if let Some(target) = &self.target {
             builder.arg("-t").arg(target);
         }
-        builder.arg(&self.name);
+        builder.arg(&literal(&self.name));
     }
 }
 
