@@ -2631,20 +2631,15 @@ impl Project {
     }
 }
 
-/// The one of `workspaces` that has `branch` of `repository` in a stack. One that was archived has let go of it.
+/// The one of `workspaces` that [holds](Workspace::holds) `branch` of `repository`.
 fn owner_of<'a>(
     workspaces: &'a BTreeMap<WorkspaceAddress, Workspace>,
     repository: &Repository,
     branch: &BranchName,
 ) -> Option<&'a Workspace> {
-    let mut there = workspaces.values().filter(|it| it.may_have_worktrees());
-    there.find(|workspace| {
-        workspace
-            .parts()
-            .repositories
-            .iter()
-            .any(|held| &held.repository == repository && held.branches.contains(branch))
-    })
+    workspaces
+        .values()
+        .find(|workspace| workspace.holds(repository, branch))
 }
 
 /// The children of the workspace at `removed` have no parent any more.
