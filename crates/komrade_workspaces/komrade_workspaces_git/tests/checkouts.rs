@@ -413,12 +413,14 @@ async fn a_removal_that_was_killed_leaves_a_worktree_for_as_long_as_it_leaves_a_
     let mut removing = Command::new(std::env::current_exe().expect("this program"))
         .args(["--exact", "removes_a_worktree_until_it_is_killed"])
         .env(TO_REMOVE, &path)
+        .process_group(0)
         .spawn()
         .expect("it runs");
     while !lock.exists() && removing.try_wait().expect("a status").is_none() {
         std::thread::yield_now();
     }
-    removing.kill().expect("killed");
+    // With the git that it started, which would go on removing. All of it may have ended already.
+    let _ = kill_process_group(Pid::from_child(&removing), Signal::KILL);
     removing.wait().expect("it ended");
 
     // Where the kill hits is up to the machine, and each moment leaves one of these.

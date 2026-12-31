@@ -363,6 +363,7 @@ fn refusal(url: &str, said: &str) -> MakeCloneError {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io::{BufRead as _, BufReader, Read as _};
 
     use super::*;
 
@@ -563,17 +564,32 @@ mod tests {
         assert!(settings.contains("port 2222\n"), "{settings}");
     }
 
-    #[tokio::test]
+    /// The time of the test stands still until what the ssh started runs, and nothing but that holds the pipe open.
+    #[tokio::test(start_paused = true)]
     async fn an_ssh_that_does_not_say_its_settings_is_ended_with_what_it_started() {
         let root = tempfile::tempdir().expect("a temporary directory");
-        let late = root.path().join("late");
-        let command = format!("(sleep 1; touch '{}'); true", late.display());
+        let pipe = root.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.expect("mkfifo runs").success());
+        let command = format!(
+            "(echo started; sleep 60; echo late) > '{}'; true",
+            pipe.display()
+        );
+        let started = tokio::task::spawn_blocking(move || {
+            let mut said = BufReader::new(fs::File::open(pipe).expect("a pipe"));
+            let mut line = String::new();
+            said.read_line(&mut line).expect("read");
+            (line, said)
+        });
 
         let settings = ssh_settings(&command, &[], Duration::from_millis(100)).await;
-        tokio::time::sleep(Duration::from_secs(2)).await;
 
         assert_eq!(settings, None);
-        assert!(!late.exists());
+        let (line, mut said) = started.await.expect("it started");
+        assert_eq!(line, "started\n");
+        let mut rest = String::new();
+        said.read_to_string(&mut rest).expect("read");
+        assert_eq!(rest, "", "it went on");
     }
 
     #[test]
