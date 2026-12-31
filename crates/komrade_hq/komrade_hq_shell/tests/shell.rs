@@ -513,6 +513,26 @@ fn a_change_that_a_daemon_did_not_serve_is_asked_for_again_once_the_inbox_is_bac
 }
 
 #[test]
+fn what_the_inbox_says_when_it_is_back_counts_for_a_change_that_is_asked_for_meanwhile() {
+    let mut shell = live();
+    let looked = vec![change("one"), change("two")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+    let not_served = ShellInput::Refused {
+        stream: Stream::Change(change("two")),
+        refusal: Refusal::NotServed,
+    };
+    shell.handle(not_served, morning());
+    shell.handle(ShellInput::Ended(Stream::Inbox), noon());
+    let back = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+    assert_eq!(back, [ShellEffect::LookAt(looked.clone())]);
+
+    // The branches may have come between the answer of the daemon and its way to here.
+    let again = shell.handle(not_known(), noon());
+
+    assert_eq!(again, [ShellEffect::LookAt(looked)]);
+}
+
+#[test]
 fn a_change_that_said_too_much_is_not_asked_for_again_when_the_inbox_is_back() {
     let mut shell = live();
     let looked = vec![change("one"), change("two")];

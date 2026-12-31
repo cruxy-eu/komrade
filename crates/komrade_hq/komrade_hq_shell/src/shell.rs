@@ -1912,6 +1912,7 @@ impl Shell {
 
     /// The daemon may be another one than before, so what the last one did not serve is asked for again.
     fn inbox_is_back(&mut self) -> Vec<ShellEffect> {
+        let said_more = self.inbox_said_more();
         let mut is_asked_again = false;
         for looked_at in &mut self.looking {
             if looked_at.stream.connection == Connection::NotServed {
@@ -1921,7 +1922,7 @@ impl Shell {
         }
         match is_asked_again {
             true => vec![self.look()],
-            false => self.inbox_said_more(),
+            false => said_more,
         }
     }
 
