@@ -17,7 +17,9 @@ use tokio::sync::{Semaphore, mpsc as from_the_window};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::follow::{Arrived, Batch, FollowConfiguration, START_THE_NEW_DAEMON, not_answered};
+use crate::follow::{
+    Arrived, Batch, FollowConfiguration, START_THE_NEW_DAEMON, may_open_later, not_answered,
+};
 use crate::hq::Input;
 
 /// What a terminal writes within this time reaches the window as one: it draws no more often.
@@ -319,7 +321,7 @@ impl Following {
             Ok((reader, writer, first))
         })
         .retry(self.configuration.waits())
-        .when(|error: &Exn<SubjectStreamError>| is_tried_again(error))
+        .when(|error: &Exn<SubjectStreamError>| may_open_later(error))
         .notify(|error: &Exn<SubjectStreamError>, _| {
             tracing::debug!(session = %self.session, "a terminal did not open: {error:?}");
             let reason = reason(error);
@@ -444,25 +446,9 @@ async fn until_let_go(
     }
 }
 
-/// Whether a stream that did not open may open later. One of a session that is not there, or of a daemon of another
-/// version, does not.
-fn is_tried_again(error: &SubjectStreamError) -> bool {
-    match error {
-        SubjectStreamError::Unreachable
-        | SubjectStreamError::Stopped
-        | SubjectStreamError::NotProven
-        | SubjectStreamError::Closed { .. } => true,
-        SubjectStreamError::NotKnown
-        | SubjectStreamError::NotAllowed
-        | SubjectStreamError::NotServed { .. }
-        | SubjectStreamError::TooLarge
-        | SubjectStreamError::Unreadable => false,
-    }
-}
-
 /// How a stream that was open is over, when its reader failed with `error`.
 fn broke_off(error: &SubjectStreamError) -> Over {
-    match is_tried_again(error) {
+    match may_open_later(error) {
         true => Over::BrokeOff {
             reason: reason(error),
         },
@@ -502,13 +488,6 @@ fn ended(end: TerminalEnd) -> End {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_terminal_is_tried_again_when_the_daemon_does_not_know_who_asks_and_not_when_it_is_for_others()
-     {
-        assert!(is_tried_again(&SubjectStreamError::NotProven));
-        assert!(!is_tried_again(&SubjectStreamError::NotAllowed));
-    }
 
     #[test]
     fn of_the_sizes_that_wait_after_each_other_the_last_one_counts_and_what_i_typed_keeps_its_place()
