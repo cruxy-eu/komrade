@@ -311,6 +311,10 @@ fn held(to_give_up: &ToGiveUp, begun: Option<Begun>) -> Held {
             NestedWork::NotRead { not_read } => {
                 format!("another repository, `{path}`, which cannot be read: {not_read}")
             }
+            NestedWork::Folder { folder_of } => format!(
+                "the files in `{path}`, a folder of the workspace `{folder_of}` that is no git repository, so Komrade \
+                 cannot tell what is in them"
+            ),
         }
     });
     let worktrees = worktrees

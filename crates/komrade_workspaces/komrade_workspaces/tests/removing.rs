@@ -9,11 +9,11 @@ use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndOccupantsError,
     EndWorkspaceError, FilesLeft, FindOutsideError, ForgetWorkspaceError, ForgottenClone,
     FoundCheckouts, FoundWorktree, HeadAt, HeldBack, HubProject, IfWorkIsLost, InConfiguredProject,
-    Input, KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output, OutsideWorktree,
-    Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
-    Removed, Request, RequestId, TreeKnown, TreeSearch, UnreadableWorkspace, WhatToRemove, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    Input, KeptWorkspaces, LeftInError, MergedAt, Nested, NestedNotKnown, Occupant, Output,
+    OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError,
+    RemoveWorktreeError, Removed, Request, RequestId, TreeKnown, TreeSearch, UnreadableWorkspace,
+    WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 use komrade_workspaces_conformance::a_workspace;
 
@@ -235,6 +235,7 @@ fn a_discovered_worktree_goes_once_nothing_would_be_lost_and_nothing_runs_there(
             id: ID,
             worktrees: vec!["/git/kp/authz".into()],
             within: "/git/kp".into(),
+            places: BTreeMap::new(),
         }]
     );
     assert_eq!(
@@ -381,6 +382,7 @@ fn a_whole_clone_goes_only_with_everything_named_that_goes_with_it() {
             id: ID,
             path: "/git/kp/main".into(),
             within: "/git/kp".into(),
+            places: BTreeMap::new(),
         }]
     );
     assert_eq!(
@@ -829,6 +831,58 @@ fn nothing_is_removed_while_the_workspaces_of_another_project_are_not_known() {
 }
 
 #[test]
+fn a_project_that_is_declared_after_the_look_stops_a_removal_until_the_first_file_goes() {
+    let declares = |hub: &mut Workspaces| {
+        hears(hub, two_projects());
+        let loaded = Ok(KeptWorkspaces::default());
+        let project = docs();
+        hears(hub, Input::Loaded { project, loaded });
+    };
+    let shell = || Occupant {
+        id: "shell".into(),
+        name: "zsh".into(),
+    };
+    let asked = || {
+        let mut hub = hub(KeptWorkspaces::default());
+        let ask = remove_ending("/git/kp/authz", WhatToRemove::Worktree, &[], &["shell"]);
+        hears(&mut hub, ask);
+        hub
+    };
+    let read = |hub: &mut Workspaces| {
+        let work = vec![Ok(work_at("/git/kp/authz", 0))];
+        looks(hub, Input::WorkRead { id: ID, work })
+    };
+    let is_refused = |outputs: &[Output]| {
+        let error = refused(outputs).to_string();
+        assert!(error.contains("the project `docs`"), "{error}");
+    };
+
+    let mut while_it_is_read = asked();
+    declares(&mut while_it_is_read);
+    read(&mut while_it_is_read);
+    is_refused(&hears(&mut while_it_is_read, nobody()));
+
+    let mut while_a_session_ends = asked();
+    read(&mut while_a_session_ends);
+    let occupants = Ok([shell()].into());
+    hears(
+        &mut while_a_session_ends,
+        Input::OccupantsRead { id: ID, occupants },
+    );
+    declares(&mut while_a_session_ends);
+    let ended = Input::OccupantsEnded {
+        id: ID,
+        ended: Ok(()),
+    };
+    let outputs = hears(&mut while_a_session_ends, ended);
+    is_refused(&outputs);
+    let RemoveCheckoutError::NotRemoved { ended, .. } = refused(&outputs) else {
+        panic!("it says what ended: {outputs:?}");
+    };
+    assert_eq!(*ended, [shell()].into());
+}
+
+#[test]
 fn a_workspace_is_known_by_where_it_really_is() {
     let of_docs = || {
         let mut hub = hub(KeptWorkspaces::default());
@@ -870,15 +924,20 @@ fn a_workspace_is_known_by_where_it_really_is() {
         &[("/work", "/git/kp")],
     );
 
-    for refusal in [elsewhere, in_it] {
-        assert_eq!(
-            *refused(&refusal),
-            RemoveCheckoutError::HoldsWorkspace {
-                path: "/git/kp/main".into(),
-                workspace: at("docs/authz"),
-            }
-        );
-    }
+    assert_eq!(
+        *refused(&elsewhere),
+        RemoveCheckoutError::HoldsWorkspace {
+            path: "/git/kp/main".into(),
+            workspace: at("docs/authz"),
+        }
+    );
+    assert!(
+        matches!(
+            refused(&in_it),
+            RemoveCheckoutError::NotRemoved { reason, .. } if reason.contains("the project `docs`")
+        ),
+        "{in_it:?}"
+    );
     assert!(matches!(another.as_slice(), [Output::ReadOccupants { .. }]));
     assert_eq!(
         *refused(&itself),
@@ -1190,14 +1249,22 @@ fn the_clones_of_a_removed_project_are_forgotten_and_nothing_else_of_them_goes()
 
 /// Whether `path` may go by itself with `others`, where no symbolic link leads anywhere.
 fn may_go(hub: &Workspaces, path: &str, others: &[&str]) -> Result<(), HeldBack> {
+    let nested = |path: &&str| Nested {
+        path: path.into(),
+        work: Ok(WorkToLose::default()),
+    };
+    may_go_with(hub, path, &others.iter().map(nested).collect::<Vec<_>>())
+}
+
+fn may_go_with(hub: &Workspaces, path: &str, nested: &[Nested]) -> Result<(), HeldBack> {
     let claimed = hub.claimed();
-    let others = others.iter().map(PathBuf::from).collect();
-    let paths = claimed.paths().chain(&others).cloned();
+    let nested_at = nested.iter().map(|it| &it.path);
+    let paths = claimed.paths().chain(nested_at).cloned();
     let resolved = paths
         .chain([path.into()])
         .map(|path| (path.clone(), path))
         .collect();
-    claimed.may_go(Path::new(path), &others, &resolved)
+    claimed.may_go(Path::new(path), nested, &BTreeSet::new(), &resolved)
 }
 
 #[test]
@@ -1216,8 +1283,17 @@ fn a_worktree_goes_by_itself_unless_a_workspace_or_a_project_would_go_or_lose_it
         Err(HeldBack::HoldsWorkspace { workspace: authz() })
     );
     assert_eq!(
-        may_go(&hub, "/git", &[]),
+        may_go(&hub, "/git", &["/git/kp/authz"]),
         Err(HeldBack::HoldsWorkspace { workspace: authz() })
+    );
+    let folder = Nested {
+        path: "/git/kp/authz".into(),
+        work: Err(NestedNotKnown::IsFolder { workspace: authz() }),
+    };
+    assert_eq!(may_go_with(&hub, "/git/kp/authz/..", &[folder]), Ok(()));
+    assert_eq!(
+        may_go(&hub, "/git", &[]),
+        Err(HeldBack::HoldsProject { project: kp() })
     );
 }
 
@@ -1299,6 +1375,7 @@ fn a_worktree_in_no_project_goes_after_the_same_checks_within_its_configured_pro
             id: ID,
             worktrees: vec![path.into()],
             within: "/git/notes".into(),
+            places: BTreeMap::new(),
         }]
     );
     assert!(matches!(

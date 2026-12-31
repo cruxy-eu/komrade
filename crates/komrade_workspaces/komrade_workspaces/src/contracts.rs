@@ -222,10 +222,14 @@ pub trait Checkouts: Send + Sync {
     ///
     /// A symbolic link at `path`, or between it and `within`, the directory of its project, is an error: what it
     /// leads to is another worktree.
+    ///
+    /// `places` are those that a workspace names. One in `path` with something at it is [`nested`](WorkAt::nested), also
+    /// without a `.git`, and one where nothing is any more is not.
     fn work_in(
         &self,
         path: &Path,
         within: &Path,
+        places: &BTreeMap<PathBuf, WorkspaceAddress>,
     ) -> impl Future<Output = Result<WorkAt, ReadWorktreeError>> + Send;
 
     /// Removes the linked `worktree`, and leaves its branch in the clone. One that is not there is removed.
@@ -251,6 +255,7 @@ pub trait Checkouts: Send + Sync {
         &self,
         path: &Path,
         within: &Path,
+        places: &BTreeMap<PathBuf, WorkspaceAddress>,
     ) -> impl Future<Output = Result<WorkAt, ReadWorktreeError>> + Send;
 
     /// Removes the whole `clone`, its `.git` with it. Its worktrees that are somewhere else keep their files.
@@ -843,7 +848,7 @@ pub struct WorkAt {
     /// None when nothing is there, or no commit yet.
     pub head: Option<HeadAt>,
     pub work: WorkToLose,
-    /// Every other git repository or worktree in it, by its path.
+    /// Every other git repository or worktree in it, by its path, and each folder in it that is a workspace's.
     pub nested: Vec<Nested>,
     /// The linked worktrees somewhere else of every repository that would go: of the clone itself, of each that is
     /// nested in it, and of each submodule. Their files stay, and git cannot read them any more.
@@ -858,7 +863,30 @@ pub struct WorkAt {
 pub struct Nested {
     pub path: PathBuf,
     /// The work in it that is nowhere else, of all its branches when it is a clone itself, or why that is not known.
-    pub work: Result<WorkToLose, String>,
+    pub work: Result<WorkToLose, NestedNotKnown>,
+}
+
+/// Why it is not known what would be lost with something [`Nested`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NestedNotKnown {
+    #[error("{reason}")]
+    NotRead { reason: String },
+    /// It is a place that `workspace` names, with files and without a `.git`: a worktree that lost it, or the directory
+    /// above its worktrees. Git says nothing of them.
+    #[error(
+        "it is a folder of the workspace `{workspace}` and no git repository, so nobody knows what is in its files"
+    )]
+    IsFolder { workspace: WorkspaceAddress },
+}
+
+impl Nested {
+    /// Whether it is only a folder of a workspace, with files.
+    pub fn is_folder(&self) -> bool {
+        match &self.work {
+            Err(NestedNotKnown::IsFolder { .. }) => true,
+            Ok(_) | Err(NestedNotKnown::NotRead { .. }) => false,
+        }
+    }
 }
 
 /// Why it is not known what a worktree holds.

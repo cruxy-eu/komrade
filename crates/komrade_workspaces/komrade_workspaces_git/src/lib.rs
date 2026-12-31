@@ -35,20 +35,20 @@ use komrade_git::command::{self, run_git_at};
 use komrade_git::{
     CheckoutKind, CommitsAt, GitBackend, GitError, GitoxideBackend, UnpushedCommits,
 };
-use komrade_kernel::{BranchName, RemoteUrl};
+use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
 use komrade_workspaces::{
     AtPath, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
     CloneToRemove, FetchBranchError, FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt,
-    IfWorkIsLost, LeftBehind, MadeWorktree, MakeCloneError, MakeWorktreeError, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken, TrackedFilesError,
-    WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    IfWorkIsLost, LeftBehind, MadeWorktree, MakeCloneError, MakeWorktreeError, Nested,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken,
+    TrackedFilesError, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 use crate::checked_out::checked_out_in;
 pub use crate::index::GitIndex;
 
 use crate::cut_off::{AtWork, Begun, CutOff, Gone, NotAdded, real, remove_all_but_its_link};
-use crate::nested::{first_not_named, read_nested, search};
+use crate::nested::{first_not_named, places_in, read_nested, search};
 use crate::worktrees_elsewhere::worktrees_elsewhere;
 
 /// [`Checkouts`] on this machine's disk.
@@ -144,10 +144,15 @@ impl Checkouts for GitCheckouts {
             })
     }
 
-    async fn work_in(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+    async fn work_in(
+        &self,
+        path: &Path,
+        within: &Path,
+        places: &BTreeMap<PathBuf, WorkspaceAddress>,
+    ) -> Result<WorkAt, ReadWorktreeError> {
         let within = within.to_path_buf();
-        let worktree = path.to_path_buf();
-        tokio::task::spawn_blocking(move || work_in(&worktree, &within))
+        let (worktree, places) = (path.to_path_buf(), places.clone());
+        tokio::task::spawn_blocking(move || work_in(&worktree, &within, &places))
             .await
             .unwrap_or_else(|error| {
                 Err(ReadWorktreeError::NotRead {
@@ -171,9 +176,15 @@ impl Checkouts for GitCheckouts {
             .unwrap_or_else(|error| Err(not_removed(&worktree.path, error)))
     }
 
-    async fn work_in_clone(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+    async fn work_in_clone(
+        &self,
+        path: &Path,
+        within: &Path,
+        places: &BTreeMap<PathBuf, WorkspaceAddress>,
+    ) -> Result<WorkAt, ReadWorktreeError> {
         let (clone, within) = (path.to_path_buf(), within.to_path_buf());
-        tokio::task::spawn_blocking(move || whole_clone::work_in(&clone, &within))
+        let places = places.clone();
+        tokio::task::spawn_blocking(move || whole_clone::work_in(&clone, &within, &places))
             .await
             .unwrap_or_else(|error| {
                 Err(ReadWorktreeError::NotRead {
@@ -701,7 +712,11 @@ fn place_of(path: &Path, within: &Path) -> std::io::Result<Place> {
     })
 }
 
-fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+fn work_in(
+    path: &Path,
+    within: &Path,
+    places: &BTreeMap<PathBuf, WorkspaceAddress>,
+) -> Result<WorkAt, ReadWorktreeError> {
     let stays = |reason: String| ReadWorktreeError::Stays {
         path: path.into(),
         reason,
@@ -755,6 +770,12 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
         let found = read(path).map_err(|error| error.to_string())?;
         Ok((found, work_to_lose(path)?))
     };
+    let found = nested.as_deref().unwrap_or_default();
+    let of_workspaces = places_in(path, places, found);
+    let with_places = |mut nested: Vec<Nested>| {
+        nested.extend(of_workspaces);
+        nested
+    };
     match (read(), nested) {
         (Ok((found, there)), Ok(nested)) => Ok(WorkAt {
             path: path.into(),
@@ -763,19 +784,19 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
             branch: found.branch,
             head: there.head,
             work: there.work,
-            nested,
+            nested: with_places(nested),
             worktrees,
         }),
         (Err(reason), nested) => Err(ReadWorktreeError::NotRead {
             path: path.into(),
             reason,
-            nested: nested.unwrap_or_default(),
+            nested: with_places(nested.unwrap_or_default()),
             worktrees,
         }),
         (Ok(_), Err(error)) => Err(ReadWorktreeError::NotRead {
             path: path.into(),
             reason: error.to_string(),
-            nested: Vec::new(),
+            nested: with_places(Vec::new()),
             worktrees,
         }),
     }

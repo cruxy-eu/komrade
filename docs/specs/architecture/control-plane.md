@@ -899,6 +899,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **Archiving and removing give up only what `consent` names**, by the path of each worktree and of each repository in one, and by the ID of each session.
   `lose_work` covers what `work`, `nested`, `worktrees` and `not_read` list, `forget` what `not_found` and `without_git` list, and `end_sessions` what `working` lists; each may be missing, and so may `consent`.
   `nested` lists every other git repository or worktree in the worktrees, ignored or not, with its own work, or with `not_read`, which says why that is not known.
+  A folder there that a workspace names and that is no git repository is listed too, with that workspace as `folder_of`: its files go, and what is in them is not known.
   `worktrees` lists every worktree somewhere else that would lose its clone, because that is nested in one of these worktrees or is a submodule's.
   `without_git` lists each worktree that holds files and lost its `.git`, by its path: it is forgotten, and the files stay.
   `only_tagged` counts the commits that only a tag holds, and that a remote may have.
@@ -1352,7 +1353,7 @@ Nothing ends when the worktree stays:
 
 | Error | Means |
 |---|---|
-| `work-would-be-lost` | The worktree at `directory` holds what I did not agree to lose, and `lose` is all of it: the counts of `uncommitted` files, of `unpushed` commits and of those that are `only_tagged`, the commit at `head`, the `nested` repositories with the same counts, the `worktrees` elsewhere that lose their clone, and why it was `not_read`. |
+| `work-would-be-lost` | The worktree at `directory` holds what I did not agree to lose, and `lose` is all of it: the counts of `uncommitted` files, of `unpushed` commits and of those that are `only_tagged`, the commit at `head`, the `nested` repositories with the same counts, each with why it was `not_read`, or with the workspace that it is a `folder_of` when it is no repository, the `worktrees` elsewhere that lose their clone, and why it was `not_read`. |
 | `in-workspace` | The worktree is that of a `workspace`, and goes with that alone. |
 | `holds-sessions` | Other sessions live in it, by their `terminals`. |
 | `worktree-stays` | It cannot be removed, whatever I agree to: `reason` says why. |

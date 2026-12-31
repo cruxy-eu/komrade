@@ -1129,8 +1129,8 @@ where
                 }
                 (Input::Dropped { project }, gone)
             }),
-            Output::ReadClone { id, path, within } => self.spawn(async move {
-                let read = context.checkouts().work_in_clone(&path, &within).await;
+            Output::ReadClone { id, path, within, places } => self.spawn(async move {
+                let read = context.checkouts().work_in_clone(&path, &within, &places).await;
                 Input::CloneRead { id, read }
             }),
             Output::RemoveClone { id, clone, within } => self.spawn(async move {
@@ -1254,8 +1254,9 @@ where
                 id,
                 worktrees,
                 within,
+                places,
             } => self.spawn(async move {
-                let work = read_work(context.checkouts(), &worktrees, &within).await;
+                let work = read_work(context.checkouts(), &worktrees, &within, &places).await;
                 Input::WorkRead { id, work }
             }),
             Output::AskMerged { id, branches } => {
@@ -1583,10 +1584,11 @@ async fn read_work(
     checkouts: &impl Checkouts,
     worktrees: &[PathBuf],
     within: &Path,
+    places: &BTreeMap<PathBuf, WorkspaceAddress>,
 ) -> Vec<Result<WorkAt, ReadWorktreeError>> {
     let mut work = Vec::new();
     for path in worktrees {
-        work.push(checkouts.work_in(path, within).await);
+        work.push(checkouts.work_in(path, within, places).await);
     }
     work
 }
