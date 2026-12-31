@@ -266,7 +266,7 @@ impl QuestionsServer {
             let (session, id) = (session.clone(), id.clone());
             let waited = match self.shared.tell(Input::Wait { session, id }) {
                 Some(Replied::Waited(waited)) => waited,
-                _ => Waited::NotKnown,
+                _ => Waited::UnknownQuestion,
             };
             if waited != Waited::Open {
                 return wire::waited(waited);

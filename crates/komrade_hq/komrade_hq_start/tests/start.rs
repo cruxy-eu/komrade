@@ -2,9 +2,9 @@
 
 use komrade_hq_start::fixtures::{self, Creating};
 use komrade_hq_start::{
-    BaseView, BesideView, ButtonView, Field, FirstSession, FormView, MenuOf, Model, NoAnswer,
-    Outcome, Places, ProjectPlace, Question, SessionsView, Setting, StartCommand, StartEvent,
-    StartInput, StartState, StartView, Symbol, Told, repeats,
+    BaseView, BesideView, ButtonView, Field, FirstSession, FoldersAre, FormView, MenuOf, Model,
+    NoAnswer, Outcome, Places, ProjectPlace, Question, SessionsView, Setting, StartCommand,
+    StartEvent, StartInput, StartState, StartView, Symbol, Told, repeats,
 };
 use komrade_kernel::{BranchName, FolderName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_review_api::ItemText;
@@ -1310,14 +1310,17 @@ fn a_project_that_was_still_searched_is_asked_for_again_once_it_has_branches() {
     };
     let named = |searched: &[&str]| {
         let mut places = fixtures::places();
-        let platform = places.projects.iter_mut().find(|it| it.folders.len() > 1);
-        let platform = platform.unwrap();
+        let mut projects = places.projects.iter_mut();
+        let platform = projects.find(|it| it.name == project("platform")).unwrap();
         // Only a repository that was named is known before the search, and it has no `release/0.19`.
         platform.default_repositories = match searched {
             [] => Vec::new(),
             _ => vec!["example.com/acme/dashboards".parse().unwrap()],
         };
-        places.searched = searched.iter().map(|it| project(it)).collect();
+        let FoldersAre::Said { searched: is, .. } = &mut places.folders else {
+            panic!("the fixtures say the folders");
+        };
+        *is = searched.iter().map(|it| project(it)).collect();
         places
     };
     let nothing = start.handle(StartInput::Places {
@@ -1344,11 +1347,76 @@ fn a_project_that_was_still_searched_is_asked_for_again_once_it_has_branches() {
 
 /// The projects of the fixtures, with these `folders` in `platform`, whose directory is still searched.
 fn searched_with(folders: &[&str]) -> Places {
+    let folders = folders.iter().map(|it| vec![folder(it)]).collect();
+    Places {
+        folders: FoldersAre::Said {
+            folders: [(project("platform"), folders)].into(),
+            searched: [project("platform")].into(),
+        },
+        ..fixtures::places()
+    }
+}
+
+#[test]
+fn the_folders_that_i_know_stay_when_the_daemon_says_the_projects_alone() {
+    let mut window = Window::in_0_19();
+    window
+        .start
+        .handle(StartInput::Command(StartCommand::Close));
+    let opened = window.start.handle(StartInput::Open {
+        project: Some(project("platform")),
+        folders: vec![folder("0.19")],
+    });
+    let question = opened.iter().find_map(|it| match it {
+        StartEvent::PlacesAsked { question, .. } => Some(*question),
+        _ => None,
+    });
+    let mut without = fixtures::places();
+    without.folders = FoldersAre::NotSaid;
+    window.start.handle(StartInput::Places {
+        question: question.expect("it asks for the projects"),
+        answer: Ok(without),
+    });
+
+    window.look_for("");
+    let menu = window.form().menu.as_ref().expect("the list is open");
+    let folders = menu.lines.iter().map(|it| it.label.as_str());
+    let folders: Vec<_> = folders.filter(|it| it.contains('/')).collect();
+    assert_eq!(
+        folders,
+        ["platform/0.19", "platform/0.20", "platform/0.20/fixes"]
+    );
+}
+
+#[test]
+fn a_folder_is_not_offered_as_new_while_nobody_said_which_there_are() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        project: Some(project("platform")),
+        folders: Vec::new(),
+    });
+    let question = opened.iter().find_map(|it| match it {
+        StartEvent::PlacesAsked { question, .. } => Some(*question),
+        _ => None,
+    });
     let mut places = fixtures::places();
-    let platform = places.projects.iter_mut().find(|it| it.folders.len() > 1);
-    platform.unwrap().folders = folders.iter().map(|it| vec![folder(it)]).collect();
-    places.searched = [project("platform")].into();
-    places
+    places.folders = FoldersAre::NotSaid;
+    start.handle(StartInput::Places {
+        question: question.expect("it asks for the projects"),
+        answer: Ok(places),
+    });
+    let of = MenuOf::Project;
+    start.handle(StartInput::Command(StartCommand::ToggleMenu { of }));
+    let query = "0.19".to_owned();
+    start.handle(StartInput::Command(StartCommand::Search { query }));
+
+    let menu = form(&start).menu.as_ref().expect("the list is open");
+    let lines: Vec<_> = menu.lines.iter().map(|it| it.label.as_str()).collect();
+    assert_eq!(lines, [""; 0]);
+    assert_eq!(
+        menu.note.as_deref(),
+        Some("It is not known which folders there are.")
+    );
 }
 
 /// How long the dialog waits before it asks for the projects again, and the question it asks then.
@@ -1544,7 +1612,6 @@ fn the_projects_are_listed_under_their_factories_which_find_them_too() {
         factory: factory.parse().unwrap(),
         repositories: Vec::new(),
         default_repositories: Vec::new(),
-        folders: std::collections::BTreeSet::new(),
     };
     let mut start = StartState::default();
     let opened = start.handle(StartInput::Open {

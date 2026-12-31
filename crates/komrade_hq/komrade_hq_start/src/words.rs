@@ -19,6 +19,7 @@ use crate::state::Outcome;
 pub(crate) const NEW_FOLDER: &str = "New folder";
 pub(crate) const DEFAULT_BRANCH: &str = "default branch";
 pub(crate) const NO_BRANCHES_YET: &str = "The branches are not known yet.";
+pub(crate) const FOLDERS_NOT_KNOWN: &str = "It is not known which folders there are.";
 pub(crate) const NOTHING_FOUND: &str = "Nothing has these words.";
 
 pub(crate) const A_NAME: &str = "A name";

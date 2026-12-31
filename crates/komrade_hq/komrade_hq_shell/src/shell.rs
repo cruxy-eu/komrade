@@ -624,6 +624,9 @@ pub const NEXT_KEY_WITHIN: chrono::TimeDelta = chrono::TimeDelta::milliseconds(1
 /// How long after the last key of a line that I type in a session the next one still belongs to it.
 pub const TYPES_ON_WITHIN: chrono::TimeDelta = chrono::TimeDelta::seconds(1);
 
+/// How long a key does nothing after a dialog closed by itself: I may have pressed it for that.
+const KEYS_REST_FOR: chrono::TimeDelta = chrono::TimeDelta::milliseconds(500);
+
 /// How long a refresh shows as asking when the sources say nothing.
 /// A forge that fails as it failed before changes nothing on the stream, so the window cannot tell it answered.
 pub const REFRESH_SHOWN_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(15);
@@ -711,6 +714,8 @@ pub enum ShellInput {
     DialogOpened,
     /// The dialog closed.
     DialogClosed,
+    /// The dialog closed, and not by anything that I did.
+    DialogClosedByItself,
     /// The list of the factories has nothing more to do: I chose one, or there is no switch any more.
     FactoriesClosed,
     /// Open the palette on `page`, with `query` typed in it.
@@ -819,6 +824,8 @@ pub struct Shell {
     first_key: Option<FirstKey>,
     /// When the last key came of the line that I type in a session, while I did nothing else since.
     line_typed_at: Option<Timestamp>,
+    /// Until when a key does nothing, after a dialog closed by itself.
+    keys_rest_until: Option<Timestamp>,
     inbox: Followed,
     sessions: Followed,
     fleet: Followed,
@@ -870,6 +877,7 @@ impl Shell {
             tabs: AllTabs::default(),
             first_key: None,
             line_typed_at: None,
+            keys_rest_until: None,
             inbox: OPENING,
             sessions: OPENING,
             fleet: OPENING,
@@ -1177,6 +1185,13 @@ impl Shell {
             ShellInput::DialogClosed => {
                 if self.over == Over::Dialog {
                     self.close();
+                }
+                Vec::new()
+            }
+            ShellInput::DialogClosedByItself => {
+                if self.over == Over::Dialog {
+                    self.close();
+                    self.keys_rest_until = Some(now + KEYS_REST_FOR);
                 }
                 Vec::new()
             }
@@ -1698,6 +1713,11 @@ impl Shell {
             self.line_typed_at = Some(now);
         }
         types_on
+    }
+
+    /// Whether a key that I press at `now` does nothing, wherever the keys are.
+    pub fn keys_rest(&self, now: Timestamp) -> bool {
+        self.keys_rest_until.is_some_and(|until| now < until)
     }
 
     /// The key that waits for the one I press at `now`. It waits no longer.

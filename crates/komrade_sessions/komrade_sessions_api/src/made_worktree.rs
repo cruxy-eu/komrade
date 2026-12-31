@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use komrade_control_api::Operation;
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionId, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
 use crate::Sessions;
@@ -101,4 +101,8 @@ pub struct NestedRepository {
     /// Why its work is not known, when it could not be read. The counts say nothing then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_read: Option<String>,
+    /// It is no repository, and a folder of this workspace. Nobody knows what is in its files, and the counts say
+    /// nothing then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_of: Option<WorkspaceAddress>,
 }

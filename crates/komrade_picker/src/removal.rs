@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use komrade_kernel::WorkspaceAddress;
 use komrade_sessions_api::{
     self as sessions, EndSession, EndSessionError, EndSessionWithWorktree, SessionId,
 };
@@ -264,6 +265,9 @@ fn lost_with(to_give_up: &ToGiveUp) -> Option<String> {
             NestedWork::NotRead { not_read } => {
                 holds(&nested.path, &format!("cannot be read: {not_read}"))
             }
+            NestedWork::Folder {
+                folder_of: workspace,
+            } => folder_of(&nested.path, workspace),
         })
     };
     own.or_else(not_read)
@@ -287,6 +291,9 @@ fn lost_with_session(lose: &sessions::WorkToLose) -> Option<String> {
             if let Some(reason) = &nested.not_read {
                 return holds(&nested.path, &format!("cannot be read: {reason}"));
             }
+            if let Some(workspace) = &nested.folder_of {
+                return folder_of(&nested.path, workspace);
+            }
             let counts = Counts {
                 uncommitted: nested.uncommitted,
                 unpushed: nested.unpushed,
@@ -300,6 +307,13 @@ fn lost_with_session(lose: &sessions::WorkToLose) -> Option<String> {
         .or_else(not_read)
         .or_else(nested)
         .or_else(|| clone_of(lose.worktrees.first()))
+}
+
+fn folder_of(path: &Path, workspace: &WorkspaceAddress) -> Option<String> {
+    Some(format!(
+        "holds a folder of the workspace {workspace}, which is no git repository: {}",
+        path.display()
+    ))
 }
 
 fn holds(nested: &Path, what: &str) -> Option<String> {

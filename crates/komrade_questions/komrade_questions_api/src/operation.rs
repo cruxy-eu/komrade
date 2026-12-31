@@ -132,7 +132,7 @@ pub enum Waited {
     Over,
     Open,
     /// There is no such question of this session, as after a restart of the daemon: ask it again, with the same ID.
-    NotKnown,
+    UnknownQuestion,
     #[serde(other)]
     Unknown,
 }

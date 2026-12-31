@@ -13,10 +13,10 @@ use komrade_workspaces::{
     End, FoundBareClone, FoundCheckouts, FoundTitles, FoundWorktree, HubProject, IfOneFails,
     IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftBehind, LeftInError, ListBranches,
     MakeCloneError, MakeWorktreeError, Output, Placed, Placement, Proposal, Proposals,
-    ProposeWorkspace, Request, RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError,
-    TakeBackError, Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, WorkspaceTitle, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    ProposeWorkspace, RemoveWorktreeError, Request, RequestId, Standing, StartOn, StartWorkspace,
+    StartWorkspaceError, TakeBackError, Taken, Unfinished, WorkAt, WorkToLose, Workspace,
+    WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, WorkspaceTitle, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -973,6 +973,15 @@ fn removing_a_parent_leaves_its_children_with_none() {
 
 /// `kp/fix-inbox` in a hub that was told that its worktree was not made, and what follows from that.
 fn not_made(error: MakeWorktreeError, left: Vec<TakeBackError>) -> (Workspaces, Vec<Output>) {
+    not_made_in(error, left, None)
+}
+
+/// The same, where `directory` stays.
+fn not_made_in(
+    error: MakeWorktreeError,
+    left: Vec<TakeBackError>,
+    directory: Option<Box<LeftBehind>>,
+) -> (Workspaces, Vec<Output>) {
     let mut hub = hub_with_a_clone();
     placed(&mut hub, asking("fix inbox"), &[], &[]).expect("a workspace");
     let saved = Ok(());
@@ -980,7 +989,7 @@ fn not_made(error: MakeWorktreeError, left: Vec<TakeBackError>) -> (Workspaces, 
     let made = Err(WorktreesNotMade {
         error,
         left,
-        directory: None,
+        directory,
     });
     let failed = hears(&mut hub, Input::WorktreesMade { id: ID, made });
     (hub, failed)
@@ -1094,6 +1103,60 @@ fn a_workspace_of_which_something_stays_is_kept_and_says_what() {
             }]
         );
         assert_eq!(hub.of_project(&kp()).count(), 1);
+    }
+}
+
+#[test]
+fn a_directory_that_stays_is_named_unless_what_is_left_says_where_it_is() {
+    let branch = TakeBackError::Branch {
+        branch: branch("fix/inbox"),
+        reason: "it moved on".into(),
+    };
+    let platform = || PathBuf::from("/git/kp/fix-inbox/platform");
+    let gone = TakeBackError::Worktree {
+        error: RemoveWorktreeError::NothingFound {
+            path: platform(),
+            reason: "its disk may be missing".into(),
+        },
+    };
+    let there = TakeBackError::Worktree {
+        error: RemoveWorktreeError::NotRemoved {
+            path: platform(),
+            reason: "a file is in use".into(),
+        },
+    };
+    let half_made = |error: &TakeBackError| MakeWorktreeError::HalfMade {
+        path: platform(),
+        reason: "a hook failed".into(),
+        error: Box::new(error.clone()),
+    };
+    let named = ". The directory `/git/kp/fix-inbox` was not removed, because it holds `notes`";
+
+    for (error, left, is_named) in [
+        (disk_is_full(), vec![branch.clone()], true),
+        (disk_is_full(), vec![gone.clone()], true),
+        (disk_is_full(), vec![there.clone()], false),
+        (disk_is_full(), vec![branch.clone(), there.clone()], false),
+        (half_made(&branch), vec![], true),
+        (half_made(&there), vec![], false),
+        (half_made(&branch), vec![there], false),
+    ] {
+        let directory = LeftBehind {
+            path: "/git/kp/fix-inbox".into(),
+            reason: "it holds `notes`".into(),
+        };
+        let (_, failed) = not_made_in(error, left, Some(Box::new(directory)));
+
+        let [
+            Output::Answer {
+                answer: Answer::Started(Err(error)),
+                ..
+            },
+        ] = failed.as_slice()
+        else {
+            panic!("it is kept: {failed:?}");
+        };
+        assert_eq!(error.to_string().ends_with(named), is_named, "{error}");
     }
 }
 

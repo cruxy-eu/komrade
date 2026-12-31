@@ -1359,7 +1359,7 @@ pub(crate) mod tests {
             NoTerminal,
             komrade_control_server::AttachError<komrade_sessions_api::TerminalEnd>,
         > {
-            Err(komrade_control_server::AttachError::NotKnown)
+            Err(komrade_control_server::AttachError::UnknownSubject)
         }
 
         async fn list(

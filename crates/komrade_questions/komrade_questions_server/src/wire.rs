@@ -488,6 +488,6 @@ pub(crate) fn waited(waited: core::Waited) -> api::Waited {
         core::Waited::Answered(it) => api::Waited::Answered { given: given(&it) },
         core::Waited::Over => api::Waited::Over,
         core::Waited::Open => api::Waited::Open,
-        core::Waited::NotKnown => api::Waited::NotKnown,
+        core::Waited::UnknownQuestion => api::Waited::UnknownQuestion,
     }
 }

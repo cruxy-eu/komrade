@@ -832,10 +832,10 @@ fn marks_whose_time_is_over_stay_at_the_start_until_every_source_looked_everywhe
         assert_eq!(about_marks(&outputs), []);
         review
     };
-    let looked_at_a_part = || {
+    let looked = |looked| {
         let mut input = scene.stated(late, Vec::new());
         if let Input::BranchesStated { stated, .. } = &mut input {
-            stated.looked = Looked::NotEverywhere;
+            stated.looked = looked;
         }
         input
     };
@@ -844,11 +844,13 @@ fn marks_whose_time_is_over_stay_at_the_start_until_every_source_looked_everywhe
     // The branch is found with the rest, though the forge answered long before.
     let mut review = started(Some(1));
     let answered = review.handle(nothing_open(), scene.at(late));
-    let a_part = review.handle(looked_at_a_part(), scene.at(late));
+    let a_part = review.handle(looked(Looked::NotEverywhere), scene.at(late));
+    let not_one_place = review.handle(looked(Looked::WhereItCould), scene.at(late));
     let branch = scene.checkout(&scene.widgets(), "feature/one");
     let found = review.handle(scene.stated(late, vec![branch]), scene.at(late));
     assert_eq!(about_marks(&answered), []);
     assert_eq!(about_marks(&a_part), []);
+    assert_eq!(about_marks(&not_one_place), []);
     assert_eq!(about_marks(&found), [Output::SaveChangeMarks(marks(None))]);
 
     // No checkout has the branch, and the forge has not said whether its pull request is open.

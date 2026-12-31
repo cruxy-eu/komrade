@@ -18,7 +18,7 @@ pub enum SessionWindowError {
     RestartFailed { reason: String },
     #[error("the window operation failed: {reason}")]
     Failed { reason: String },
-    /// The window may be open, and its command may run.
+    /// The window may be open and run its command, be closed, or have its new name.
     #[error("whether the window operation was done is not known: {reason}")]
     NotKnown { reason: String },
 }
@@ -26,6 +26,16 @@ pub enum SessionWindowError {
 fn failed(error: impl ToString) -> SessionWindowError {
     SessionWindowError::Failed {
         reason: error.to_string(),
+    }
+}
+
+/// Why a window was not changed, or may have been.
+fn not_changed(error: &WindowError) -> SessionWindowError {
+    match error {
+        WindowError::NotKnown { reason } => SessionWindowError::NotKnown {
+            reason: reason.clone(),
+        },
+        WindowError::Unsupported | WindowError::NotFound(_) | WindowError::Failed => failed(error),
     }
 }
 
@@ -70,14 +80,7 @@ pub(in crate::client) fn run<C: Context>(
         })?,
     };
     pty.run_window(window, cmd, &session.path)
-        .map_err(|error| match &*error {
-            WindowError::NotKnown { reason } => SessionWindowError::NotKnown {
-                reason: reason.clone(),
-            },
-            WindowError::Unsupported | WindowError::NotFound(_) | WindowError::Failed => {
-                failed(error)
-            }
-        })
+        .map_err(|error| not_changed(&error))
 }
 
 /// Kill the window called `window`, ending its command.
@@ -86,7 +89,9 @@ pub(in crate::client) fn kill<C: Context>(
     session: &Session,
     window: &str,
 ) -> Result<(), SessionWindowError> {
-    connect(ctx, session)?.kill_window(window).map_err(failed)
+    connect(ctx, session)?
+        .kill_window(window)
+        .map_err(|error| not_changed(&error))
 }
 
 /// Rename the window called `window` to `to`.
@@ -98,7 +103,7 @@ pub(in crate::client) fn rename<C: Context>(
 ) -> Result<(), SessionWindowError> {
     connect(ctx, session)?
         .rename_window(window, to)
-        .map_err(failed)
+        .map_err(|error| not_changed(&error))
 }
 
 fn connect<C: Context>(
