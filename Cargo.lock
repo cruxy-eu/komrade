@@ -6599,6 +6599,7 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "komrade_control_api",
+ "komrade_hq_code",
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_kernel",
@@ -6606,6 +6607,15 @@ dependencies = [
  "komrade_review_diff",
  "komrade_workspaces_api",
  "pulldown-cmark",
+]
+
+[[package]]
+name = "komrade_hq_code"
+version = "0.1.0"
+dependencies = [
+ "gpui-component",
+ "gpui-pre",
+ "komrade_hq_theme",
 ]
 
 [[package]]
