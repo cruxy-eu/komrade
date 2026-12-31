@@ -7,11 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use komrade_kernel::{MailMark, MessageId, SafehouseId, SessionId};
+use komrade_kernel::{MailMark, MessageId, SafehouseId, SessionAddress, SessionId};
 use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, AgentProcess, Answer, Arrived, Body, CheckError, CheckMail,
     CheckedMail, Delivery, DeliveryError, DeliveryPrinted, Ended, Filed, HandedMail, HearError,
-    HearMail, HeardMail, Input, Kind, KnownMail, KnownProject, KnownWake, KnownWorkspace,
+    HearMail, HeardMail, Input, Kind, KnownDelivery, KnownProject, KnownWake, KnownWorkspace,
     KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
     LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError, MarkRead,
     MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
@@ -391,6 +391,23 @@ impl Mail {
         }
     }
 
+    /// What is known for the agent of `session` at `address` that takes its mail.
+    pub fn takes_delivery(
+        &mut self,
+        session: &SessionId,
+        address: Option<SessionAddress>,
+    ) -> KnownDelivery {
+        let answer = self.answered_at_once(|ticket| Input::TakesDelivery {
+            ticket,
+            session: session.clone(),
+            address,
+        });
+        match answer {
+            Answer::KnownDelivery(known) => known,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
     /// Takes the mail of an agent with addresses as they are now.
     pub async fn take(
         &mut self,
@@ -398,9 +415,9 @@ impl Mail {
         take: TakeDelivery,
     ) -> Result<Delivery, DeliveryError> {
         let addresses = match &actor {
-            Actor::Session { id, .. } => match self.walkie_talkie.mail_of(id) {
-                KnownMail::NotKnown { addresses } => addresses,
-                KnownMail::Nothing => panic!("nothing is unread, so nobody has to look"),
+            Actor::Session { id, address } => match self.takes_delivery(id, address.clone()) {
+                KnownDelivery::NotKnown { addresses } => addresses,
+                KnownDelivery::Known(_) => panic!("nothing is unread, so nobody has to look"),
             },
             Actor::Me => Default::default(),
         };

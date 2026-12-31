@@ -41,7 +41,7 @@ use komrade_control_server::{
 use komrade_kernel::{MailMark, MessageId, SessionAddress, SessionId};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
-    DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, KnownWake, Loaded,
+    DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownDelivery, KnownWake, Loaded,
     LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
     MailStores, MessageReference, NotWoken, Output, Reference, Request, Resting, Rests, SendError,
     SendMessage, Sent, Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake,
@@ -172,10 +172,11 @@ enum Message {
         request: Box<Request>,
         reply: oneshot::Sender<Answer>,
     },
-    /// What is known of the mail of a session without reading any.
-    MailOf {
+    /// What is known for the agent of a session that takes its mail.
+    TakesDelivery {
         session: SessionId,
-        reply: oneshot::Sender<KnownMail>,
+        address: Option<SessionAddress>,
+        reply: oneshot::Sender<Answer>,
     },
     /// What is known for whoever waits to wake the agent of a session.
     WaitsToWake {
@@ -310,18 +311,18 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
     ) -> Option<Result<Delivery, DeliveryError>> {
         let SessionAsks { id, address } = session;
         let (reply, answered) = oneshot::channel();
-        let asked = Message::MailOf {
+        let asked = Message::TakesDelivery {
             session: id.clone(),
+            address: address.clone(),
             reply,
         };
         self.messages.send(asked).ok()?;
-        let addresses = match (answered.await.ok()?, &address) {
-            (KnownMail::Nothing, Some(address)) => {
-                return Some(Ok(Delivery::nothing(address.clone().into())));
-            }
-            // It is refused, as one with no address.
-            (KnownMail::Nothing, None) => Default::default(),
-            (KnownMail::NotKnown { addresses }, _) => addresses,
+        let Answer::KnownDelivery(known) = answered.await.ok()? else {
+            return None;
+        };
+        let addresses = match known {
+            KnownDelivery::Known(delivery) => return Some(Ok(delivery)),
+            KnownDelivery::NotKnown { addresses } => addresses,
         };
         // Both may wait for a disk, and one after the other the mail of everybody else would wait with them.
         let (speaks, book) = tokio::join!(
@@ -708,9 +709,17 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                 request,
                 reply,
             } => self.ask(actor, *addresses, request, Waiting::Reply(reply)),
-            Message::MailOf { session, reply } => {
-                // Whoever asked may have left.
-                let _ = reply.send(self.walkie_talkie.mail_of(&session));
+            Message::TakesDelivery {
+                session,
+                address,
+                reply,
+            } => {
+                let ticket = self.ticket(Waiting::Reply(reply));
+                self.handle(Input::TakesDelivery {
+                    ticket,
+                    session,
+                    address,
+                });
             }
             Message::WaitsToWake {
                 session,
