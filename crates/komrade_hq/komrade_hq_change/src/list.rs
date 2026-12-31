@@ -8,6 +8,7 @@ use komrade_review_api::{
     Place, ResolvedBy, Sits, Span, StampKind, Stands, ThreadNow, Threads, WrittenText,
 };
 
+use crate::answers::Talk;
 use crate::drafting::path_of;
 use crate::files::below;
 use crate::ring::Ring;
@@ -85,6 +86,8 @@ pub struct StampsView {
     pub not_sent: usize,
     /// How many are on their way, and nobody said yet how that ended.
     pub on_their_way: usize,
+    /// How many an agent answered, which wait for me.
+    pub answered: usize,
     /// The files that have some of them.
     pub in_files: Vec<StampedFile>,
     /// Whether the list has something to show.
@@ -175,6 +178,8 @@ pub struct StampRow {
     /// The first of the code that it was written on.
     pub code: String,
     pub stands: RowStands,
+    /// The last answer, when it waits for me and the code has no line to read it under.
+    pub answer: Option<WrittenText>,
 }
 
 /// Where the code of a row is.
@@ -198,6 +203,8 @@ pub enum RowStands {
     HoldsUp,
     OnItsWay,
     Sent,
+    /// An agent answered it, and it waits for me.
+    Answered,
     ResolvedByMe,
     /// The name of the session, while it is there.
     ResolvedBy(Option<String>),
@@ -216,7 +223,7 @@ impl RowStands {
     pub fn is_resolved(&self) -> bool {
         match self {
             Self::ResolvedByMe | Self::ResolvedBy(_) | Self::ResolvedItself => true,
-            Self::NotSent | Self::HoldsUp | Self::OnItsWay | Self::Sent => false,
+            Self::NotSent | Self::HoldsUp | Self::OnItsWay | Self::Sent | Self::Answered => false,
         }
     }
 }
@@ -405,6 +412,8 @@ impl OnChange<'_> {
         let comment = &it.thread.comment;
         let written = &it.thread.written;
         let lines = written.old.as_ref().or(written.new.as_ref());
+        let talk = Talk::of(&it.thread);
+        let last = it.thread.replies.last();
         StampRow {
             change: self.change.clone(),
             thread: it.thread.id,
@@ -429,12 +438,23 @@ impl OnChange<'_> {
                     | None => RowPlace::NotKnown,
                 },
             },
+            answer: match (talk, &it.sits) {
+                (Talk::WaitsForMe, Sits::Outdated { .. } | Sits::Gone { .. } | Sits::NotKnown) => {
+                    last.map(|reply| reply.words.text.clone())
+                }
+                (Talk::WaitsForMe, Sits::At { .. }) | (Talk::Nothing | Talk::WithTheAgent, _) => {
+                    None
+                }
+            },
             code: lines.map_or_else(String::new, |it| first_of(it.span, &it.text.0)),
             stands: match &it.thread.stands {
                 Stands::NotSent if self.holds_up == Some(comment.number) => RowStands::HoldsUp,
                 Stands::NotSent => RowStands::NotSent,
                 Stands::OnItsWay => RowStands::OnItsWay,
-                Stands::Sent { .. } => RowStands::Sent,
+                Stands::Sent { .. } => match talk {
+                    Talk::WaitsForMe => RowStands::Answered,
+                    Talk::Nothing | Talk::WithTheAgent => RowStands::Sent,
+                },
                 Stands::Resolved { by, .. } => match by {
                     ResolvedBy::Me => RowStands::ResolvedByMe,
                     ResolvedBy::Session(id) => {

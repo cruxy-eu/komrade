@@ -6,8 +6,8 @@ use std::sync::Arc;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     AllFiles, AllFilesRow, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions,
-    ChangeState, ChangeView, Code, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter,
-    HEAD_ROWS, Layout, Part, StuckHead, Subject, fixtures,
+    ChangeState, ChangeView, Code, DiffScope, DiffStyle, DrawnRows, FileTree, FilesView, Fold, Gap,
+    Gutter, HEAD_ROWS, Layout, Part, StuckHead, Subject, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy, Zoom, ZoomError};
 
@@ -210,10 +210,11 @@ fn the_head_of_the_file_at_the_top_stays_there_until_the_next_one_pushes_it_out(
         (300., 2, 300.),
         (350., 2, 340.),
     ] {
-        let stuck = all.stuck_head(scrolled, LINE);
+        let stuck = all.stuck_head(DrawnRows::default(), scrolled, LINE);
         assert_eq!(stuck, Some(StuckHead { file, top }), "at {scrolled}");
     }
-    assert_eq!(all.stuck_head(380., LINE), None, "past the end");
+    let past_the_end = all.stuck_head(DrawnRows::default(), 380., LINE);
+    assert_eq!(past_the_end, None);
 }
 
 #[test]
@@ -692,4 +693,32 @@ fn zooming_goes_through_the_sizes_of_the_code_and_is_said_when_it_changes() {
 fn a_zoom_is_one_of_the_sizes_of_the_code() {
     assert_eq!(Zoom::try_from(125).map(Zoom::percent), Ok(125));
     assert_eq!(Zoom::try_from(105), Err(ZoomError { percent: 105 }));
+}
+
+#[test]
+fn the_head_stays_at_the_top_for_as_long_as_an_answer_under_the_last_line_of_its_file() {
+    let all = all_files(&showing_every_file(small()));
+    let second = all.first_row(1).expect("the second file");
+    let is_a_line = |row: &usize| match all.row(*row) {
+        Some(AllFilesRow::File { part, .. }) => match part {
+            Part::Line(_) => true,
+            Part::Head | Part::Note => false,
+        },
+        Some(AllFilesRow::Change { .. } | AllFilesRow::NoFiles { .. } | AllFilesRow::Gap)
+        | None => false,
+    };
+    let after = (0..second).rev().find(is_a_line);
+    let after = after.expect("the first file has lines");
+    let drawn = DrawnRows {
+        gap: Some(Gap { after, rows: 10 }),
+    };
+
+    // Half of the answer is above the top.
+    let scrolled = LINE * (after + 6) as f32;
+    let stuck = all.stuck_head(drawn, scrolled, LINE).expect("a head");
+    assert_eq!((stuck.file, stuck.top), (0, scrolled));
+
+    // Without it that is far into the files after it.
+    let below = all.stuck_head(DrawnRows::default(), scrolled, LINE);
+    assert!(below.is_none_or(|it| it.file > 0));
 }

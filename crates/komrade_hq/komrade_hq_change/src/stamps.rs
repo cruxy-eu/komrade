@@ -11,6 +11,7 @@ use komrade_review_api::{
 use komrade_review_diff::{Layout, LineKind};
 
 use crate::all_files::HEAD_ROWS;
+use crate::answers::{Talk, meet};
 use crate::selection::{CodePoint, Gesture, Selection, Side};
 use crate::view::{Code, CodeCell, CodeRow, DiffView, FilesView};
 
@@ -281,9 +282,9 @@ pub enum Asks {
 /// How strongly a stamp is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strength {
-    /// It was not sent.
+    /// It waits for me: it was not sent, or an agent answered it.
     Full,
-    /// It is on its way, or was sent.
+    /// It is on its way, or with the agent.
     Faint,
 }
 
@@ -318,6 +319,8 @@ pub struct StampView {
     pub words: Option<WrittenText>,
     pub place: Place,
     pub strength: Strength,
+    /// What was said under it.
+    pub talk: Talk,
 }
 
 impl StampView {
@@ -327,6 +330,7 @@ impl StampView {
             return None;
         };
         let comment = &it.thread.comment;
+        let talk = Talk::of(&it.thread);
         Some(Self {
             change: change.clone(),
             path: FilePath::new(path.clone()),
@@ -334,11 +338,14 @@ impl StampView {
             kind: comment.stamp.as_ref().map(|stamp| stamp.kind),
             words: comment.words.as_ref().map(|words| words.text.clone()),
             place: place.clone(),
-            strength: match it.thread.stands {
-                Stands::NotSent => Strength::Full,
-                Stands::OnItsWay | Stands::Sent { .. } => Strength::Faint,
-                Stands::Resolved { .. } => return None,
+            strength: match (&it.thread.stands, talk) {
+                (Stands::Resolved { .. }, _) => return None,
+                (Stands::NotSent, _) | (_, Talk::WaitsForMe) => Strength::Full,
+                (Stands::OnItsWay | Stands::Sent { .. }, Talk::Nothing | Talk::WithTheAgent) => {
+                    Strength::Faint
+                }
             },
+            talk,
         })
     }
 
@@ -380,7 +387,7 @@ impl StampView {
     }
 
     /// How much it is on, to tell the smaller one of two.
-    fn size(&self) -> (u32, u32) {
+    pub(crate) fn size(&self) -> (u32, u32) {
         let spans = [self.place.old, self.place.new].into_iter().flatten();
         let lines = spans.clone().map(|it| it.count).sum();
         let columns = spans.filter_map(|it| it.columns);
@@ -423,8 +430,8 @@ pub fn on_line<'a>(
     on_it.collect()
 }
 
-/// The one of `stamps` that has the bar or the letter at a line that is whole in it: one that was not sent goes first, or a
-/// faint one would hide that there is something to send.
+/// The one of `stamps` that has the bar or the letter at a line that is whole in it: one that was not sent goes first, or
+/// another would hide that there is something to send, and then one that an agent answered.
 pub fn at_the_numbers<'a, 'b>(
     stamps: impl IntoIterator<Item = &'b OnLine<'a>>,
 ) -> Option<&'b OnLine<'a>>
@@ -433,9 +440,10 @@ where
 {
     let stamps = stamps.into_iter();
     let on_the_line = stamps.filter(|it| it.covers == Covers::TheLine);
-    on_the_line.min_by_key(|it| match it.stamp.strength {
-        Strength::Full => 0,
-        Strength::Faint => 1,
+    on_the_line.min_by_key(|it| match (it.stamp.strength, it.stamp.talk) {
+        (Strength::Full, Talk::Nothing | Talk::WithTheAgent) => 0,
+        (Strength::Full, Talk::WaitsForMe) => 1,
+        (Strength::Faint, _) => 2,
     })
 }
 
@@ -487,12 +495,6 @@ pub(crate) fn is_partly_on(threads: &Threads, path: &FilePath, place: &Place) ->
     let Threads::Ready { threads } = threads else {
         return false;
     };
-    let meet = |one: Option<Span>, other: Option<Span>| {
-        let (Some(one), Some(other)) = (one, other) else {
-            return false;
-        };
-        one.start < other.start + other.count && other.start < one.start + one.count
-    };
     threads
         .iter()
         .any(|it| match (&it.sits, &it.thread.stands) {
@@ -503,7 +505,7 @@ pub(crate) fn is_partly_on(threads: &Threads, path: &FilePath, place: &Place) ->
                     place: on,
                 },
                 _,
-            ) => at == path.as_str() && (meet(on.old, place.old) || meet(on.new, place.new)),
+            ) => at == path.as_str() && meet(on, place),
             (Sits::Outdated { .. } | Sits::Gone { .. } | Sits::NotKnown, _) => false,
         })
 }

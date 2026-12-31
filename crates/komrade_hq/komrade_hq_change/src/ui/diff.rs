@@ -18,12 +18,14 @@ use komrade_hq_theme::bits::{kbd, nothing};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::{Layout, LineKind};
 
+use super::answer::{InTheGap, UnderItsLine};
 use super::code::{Painted, PaintedCell, PaintedLine};
 use super::files::lines_of_both_sides;
 use super::ring;
 use super::stamps::{NextToTheCode, OnFile, bar, frame, letter, said, under_the_parts};
 use super::{Run, Streams, head};
 use crate::all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Part, Place};
+use crate::gap::{Drawn, DrawnRows};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, is_a_drag};
 use crate::stamps::{OnLine, StampView};
 use crate::state::{ChangeCommand, RingOn};
@@ -38,7 +40,7 @@ const NUMBER_LEFT: f32 = 10.;
 const NUMBER_RIGHT: f32 = 2.;
 
 /// The width of the column that says whether a line is added or removed.
-const SIGN_WIDTH: f32 = 12.;
+pub(super) const SIGN_WIDTH: f32 = 12.;
 
 /// How much of the room of a line what is said of its stamps takes at most, unless the code leaves more.
 const MOST_SAID: f32 = 0.5;
@@ -73,6 +75,9 @@ pub(super) struct Drawing {
     pub(super) mouse: Rc<Mouse>,
     /// What I wrote on the code, and the change that I am at.
     pub(super) stamps: Arc<[StampView]>,
+    /// What is open under one of them, and the rows with room for it.
+    pub(super) open: Option<UnderItsLine>,
+    pub(super) rows: DrawnRows,
     pub(super) change: Option<ChangeRef>,
     /// Whether I did nothing among the files yet: then the first scroll is to be said.
     i_did_nothing: bool,
@@ -120,6 +125,7 @@ impl Drawing {
         (column, width): (Pixels, Pixels),
         theme: &Theme,
         mouse: &Rc<Mouse>,
+        (open, rows): (Option<UnderItsLine>, DrawnRows),
     ) -> Self {
         Self {
             theme: theme.clone(),
@@ -133,6 +139,8 @@ impl Drawing {
             clock,
             mouse: Rc::clone(mouse),
             stamps: Arc::clone(&files.stamps),
+            open,
+            rows,
             change: files.change.clone(),
             i_did_nothing: files.i_did_nothing,
         }
@@ -159,8 +167,13 @@ impl Drawing {
 
     /// How wide a column of numbers of `digits` digits is.
     fn number_width(&self, digits: u32) -> Pixels {
-        self.column * digits as f32 + px(NUMBER_LEFT + NUMBER_RIGHT)
+        number_width(self.column, digits)
     }
+}
+
+/// How wide a column of numbers of `digits` digits is, when one of the font is `column` wide.
+pub(super) fn number_width(column: Pixels, digits: u32) -> Pixels {
+    column * digits as f32 + px(NUMBER_LEFT + NUMBER_RIGHT)
 }
 
 /// What a scroll of the code does sideways: it scrolls the code by whole columns of its font, and keeps what is
@@ -288,11 +301,16 @@ pub(super) fn all_files(
         move |range: Range<usize>, _: &mut Window, _: &mut App| {
             let mut sight = sight.borrow_mut();
             range
-                .map(|row| whole_row(&all, row, &mut sight, &drawing, &run))
+                .map(|at| match drawing.rows.shows(at) {
+                    Drawn::Code(row) => whole_row(&all, row, &mut sight, &drawing, &run),
+                    Drawn::GapUnder(row) => in_the_gap(row, &drawing, &run),
+                })
                 .collect::<Vec<AnyElement>>()
         }
     };
-    let list = to_its_axis(uniform_list("every-file", all.rows(), rows)).track_scroll(scroll);
+    let count = drawing.rows.count(all.rows());
+    let list = to_its_axis(uniform_list("every-file", count, rows)).track_scroll(scroll);
+    let list = with_the_answer(list, drawing);
     let list = match words {
         Some(words) => list.with_decoration(words),
         None => list,
@@ -328,7 +346,7 @@ fn below_the_code(
     run: &Run,
 ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
     let handle = scroll.0.borrow().base_handle.clone();
-    let end = drawing.line * rows as f32;
+    let end = drawing.line * drawing.rows.count(rows) as f32;
     let has_a_selection = drawing.selection.is_some();
     let run = Rc::clone(run);
     move |event, window, cx| {
@@ -783,10 +801,14 @@ impl UniformListDecoration for Sticky {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        let drawn = self.drawing.rows;
+        let scrolled = f32::from(-scroll_offset.y);
+        let visible_range = drawn.of_the_code(visible_range);
+        let scrolled_code = drawn.without_the_gap(scrolled, f32::from(line)).code;
         let top = visible_range.start;
         let of = |change: usize| self.all.changes().get(change).cloned();
         let mut sight = self.sight.borrow_mut();
-        let in_view = sight.in_view(&self.all, visible_range.clone(), scroll_offset.y);
+        let in_view = sight.in_view(&self.all, visible_range.clone(), px(-scrolled_code));
         let in_view = in_view.and_then(|place| {
             Some(match place {
                 Place::File(file) => ChangeCommand::InView {
@@ -805,8 +827,7 @@ impl UniformListDecoration for Sticky {
             let run = Rc::clone(&self.run);
             window.defer(cx, move |window, cx| run(command, window, cx));
         }
-        let scrolled = f32::from(-scroll_offset.y);
-        let stuck = self.all.stuck_head(scrolled, f32::from(line));
+        let stuck = self.all.stuck_head(drawn, scrolled, f32::from(line));
         let stuck = stuck.and_then(|stuck| {
             let head = self.all.head(stuck.file)?;
             let stand = stand_with(&self.all, stuck.file);
@@ -844,18 +865,25 @@ fn code(
     let lines = painted.lines();
     let drawn_with = Rc::clone(drawing);
     let run = Rc::clone(run);
-    let list = uniform_list("code", lines.len(), move |range, _, _| {
+    let count = drawing.rows.count(lines.len());
+    let list = uniform_list("code", count, move |range, _, _| {
         let stamps = OnFile::of(&drawn_with.stamps, drawn_with.change.as_ref(), &path);
         range
-            .map(|at| match layout {
-                Layout::Unified => {
+            .map(|at| match (drawn_with.rows.shows(at), layout) {
+                (Drawn::GapUnder(row), _) => in_the_gap(row, &drawn_with, &run),
+                (Drawn::Code(at), Layout::Unified) => {
                     in_one_column(&lines[at], at, gutter, &stamps, &drawn_with, &run)
+                        .into_any_element()
                 }
-                Layout::Split => in_two_columns(&lines[at], at, gutter, &stamps, &drawn_with, &run),
+                (Drawn::Code(at), Layout::Split) => {
+                    in_two_columns(&lines[at], at, gutter, &stamps, &drawn_with, &run)
+                        .into_any_element()
+                }
             })
             .collect()
     });
     let list = to_its_axis(list).track_scroll(scroll);
+    let list = with_the_answer(list, drawing);
     let list = match words {
         Some(words) => list.with_decoration(words),
         None => list,
@@ -873,6 +901,22 @@ fn code(
 fn to_its_axis(mut list: UniformList) -> UniformList {
     list.style().restrict_scroll_to_axis = Some(true);
     list
+}
+
+/// `list`, the rows of the code, with the open answer in the room that they have for it.
+fn with_the_answer(list: UniformList, drawing: &Drawing) -> UniformList {
+    match &drawing.open {
+        Some(open) => list.with_decoration(InTheGap {
+            open: open.clone(),
+            rows: drawing.rows,
+        }),
+        None => list,
+    }
+}
+
+/// A row of the room under the row `row` of the code. The answer is drawn over it, and a selection runs over both.
+fn in_the_gap(row: usize, drawing: &Drawing, run: &Run) -> AnyElement {
+    follows_the_mouse(line(drawing), row, Vec::new(), drawing, run).into_any_element()
 }
 
 fn line(drawing: &Drawing) -> Div {

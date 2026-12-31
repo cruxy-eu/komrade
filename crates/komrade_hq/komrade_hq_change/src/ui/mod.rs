@@ -4,6 +4,7 @@
 //! It draws what [`ChangeView`] shows and decides nothing: a click runs a command of the change, through the
 //! [`Run`] that the app hands in.
 
+mod answer;
 mod code;
 mod diff;
 mod files;
@@ -19,7 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, Entity, FocusHandle, Focusable, IntoElement, Pixels, ScrollHandle, ScrollStrategy,
+    App, Entity, FocusHandle, Focusable, IntoElement, IsZero, Pixels, ScrollHandle, ScrollStrategy,
     UniformListScrollHandle, Window, div, point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
@@ -29,6 +30,8 @@ use komrade_hq_theme::bits::nothing;
 use komrade_review_api::WrittenText;
 
 use crate::all_files::HEAD_ROWS;
+use crate::answers::OpenAnswer;
+use crate::gap::{DrawnRows, Scrolled};
 use crate::list::StampsView;
 use crate::options::OverviewLayout;
 use crate::overview::OverviewView;
@@ -37,6 +40,7 @@ use crate::state::ChangeCommand;
 use crate::tree::TreeRow;
 use crate::view::{ChangeHead, ChangePart, ChangeView, Code, DiffView, FilesView, InSight};
 use crate::words;
+use answer::UnderItsLine;
 use code::Painted;
 use diff::{Drawing, Mouse, ScrollTo, Sight};
 use overview::frame::{self, Frame};
@@ -112,6 +116,18 @@ pub struct ChangePane {
     list: ScrollHandle,
     listed: Option<usize>,
     overview: Frame,
+    /// The rows of the code as they were drawn last.
+    rows: DrawnRows,
+    /// The answer that is open, and the rows with room for it.
+    open: Option<(UnderItsLine, DrawnRows)>,
+}
+
+/// What an open answer is drawn within: the width of the pane, and that of a column of the font of the code.
+#[derive(Clone, Copy)]
+pub struct Within {
+    pub clock: Clock,
+    pub width: Pixels,
+    pub column: Pixels,
 }
 
 /// How many lines the field for my own words grows to.
@@ -196,6 +212,8 @@ impl ChangePane {
             sight: Rc::default(),
             left_over: Rc::default(),
             mouse: Rc::default(),
+            rows: DrawnRows::default(),
+            open: None,
         }
     }
 
@@ -267,15 +285,52 @@ impl ChangePane {
 
     /// The code of one file shows another file from its top, and the code of every file scrolls when the state asks it to
     /// jump. Both stay at what I look at when other rows come or go, from what they showed when
-    /// this was called last: the scroll is as of then, or as I scrolled since.
+    /// this was called last: the scroll is as of then, or as I scrolled since. An answer that has no room yet gets it in the
+    /// next frame, and until then nothing scrolls.
     pub fn show(&mut self, view: &ChangeView) {
+        let measured = self.open.as_ref().map(|(open, _)| &open.answer);
+        if !is_the_same(measured, files_in(view).and_then(|it| it.answer.as_ref())) {
+            return;
+        }
+        let rows = self.open.as_ref().map(|(_, rows)| *rows);
+        let before = std::mem::replace(&mut self.rows, rows.unwrap_or_default());
         let ChangeView::Files(files) = view else {
             self.reading = None;
             self.sight.borrow_mut().leave();
             return;
         };
-        self.scroll_with(files);
+        self.scroll_with(files, before);
         self.bring_in_sight(files);
+    }
+
+    /// Measures the answer that is open in `view`, for the frame that is being drawn. Call it before
+    /// [`ChangePane::change`].
+    pub fn make_room(
+        &mut self,
+        view: &ChangeView,
+        within: Within,
+        theme: &Theme,
+        run: &Run,
+        (window, cx): (&mut Window, &mut App),
+    ) {
+        self.open = files_in(view).and_then(|files| {
+            let answer = files.answer.as_ref()?;
+            let width = self.code.0.borrow().base_handle.bounds().size.width;
+            let open = UnderItsLine {
+                answer: Arc::clone(answer),
+                theme: theme.clone(),
+                clock: within.clock,
+                // Before the first frame of the code it is as wide as its pane.
+                width: match width.is_zero() {
+                    true => within.width,
+                    false => width,
+                },
+                column: within.column,
+                run: Rc::clone(run),
+            };
+            let rows = open.rows(diff::line_height(files), window, cx);
+            Some((open, rows))
+        });
     }
 
     /// Has the row that I did something at last in sight.
@@ -290,36 +345,55 @@ impl ChangePane {
             Code::AllFiles(_) => HEAD_ROWS,
             Code::File(_) | Code::NoFile => 0,
         };
-        if let Some(y) = in_sight(&handle).to_see(acted.row, line, covered) {
+        if let Some(y) = self
+            .rows
+            .to_see(in_sight(&handle), acted.row, line, covered)
+        {
             handle.set_offset(point(handle.offset().x, px(-y)));
         }
     }
 
-    fn scroll_with(&mut self, files: &FilesView) {
+    /// Scrolls the code that was drawn as `before` so far.
+    fn scroll_with(&mut self, files: &FilesView, before: DrawnRows) {
         let handle = self.code.0.borrow().base_handle.clone();
         let offset = handle.offset();
         let line = f32::from(diff::line_height(files));
-        let in_sight = in_sight(&handle);
+        let rows = self.rows;
+        let drawn_in_sight = in_sight(&handle);
+        let scrolled = before.without_the_gap(drawn_in_sight.scrolled, line);
+        let in_sight = before.code_in_sight(drawn_in_sight, line);
+        // Where the code is scrolled to `code` without the gap.
+        let scroll_to = |code: f32| {
+            let y = rows.with_the_gap(Scrolled { code, ..scrolled }, line);
+            handle.set_offset(point(offset.x, px(-y)));
+        };
+        let stays = || {
+            if rows != before {
+                scroll_to(scrolled.code);
+            }
+        };
         if let Code::AllFiles(all) = &files.code {
             self.reading = None;
             match self.sight.borrow_mut().show(files, all, in_sight, line) {
                 Some(ScrollTo::Row(row)) => {
+                    let row = rows.place_of(row);
                     self.code.scroll_to_item_strict(row, ScrollStrategy::Top);
                 }
-                Some(ScrollTo::Offset(y)) => handle.set_offset(point(offset.x, y)),
-                None => {}
+                Some(ScrollTo::Offset(y)) => scroll_to(-f32::from(y)),
+                None => stays(),
             }
             return;
         }
         self.sight.borrow_mut().leave();
         let reading = Reading::of(files);
-        let before = std::mem::replace(&mut self.reading, reading);
-        match (before, &self.reading) {
-            (Some(before), Some(now)) if before.is_of_the_file_of(now) => {
-                if before.diff.key != now.diff.key {
-                    let drawn = Code::File(before.diff);
-                    let scrolled = files.scrolled_from(&drawn, in_sight, line);
-                    handle.set_offset(point(offset.x, px(-scrolled)));
+        let was_reading = std::mem::replace(&mut self.reading, reading);
+        match (was_reading, &self.reading) {
+            (Some(was), Some(now)) if was.is_of_the_file_of(now) => {
+                if was.diff.key == now.diff.key {
+                    stays();
+                } else {
+                    let drawn = Code::File(was.diff);
+                    scroll_to(files.scrolled_from(&drawn, in_sight, line));
                 }
             }
             (None, None) => {}
@@ -346,6 +420,8 @@ impl ChangePane {
             overview_layout: layout,
             width,
         } = shown;
+        let (open, rows) = self.open.clone().unzip();
+        let rows = rows.unwrap_or_default();
         self.show(view);
         self.paint(view, theme);
         let stream = head.map_or(Connection::Connecting, |head| streams.of(&head.change));
@@ -371,12 +447,14 @@ impl ChangePane {
                 let width = self.code.0.borrow().base_handle.bounds().size.width;
                 let sizes = (column, width);
                 let mouse = &self.mouse;
-                let drawing = Drawing::of(changed, streams, clock, sizes, theme, mouse);
+                let drawing =
+                    Drawing::of(changed, streams, clock, sizes, theme, mouse, (open, rows));
                 let drawing = Rc::new(drawing);
                 let words = changed.words.clone().map(|words| NextToTheCode {
                     words,
                     field: self.field.clone(),
                     theme: theme.clone(),
+                    drawn: rows,
                 });
                 match &changed.code {
                     Code::AllFiles(all) => diff::all_files(
@@ -490,6 +568,31 @@ impl ChangePane {
             Some((painted, diff)) if painted.is_of(diff) => Some(painted),
             _ => diff.map(|diff| Painted::of(diff, theme)),
         };
+    }
+}
+
+/// The files that `view` shows.
+fn files_in(view: &ChangeView) -> Option<&FilesView> {
+    match view {
+        ChangeView::Files(files) => Some(files),
+        ChangeView::NoSelection
+        | ChangeView::NoBranch
+        | ChangeView::Waiting
+        | ChangeView::NoPullRequest
+        | ChangeView::NoBase
+        | ChangeView::Fetching
+        | ChangeView::TooLarge
+        | ChangeView::Unavailable(_)
+        | ChangeView::Unreadable => None,
+    }
+}
+
+/// Whether the answer that has room is the one that is open.
+fn is_the_same(measured: Option<&Arc<OpenAnswer>>, open: Option<&Arc<OpenAnswer>>) -> bool {
+    match (measured, open) {
+        (Some(measured), Some(open)) => measured == open,
+        (None, None) => true,
+        (Some(_), None) | (None, Some(_)) => false,
     }
 }
 

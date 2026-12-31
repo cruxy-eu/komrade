@@ -10,6 +10,7 @@ use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure, Timestamp
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::all_files::{AllFiles, row_at};
+use crate::answers::OpenAnswer;
 use crate::files::ListedFile;
 use crate::options::ChangeOptions;
 use crate::selection::{self, CodePoint, Selection, SharedLine, Side};
@@ -203,6 +204,8 @@ pub struct FilesView {
     pub clicked: Option<ClickedLine>,
     /// What I wrote on the code of these files, and is on it now.
     pub stamps: Arc<[StampView]>,
+    /// What was said under one of them, while it is open under its line.
+    pub answer: Option<Arc<OpenAnswer>>,
     /// The field for my own words, while I write some.
     pub words: Option<WordsField>,
     /// What I did last somewhere in the code.
