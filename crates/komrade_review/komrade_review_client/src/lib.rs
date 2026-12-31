@@ -42,8 +42,8 @@ pub use komrade_review_api::{
     ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, Reply, ReplyBy, ReplyStands,
     ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewAsText, ReviewedDiff,
     ReviewsAtMerge, Row, Says, SeenMark, Sending, SendingEnded, Shown, SinceSeen, SinceVerdict,
-    Sits, Source, SourceStatus, Span, StackPlace, StackedChange, StackedPullRequest, Stamp,
-    StampKind, Stands, StopsMerge, TakeCommentsToSend, Thread, ThreadNow, Threads, Timeline,
+    Sits, Source, SourceKind, SourceStatus, Span, StackPlace, StackedChange, StackedPullRequest,
+    Stamp, StampKind, Stands, StopsMerge, TakeCommentsToSend, Thread, ThreadNow, Threads, Timeline,
     TimelineEntry, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, Verdict, ViewState,
     WhyNotRead, Words, Written, WrittenLines, WrittenText,
 };

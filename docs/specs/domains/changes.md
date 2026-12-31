@@ -358,7 +358,7 @@ Review cannot depend on it, so the compiler keeps a row out of review.
 
 | Part | Holds |
 |---|---|
-| A **source** | A name that stays, a title, and its [status](#the-sources-of-the-inbox). |
+| A **source** | A name that stays, a title, its kind, and its [status](#the-sources-of-the-inbox). |
 | A **group** | A name that stays, a title, and its items. |
 | A **row** | A name that stays, a title, badges, what is attached to it, and the rows under it. |
 | An **item** | A row of a group, with everything under it: a workspace, its stack and its sessions. It is what the list orders, filters and counts. |
@@ -624,6 +624,8 @@ The inbox lists where its data comes from, and how current each source is, so an
 | Each forge, by its host | The pull requests that concern me there. |
 
 A source has a name that stays, `workspaces`, `sessions` or `github.com`, and a title, `Workspaces`, `Sessions` or `GitHub`.
+Its kind says whether it is a source of rows or a forge.
+A forge knows of no row, so it is never why there is none.
 
 Each source has a **status**:
 
