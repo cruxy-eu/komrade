@@ -170,11 +170,13 @@ enum Fronts {
     Mine,
 }
 
-/// Whether the daemon was asked for the oldest of the changes that it did not answer.
+/// Whether the daemon was asked for the oldest of my edits. It is asked for one at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Asking {
-    Nothing,
-    TheOldest,
+enum OldestEdit {
+    /// It was not, or there is none.
+    NotAsked,
+    /// It was, and did not answer yet.
+    Asked,
 }
 
 /// The tabs of one workspace that I opened in this window.
@@ -190,7 +192,7 @@ pub(crate) struct Laid {
     lines: BTreeMap<wire::SplitId, LineId>,
     /// What I changed and the daemon did not answer, the oldest first.
     edits: VecDeque<Edit>,
-    asking: Asking,
+    oldest_edit: OldestEdit,
     /// What the daemon answered last, until its stream says it too. What the stream says before that is older.
     answered: Option<wire::LaidOut>,
     pub starting: Option<Starting>,
@@ -218,7 +220,7 @@ impl Laid {
             names: BTreeMap::new(),
             lines: BTreeMap::new(),
             edits: VecDeque::new(),
-            asking: Asking::Nothing,
+            oldest_edit: OldestEdit::NotAsked,
             answered: None,
             starting: None,
             line: None,
@@ -250,7 +252,7 @@ impl Laid {
         self.names.clear();
         self.lines.clear();
         self.edits.clear();
-        self.asking = Asking::Nothing;
+        self.oldest_edit = OldestEdit::NotAsked;
         self.answered = None;
         self.line = None;
         let front = self.panes.front().filter(|tab| is_there(tab)).cloned()?;
@@ -429,9 +431,9 @@ impl Laid {
             return None;
         }
         self.edits.push_back(edit);
-        match self.asking {
-            Asking::TheOldest => None,
-            Asking::Nothing => self.next_request(kept),
+        match self.oldest_edit {
+            OldestEdit::Asked => None,
+            OldestEdit::NotAsked => self.next_request(kept),
         }
     }
 
@@ -440,7 +442,7 @@ impl Laid {
         let layout = self.of_the_daemon(kept)?;
         while let Some(edit) = self.edits.front() {
             if let Some(request) = self.request(edit, &layout) {
-                self.asking = Asking::TheOldest;
+                self.oldest_edit = OldestEdit::Asked;
                 return Some(request);
             }
             self.edits.pop_front();
@@ -541,10 +543,10 @@ impl Laid {
         kept: &Kept,
         names: &mut Names,
     ) -> Option<LayoutRequest> {
-        if self.asking == Asking::Nothing {
+        if self.oldest_edit == OldestEdit::NotAsked {
             return None;
         }
-        self.asking = Asking::Nothing;
+        self.oldest_edit = OldestEdit::NotAsked;
         if let Some(answer) = answer {
             let edit = self.edits.front().cloned();
             if let Some(edit @ Edit::Place { tab, new, .. }) = &edit {
