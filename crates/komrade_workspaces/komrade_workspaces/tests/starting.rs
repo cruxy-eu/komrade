@@ -799,6 +799,48 @@ fn an_archived_workspace_is_no_parent_of_what_starts_from_its_branch() {
 }
 
 #[test]
+fn the_branch_of_an_archived_workspace_is_free_once_git_has_it_no_more() {
+    let archived = changed(kept("kp/authz", "authz", &["feat/authz"]), |it| {
+        it.archived_at = DateTime::from_timestamp(1_900_000_000, 0);
+    });
+    let half_archived = changed(archived.clone(), |it| {
+        it.unfinished = Some(Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::Refuse,
+        });
+    });
+    let on_its_branch = |workspace: &Workspace, there: &[&str]| {
+        let mut hub = hub(
+            vec![workspace.clone()],
+            &[],
+            vec![clone("/git/kp/main", PLATFORM)],
+        );
+        let asked = StartWorkspace {
+            branch: Some(StartOn::New {
+                branch: branch("feat/authz"),
+            }),
+            ..asking("roles")
+        };
+        placed(&mut hub, asked, there, &[])
+    };
+    let taken = StartWorkspaceError::BranchTaken {
+        branch: branch("feat/authz"),
+    };
+
+    let started = on_its_branch(&archived, &["main"]).expect("a workspace");
+    assert_eq!(
+        started.parts().repositories[0].branches,
+        [branch("feat/authz")]
+    );
+    let there = ["main", "feat/authz"];
+    assert_eq!(on_its_branch(&archived, &there), Err(taken.clone()));
+    assert_eq!(
+        on_its_branch(&half_archived, &["main"]),
+        Err(taken),
+        "it may still have it"
+    );
+}
+
+#[test]
 fn a_base_that_one_repository_has_leaves_the_others_on_their_default_branch() {
     let mut hub = hub(
         vec![],

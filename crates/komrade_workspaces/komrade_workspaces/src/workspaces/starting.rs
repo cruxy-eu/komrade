@@ -1089,10 +1089,11 @@ impl Workspaces {
         };
 
         let mut branches: BTreeSet<&BranchName> = taken.branches.values().flatten().collect();
-        // A workspace that is archived, or not made yet, has its branches too.
+        // One that is not made yet has its branches too. One that was archived has let go of them: git says which are there.
         branches.extend(
             workspaces
                 .values()
+                .filter(|workspace| workspace.may_have_worktrees())
                 .flat_map(|workspace| &workspace.parts().repositories)
                 .filter(|held| {
                     checkouts
