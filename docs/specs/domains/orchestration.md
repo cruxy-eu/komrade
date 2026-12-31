@@ -111,6 +111,7 @@ stateDiagram-v2
   pending --> failed: given up
   ready --> failed: given up
   failed --> ready: I reopen it
+  failed --> pending: I reopen it, with open dependencies
   done --> [*]
   failed --> [*]
 ```
@@ -409,7 +410,7 @@ Both roots are kept at the hub of their factory, in its [archive](reviewing.md#t
 | **Root** | `Mission` |
 | **Identifier** | Its `MissionId`, within its factory. |
 | **Entities** | `Task`, by its `TaskId`, and each task's `Dispatch`es, by their `DispatchId`. |
-| **Value objects** | The objective, the coordinator's `Address`, a brief, a task's `ProjectName`, the dependencies, a task's status, its source (local, or a tracker, an issue's key, title and URL), a dispatch's attempt, status and report, the outcome. |
+| **Value objects** | The objective, the coordinator (me, or a session by its `SessionId` with its workspace), a brief, a task's `ProjectName`, the dependencies, a task's status, its source (local, or a tracker, an issue's key, title and URL), a dispatch's attempt, status and report, the outcome. |
 | **Store** | `MissionStore`: load every open root of a factory, load one, save one, remove one. |
 
 Invariants:

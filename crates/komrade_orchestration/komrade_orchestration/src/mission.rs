@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use komrade_kernel::{FactoryName, MissionId, TaskId, WorkspaceAddress};
+use komrade_kernel::{FactoryName, MissionId, TaskId};
 
-use crate::actor::Actor;
+use crate::actor::{Actor, Coordinator};
 use crate::task::{NewTask, Pursuit, Task, TaskStatus};
 use crate::text::Objective;
 
@@ -23,10 +23,7 @@ pub struct MissionParts {
     pub id: MissionId,
     pub factory: FactoryName,
     pub objective: Objective,
-    /// Who hands out its tasks, and hears of them.
-    pub coordinator: Actor,
-    /// Where its workers are shown: the workspace of its coordinator, when it has one.
-    pub workspace: Option<WorkspaceAddress>,
+    pub coordinator: Coordinator,
     pub state: MissionState,
     /// In the order in which they were added, so each comes after those that it depends on.
     pub tasks: Vec<Task>,
@@ -38,8 +35,7 @@ pub struct NewMission {
     pub id: MissionId,
     pub factory: FactoryName,
     pub objective: Objective,
-    pub coordinator: Actor,
-    pub workspace: Option<WorkspaceAddress>,
+    pub coordinator: Coordinator,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +113,6 @@ impl Mission {
                 factory: new.factory,
                 objective: new.objective,
                 coordinator: new.coordinator,
-                workspace: new.workspace,
                 state: MissionState::Open,
                 tasks: Vec::new(),
             },
@@ -180,14 +175,8 @@ impl Mission {
         Ok(())
     }
 
-    /// `to` coordinates it from now on, in `workspace` when it has one. A session that ended coordinates nothing, so I can
-    /// always take the mission from it.
-    pub fn hand_over(
-        &mut self,
-        to: Actor,
-        workspace: Option<WorkspaceAddress>,
-        by: &Actor,
-    ) -> Result<(), HandOverError> {
+    /// `to` coordinates it from now on. A session that ended coordinates nothing, so I can always take the mission from it.
+    pub fn hand_over(&mut self, to: Coordinator, by: &Actor) -> Result<(), HandOverError> {
         let mission = || self.parts.id.clone();
         if !self.is_run_by(by) {
             return Err(HandOverError::NotYours { mission: mission() });
@@ -197,7 +186,6 @@ impl Mission {
             MissionState::Closed => return Err(HandOverError::Closed { mission: mission() }),
         }
         self.parts.coordinator = to;
-        self.parts.workspace = workspace;
         Ok(())
     }
 
@@ -252,7 +240,7 @@ impl Mission {
     fn is_run_by(&self, by: &Actor) -> bool {
         match by {
             Actor::Me => true,
-            Actor::Session { .. } => self.parts.coordinator == *by,
+            Actor::Session { .. } => self.parts.coordinator.is(by),
         }
     }
 

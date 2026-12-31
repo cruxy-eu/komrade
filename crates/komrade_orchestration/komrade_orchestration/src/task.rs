@@ -8,7 +8,8 @@ use crate::text::Brief;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewTask {
     pub id: TaskId,
-    /// The project its work is in.
+    /// The project its work is in. That it is one of the factory is checked before a mission is asked, against the projects
+    /// that the factory is said to have.
     pub project: ProjectName,
     pub brief: Brief,
     /// The tasks that must be done before it.

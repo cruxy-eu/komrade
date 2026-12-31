@@ -2,8 +2,8 @@
 
 use komrade_kernel::{MissionId, SessionId, TaskId};
 use komrade_orchestration::{
-    Actor, AddTaskError, Brief, CloseMissionError, GiveUpError, HandOverError, Mission,
-    MissionError, MissionState, NewMission, NewTask, Objective, ReopenError, TaskStatus,
+    Actor, AddTaskError, Brief, CloseMissionError, Coordinator, GiveUpError, HandOverError,
+    Mission, MissionError, MissionState, NewMission, NewTask, Objective, ReopenError, TaskStatus,
 };
 
 fn mission_id() -> MissionId {
@@ -29,8 +29,10 @@ fn opened() -> Mission {
         id: mission_id(),
         factory: "komrade".parse().unwrap(),
         objective: Objective::new("Search in the inbox").unwrap(),
-        coordinator: coordinator(),
-        workspace: None,
+        coordinator: Coordinator::Session {
+            id: SessionId::from("a1b2c3d4"),
+            workspace: None,
+        },
     })
 }
 
@@ -176,22 +178,24 @@ fn a_closed_mission_keeps_its_tasks_as_they_were() {
 #[test]
 fn a_mission_goes_to_another_coordinator_who_then_runs_it_alone() {
     let (first, second) = (coordinator(), session("e5f6a7b8"));
-    let workspace = || Some("komrade/hq-search".parse().unwrap());
+    let to = || Coordinator::Session {
+        id: SessionId::from("e5f6a7b8"),
+        workspace: Some("komrade/hq-search".parse().unwrap()),
+    };
     let mission = mission_id;
     for by in [first.clone(), Actor::Me] {
         let mut it = with_two();
-        let taken = it.hand_over(second.clone(), workspace(), &second);
+        let taken = it.hand_over(to(), &second);
         assert_eq!(taken, Err(HandOverError::NotYours { mission: mission() }));
 
-        it.hand_over(second.clone(), workspace(), &by).unwrap();
-        assert_eq!(it.parts().coordinator, second);
-        assert_eq!(it.parts().workspace, workspace());
+        it.hand_over(to(), &by).unwrap();
+        assert_eq!(it.parts().coordinator, to());
         let added = it.add_task(task('c', &[]), &first);
         assert_eq!(added, Err(AddTaskError::NotYours { mission: mission() }));
         it.add_task(task('c', &[]), &second).unwrap();
 
         it.close(&second).unwrap();
-        let handed = it.hand_over(Actor::Me, None, &Actor::Me);
+        let handed = it.hand_over(Coordinator::Me, &Actor::Me);
         assert_eq!(handed, Err(HandOverError::Closed { mission: mission() }));
     }
 }
