@@ -1,5 +1,5 @@
 use crate::attempts::AttemptId;
-use crate::pairing::{Invites, PairHandler};
+use crate::pairing::{Invites, Moment, PairHandler};
 use crate::{Identity, MachineEntry, MachineId, Machines, NetError, PairTicket};
 use exn::{Result, ResultExt, bail};
 use iroh::endpoint::{Builder, Connection, presets};
@@ -130,7 +130,7 @@ impl Mesh {
         }
         Ok(PairTicket {
             addr: self.endpoint().addr(),
-            secret: self.inner.invites.open(),
+            secret: self.inner.invites.open(Moment::now()),
         })
     }
 
