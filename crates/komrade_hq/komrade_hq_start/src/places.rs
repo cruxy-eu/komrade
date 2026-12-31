@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use komrade_fleet_api::Directory;
 use komrade_kernel::{FactoryName, FolderName, ProjectName, Repository};
-use komrade_workspaces_api::{Contents, Tree};
+use komrade_workspaces_api::{Contents, ProjectStatus, ProjectTree, Tree};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectPlace {
@@ -50,6 +50,8 @@ impl WorkPlace {
 pub struct Places {
     pub factories: Vec<FactoryName>,
     pub projects: Vec<ProjectPlace>,
+    /// Those of them whose directory is still searched: folders of them and repositories may be missing.
+    pub searched: BTreeSet<ProjectName>,
 }
 
 impl Places {
@@ -69,9 +71,12 @@ impl Places {
             repositories: project.repositories,
             default_repositories: project.default_repositories,
         });
+        let is_searched = |it: &&ProjectTree| it.status == ProjectStatus::Reading;
+        let searched = tree.projects.iter().filter(is_searched);
         Self {
             factories: fleet.factories.into_iter().map(|it| it.name).collect(),
             projects: projects.collect(),
+            searched: searched.map(|it| it.name.clone()).collect(),
         }
     }
 

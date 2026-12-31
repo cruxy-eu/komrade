@@ -1292,6 +1292,57 @@ fn nothing_is_created_before_it_is_known_which_branch_it_starts_from() {
 }
 
 #[test]
+fn a_project_that_was_still_searched_is_asked_for_again_once_it_has_branches() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        project: Some(project("platform")),
+        folders: vec![folder("0.19")],
+    });
+    let [
+        StartEvent::Opened,
+        StartEvent::PlacesAsked {
+            question: places, ..
+        },
+        StartEvent::BranchesAsked { question, list, .. },
+    ] = opened.as_slice()
+    else {
+        panic!("it asks for the projects and the branches: {opened:?}");
+    };
+    let named = |searched: &[&str]| {
+        let mut places = fixtures::places();
+        let platform = places.projects.iter_mut().find(|it| it.folders.len() > 1);
+        let platform = platform.unwrap();
+        // Only a repository that was named is known before the search, and it has no `release/0.19`.
+        platform.default_repositories = match searched {
+            [] => Vec::new(),
+            _ => vec!["example.com/acme/dashboards".parse().unwrap()],
+        };
+        places.searched = searched.iter().map(|it| project(it)).collect();
+        places
+    };
+    let nothing = start.handle(StartInput::Places {
+        question: *places,
+        answer: Ok(named(&["platform"])),
+    });
+    assert_eq!(nothing, [], "the search goes on");
+
+    let answered = start.handle(StartInput::Branches {
+        question: *question,
+        answer: Ok(fixtures::branches(list)),
+    });
+    let [StartEvent::PlacesAsked { question, .. }] = answered.as_slice() else {
+        panic!("the projects are asked for again: {answered:?}");
+    };
+    let nothing = start.handle(StartInput::Places {
+        question: *question,
+        answer: Ok(named(&[])),
+    });
+    assert_eq!(nothing, []);
+    let base = BaseView::Chosen("release/0.19".to_owned());
+    assert_eq!(form(&start).base, base);
+}
+
+#[test]
 fn the_dialog_says_what_a_new_branch_starts_from_when_the_base_branch_does_not() {
     let mut window = Window::in_0_19();
     window.type_in(Field::StartFrom, "login");
@@ -1360,7 +1411,7 @@ fn a_machine_with_a_factory_and_no_project_is_told_to_make_one_in_it() {
         question: *question,
         answer: Ok(Places {
             factories: vec!["home".parse().unwrap()],
-            projects: Vec::new(),
+            ..Places::default()
         }),
     });
     let Some(StartView::NoProject(says)) = start.view() else {
@@ -1399,6 +1450,7 @@ fn the_projects_are_listed_under_their_factories_which_find_them_too() {
                 project("notes", "home"),
                 project("platform", "acme"),
             ],
+            ..Places::default()
         }),
     });
     let listed = |start: &StartState| -> Vec<(Option<String>, String)> {
