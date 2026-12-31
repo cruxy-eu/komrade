@@ -70,8 +70,8 @@ pub use draft::{
 };
 pub use inbox::{
     Adoption, Attachment, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
-    InboxChange, InboxName, MergedDetails, PullRequest, ReadState, Row, Source, SourceStatus,
-    Timestamp, UnmergedState, Unread,
+    InboxChange, InboxName, MergedDetails, PullRequest, ReadState, Row, Source, SourceKind,
+    SourceStatus, Timestamp, UnmergedState, Unread,
 };
 pub use merge::{
     CanMerge, CanMergeError, ChecksAtMerge, FailedChecks, Merge, MergeError, MergeMethod,

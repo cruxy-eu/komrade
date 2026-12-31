@@ -572,7 +572,7 @@ It follows [the inbox as a subject](#the-live-state-of-the-inbox), which is the 
 
 ```mermaid
 flowchart LR
-  S["State"] --> O["Source<br/>a name, a title<br/>its status"]
+  S["State"] --> O["Source<br/>a name, a title, a kind<br/>its status"]
   S --> G["Group<br/>a name, a title"]
   G --> R["Row<br/>a name, a title, badges<br/>state · new · changed_at"]
   R --> A["Attachment<br/>a session · a worktree<br/>a branch · a pull request"]
@@ -584,6 +584,9 @@ flowchart LR
 | `sources-changed` | What the sources of the inbox are now, every one with its status. |
 | `group-changed` | What one group of the inbox is now: every row, whole. |
 | `group-removed` | A group has no row any more. |
+
+A source says its `kind`, `rows` or `forge`.
+An older daemon says none, and then `github.com` alone is a forge.
 
 The inbox is generic: a row has a name, a title, badges, rows under it and whatever is attached to it, and it needs nothing attached.
 An attachment says its `kind`, and a client reads one of a kind it does not know as unknown, so a newer daemon can attach more.
@@ -746,7 +749,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
     "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "head_commit": "9f86d081…" },
     "stack": { "position": 1, "size": 2, "id": null },
     "stack_changes": [{ "branch": "feature/review/104-control", "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "checks": { "passed": 6, "failed": 0, "running": 1 } } }, { "branch": "feature/review/105-client", "pull_request": null }],
-    "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
+    "forge": { "id": "github.com", "title": "GitHub", "kind": "forge", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
     "content": { "state": "reading", "last": null },
     "files": { "state": "fetching", "head": "9f86d081…" },
     "threads": { "state": "loading" } } }

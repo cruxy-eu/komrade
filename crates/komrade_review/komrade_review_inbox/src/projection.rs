@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use komrade_kernel::{Repository, RepositoryCode};
-use komrade_review::{ChangeHead, Changes, ReviewEvent, Source, SourceId, SourceStatus};
+use komrade_review::{
+    ChangeHead, Changes, ReviewEvent, Source, SourceId, SourceKind, SourceStatus,
+};
 
 use crate::inbox::Inbox;
 use crate::row::{RowsStated, StatedRows};
@@ -186,6 +188,7 @@ impl InboxProjection {
         let of_rows = self.stated.iter().map(|(id, stated)| Source {
             id: id.clone(),
             title: self.titles.get(id).cloned().unwrap_or_default(),
+            kind: SourceKind::Rows,
             status: match stated.as_of() {
                 Some(at) => SourceStatus::Current { at },
                 None => SourceStatus::Waiting,

@@ -12,7 +12,6 @@ use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, Source, SourceStatus};
 
 use crate::arrange::{self, Attached};
-use crate::asked::GITHUB;
 use crate::sessions::Sessions;
 use crate::view::tile_session;
 
@@ -43,7 +42,7 @@ impl Settling {
         let was_waited_for = self.is_waited_for;
         self.is_waited_for = sources
             .iter()
-            .any(|source| source.id != GITHUB && source.status == SourceStatus::Waiting);
+            .any(|source| !source.is_forge() && source.status == SourceStatus::Waiting);
         if was_waited_for || self.is_waited_for {
             self.until = self.until.max(now + GONE_AFTER);
         }

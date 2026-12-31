@@ -6,9 +6,9 @@ use komrade_review_api::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Columns,
     Commit, Concern, ContentChange, FetchFailure, FileMarks, FileSince, FileStatus, FilesAtHead,
     FilesMarked, HeadAt, Heads, HeadsNow, LastVerdict, LineRange, Place, PullRequest,
-    PullRequestContent, ReadState, Review, SinceSeen, SinceVerdict, Sits, Source, SourceStatus,
-    Span, StackPlace, StackedChange, StackedPullRequest, Stands, ThreadNow, Threads, Timestamp,
-    Unread, Verdict,
+    PullRequestContent, ReadState, Review, SinceSeen, SinceVerdict, Sits, Source, SourceKind,
+    SourceStatus, Span, StackPlace, StackedChange, StackedPullRequest, Stands, ThreadNow, Threads,
+    Timestamp, Unread, Verdict,
 };
 use serde_json::{Value, json};
 
@@ -91,6 +91,7 @@ fn summary() -> ChangeSummary {
         forge: Some(Source {
             id: "example.com".into(),
             title: "Example".into(),
+            kind: Some(SourceKind::Forge),
             status: SourceStatus::Current { at: nine_o_clock() },
         }),
     }
@@ -123,6 +124,7 @@ fn summary_json() -> Value {
         "forge": {
             "id": "example.com",
             "title": "Example",
+            "kind": "forge",
             "status": { "status": "current", "at": NINE_O_CLOCK },
         },
     })

@@ -11,7 +11,17 @@ pub struct Source {
     pub id: SourceId,
     /// What it is called, as `Sessions` or `GitHub`.
     pub title: String,
+    pub kind: SourceKind,
     pub status: SourceStatus,
+}
+
+/// What a source knows of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceKind {
+    /// It states rows, as the workspaces and the sessions do.
+    Rows,
+    /// It knows the pull requests of a host, and of no row.
+    Forge,
 }
 
 /// How current what a source said is.

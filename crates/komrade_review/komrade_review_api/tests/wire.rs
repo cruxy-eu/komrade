@@ -19,8 +19,9 @@ use komrade_review_api::{
     ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread,
     ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewAsText,
     ReviewOperation, ReviewedDiff, ReviewsAtMerge, Row, Says, SeenMark, Sending, SendingEnded,
-    SinceVerdict, Source, SourceStatus, StampKind, Stands, StopsMerge, TakeCommentsToSend, Thread,
-    Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, Verdict, ViewState, WrittenText,
+    SinceVerdict, Source, SourceKind, SourceStatus, StampKind, Stands, StopsMerge,
+    TakeCommentsToSend, Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread,
+    Verdict, ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -100,11 +101,13 @@ fn sources() -> Vec<Source> {
         Source {
             id: "sessions".into(),
             title: "Sessions".into(),
+            kind: Some(SourceKind::Rows),
             status: SourceStatus::Current { at: nine_o_clock() },
         },
         Source {
             id: FORGE.into(),
             title: "Example".into(),
+            kind: Some(SourceKind::Forge),
             status: SourceStatus::Waiting,
         },
     ]
@@ -115,14 +118,30 @@ fn sources_json() -> Value {
         {
             "id": "sessions",
             "title": "Sessions",
+            "kind": "rows",
             "status": { "status": "current", "at": NINE_O_CLOCK },
         },
         {
             "id": FORGE,
             "title": "Example",
+            "kind": "forge",
             "status": { "status": "waiting" },
         },
     ])
+}
+
+#[test]
+fn of_an_older_daemon_which_says_no_kind_github_alone_is_a_forge() {
+    let without_a_kind = |id: &str| {
+        let json = json!({ "id": id, "title": "A source", "status": { "status": "waiting" } });
+        serde_json::from_value::<Source>(json).unwrap()
+    };
+
+    assert!(without_a_kind("github.com").is_forge());
+    assert!(!without_a_kind("sessions").is_forge());
+    let [sessions, forge] = sources().try_into().unwrap();
+    assert!(!sessions.is_forge());
+    assert!(forge.is_forge());
 }
 
 /// The group of a project with one row: the worktree of a session on `feature/one`, unread with two new commits,

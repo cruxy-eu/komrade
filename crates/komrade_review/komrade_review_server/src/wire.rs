@@ -10,8 +10,8 @@ use komrade_review::{
     CommitRange, Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus,
     FilesAtHead, HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkMoves, MarkSeenError,
     MarkViewedError, PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen,
-    SinceVerdict, Source, SourceStatus, StackPlace, StackedChange, Timestamp, UnmergedState,
-    Verdict, VerdictNow, ViewState,
+    SinceVerdict, Source, SourceKind, SourceStatus, StackPlace, StackedChange, Timestamp,
+    UnmergedState, Verdict, VerdictNow, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -554,6 +554,10 @@ fn source(source: &Source) -> api::Source {
     api::Source {
         id: source.id.to_string(),
         title: source.title.clone(),
+        kind: Some(match source.kind {
+            SourceKind::Rows => api::SourceKind::Rows,
+            SourceKind::Forge => api::SourceKind::Forge,
+        }),
         status: status(&source.status),
     }
 }

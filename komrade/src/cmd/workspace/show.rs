@@ -197,7 +197,7 @@ fn not_known(inbox: &std::result::Result<Inbox, String>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use komrade_review_client::{Group, Source};
+    use komrade_review_client::{Group, Source, SourceKind};
     use komrade_workspaces_client::{Worktree, WorktreeKind};
 
     use super::*;
@@ -266,6 +266,7 @@ mod tests {
             sources: vec![Source {
                 id: "github.com".to_owned(),
                 title: "GitHub".to_owned(),
+                kind: Some(SourceKind::Forge),
                 status: SourceStatus::Waiting,
             }],
             groups: vec![Group {

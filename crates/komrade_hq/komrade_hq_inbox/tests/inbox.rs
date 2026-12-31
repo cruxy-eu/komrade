@@ -19,7 +19,7 @@ use komrade_hq_shell::{
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Adoption, Attachment, Checks, ForgeError, Group, Inbox, InboxChange, PullRequest, ReadState,
-    Row, Source, SourceStatus, Timestamp,
+    Row, Source, SourceKind, SourceStatus, Timestamp,
 };
 use komrade_sessions_api::{
     Agent, AgentCli, AgentState, BlockedOn, Place, Session, SessionList, SessionListChange,
@@ -1996,6 +1996,25 @@ fn a_tile_that_leaves_by_itself_stays_in_the_main_area_for_a_moment() {
 }
 
 #[test]
+fn a_forge_that_said_nothing_yet_keeps_nothing_in_the_main_area() {
+    let mut inbox = holding(a_session_of_login());
+    let forge = Source {
+        kind: Some(SourceKind::Forge),
+        ..source("forge.example", SourceStatus::Waiting)
+    };
+    inbox.handle(sources_changed(SECOND_REVISION, vec![forge]), morning());
+
+    let rest = group(WIDGETS_GROUP, "acme/widgets", vec![row(SCRATCH)]);
+    let left = InboxInput::Review(group_changed(THIRD_REVISION, rest));
+    inbox.handle(left, morning());
+
+    assert_eq!(main_area(&inbox), Some((LOGIN, vec!["claude"])));
+    let gone_at = inbox.wakes_at().expect("it is gone some time");
+    inbox.handle(InboxInput::TimePassed, gone_at);
+    assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
+}
+
+#[test]
 fn a_change_is_gone_a_moment_after_no_row_names_it_and_not_when_it_goes_to_another_group() {
     let on_a_branch = || {
         let mut row = row(LOGIN);
@@ -2042,6 +2061,7 @@ fn a_daemon_that_starts_again_takes_nothing_out_of_the_main_area_until_it_said_i
         snapshot.state.sources = vec![Source {
             id: "sessions".to_owned(),
             title: "Sessions".to_owned(),
+            kind: Some(SourceKind::Rows),
             status,
         }];
         InboxInput::Review(StreamMessage::Resync(snapshot))
@@ -2134,11 +2154,13 @@ fn an_inbox_with_no_row_names_every_source_and_any_other_those_that_are_not_curr
     let sessions = Source {
         id: "sessions".to_owned(),
         title: "Sessions".to_owned(),
+        kind: Some(SourceKind::Rows),
         status: SourceStatus::Current { at: morning() },
     };
     let forge = Source {
         id: "forge.example".to_owned(),
         title: "A forge".to_owned(),
+        kind: Some(SourceKind::Forge),
         status: SourceStatus::Waiting,
     };
     let named = |groups: Vec<Group>| {
@@ -2169,6 +2191,7 @@ fn sources_that_are_other_than_they_were_answer_a_refresh_and_the_same_ones_do_n
         vec![Source {
             id: "forge.example".to_owned(),
             title: "A forge".to_owned(),
+            kind: Some(SourceKind::Forge),
             status: SourceStatus::Current { at },
         }]
     };
@@ -2217,10 +2240,12 @@ fn sources_changed(revision: u64, sources: Vec<Source>) -> InboxInput {
     }))
 }
 
+/// A source as an older daemon says it, with no kind.
 fn source(id: &str, status: SourceStatus) -> Source {
     Source {
         id: id.to_owned(),
         title: id.to_owned(),
+        kind: None,
         status,
     }
 }
