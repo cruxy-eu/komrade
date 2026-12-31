@@ -292,6 +292,30 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_was_killed_did_not_say_that_it_failed() {
+        type Asks = fn(&Client<InPlaceOfTmux>) -> Result<(), TmuxError>;
+        let types: Asks = |tmux| {
+            let enter = tmux.send_keys().target("%3").key("Enter");
+            tmux.sequence().then(&enter).execute()
+        };
+        let starts: Asks = |tmux| tmux.new_session().execute().map(drop);
+        let ends: Asks = |tmux| tmux.kill_session("$3:").execute();
+        let renames: Asks = |tmux| tmux.rename_session("login").target("$3:").execute();
+        for asks in [types, starts, ends, renames] {
+            let killed = asked("kill -9 $$", SHORT, asks);
+            let refused = asked("echo no pane >&2; exit 1", SHORT, asks);
+
+            assert!(
+                matches!(killed, Err(TmuxError::NotRead { .. })),
+                "{killed:?}"
+            );
+            let said =
+                matches!(&refused, Err(TmuxError::CommandError(said)) if said == "no pane\n");
+            assert!(said, "{refused:?}");
+        }
+    }
+
+    #[test]
     fn a_command_that_tmux_does_not_answer_is_given_up_and_ended() {
         let dir = tempfile::tempdir().unwrap();
         for says_nothing_more in ["", "exec >&- 2>&-;"] {

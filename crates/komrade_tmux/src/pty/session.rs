@@ -12,7 +12,7 @@ use komrade_pty::{
 use komrade_session::SeatError;
 
 use crate::client::{Backend as _, Client, Execute, Operations, PaneInput, Sequence, literal};
-use crate::{Context, TmuxError, WindowId};
+use crate::{CarriedOut, Context, TmuxError, WindowId};
 
 use super::clients::Draws;
 use super::in_front::{InFront, InFrontError, in_front};
@@ -380,11 +380,11 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .then(&text.key(&as_one_argument(line)))
             .then(&client.send_keys().target(&pane.id).key("Enter"))
             .execute()
-            .map_err(|error| match error {
-                TmuxError::NoAnswer { .. } => TypeError::NotKnown {
+            .map_err(|error| match error.carried_out() {
+                CarriedOut::NotKnown => TypeError::NotKnown {
                     reason: error.to_string(),
                 },
-                error => not_typed(error),
+                CarriedOut::No => not_typed(error),
             })?;
         Ok(())
     }
@@ -447,11 +447,11 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         self.client()
             .kill_session(&self.target)
             .execute()
-            .map_err(|error| match error {
-                TmuxError::NoAnswer { .. } => KillError::NotKnown {
+            .map_err(|error| match error.carried_out() {
+                CarriedOut::NotKnown => KillError::NotKnown {
                     reason: error.to_string(),
                 },
-                _ => KillError::Failed,
+                CarriedOut::No => KillError::Failed,
             })?;
         Ok(())
     }
@@ -705,6 +705,30 @@ mod tests {
         assert!(on_the_path(OsStr::new("sh")).is_absolute());
         let missing = OsStr::new("no-such-program");
         assert_eq!(on_the_path(missing), Path::new(missing));
+    }
+
+    #[test]
+    fn a_line_whose_answer_was_not_read_may_have_been_typed() {
+        let shell = TestTty::new();
+        shell.reads_each_key();
+        let pane = format!("%3\t{}\t40\n", shell.path().display());
+        let backend = MockBackend::new()
+            .with_responses(vec![&pane, "0\n"])
+            .with_unread_answer_to(&["select-pane"]);
+        let pty = TmuxPty {
+            in_front: |_, _| Ok(InFront::Shell),
+            ..TmuxPty::called(
+                PtyName::new("fix-login"),
+                Arc::new(MockContext::new(backend)),
+            )
+        };
+
+        let not_read = pty.type_line("just deploy").unwrap_err();
+
+        assert!(
+            matches!(*not_read, TypeError::NotKnown { .. }),
+            "{not_read}"
+        );
     }
 
     #[test]

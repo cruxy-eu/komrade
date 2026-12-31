@@ -247,6 +247,18 @@ pub struct OpenToReply {
     pub holders: BTreeSet<Holder>,
 }
 
+impl OpenToReply {
+    /// The reply to it. It has no subject, so nothing that somebody else wrote is said by whoever replies.
+    pub fn reply(&self, draft: Draft) -> Message {
+        let replied_to = RepliedTo {
+            message: self.id.clone(),
+            from: self.from.clone(),
+        };
+        let replies = Some(Follows::Reply(replied_to));
+        draft.into_message(self.safehouse.clone(), replies, Kind::Note, None)
+    }
+}
+
 /// Why some messages are no [`Safehouse`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SafehouseError {
@@ -297,20 +309,6 @@ impl Safehouse {
         self.holds(last)?;
         let after = Some(Follows::Last(last.clone()));
         Ok(draft.into_message(self.id().clone(), after, kind, Some(subject)))
-    }
-
-    /// The reply to `message`. It has no subject, so nothing that somebody else wrote is said by whoever replies.
-    ///
-    /// # Errors
-    ///
-    /// [`NotInSafehouse`] when `message` is not in it.
-    pub fn reply(&self, message: &MessageId, draft: Draft) -> Result<Message, NotInSafehouse> {
-        let replied_to = RepliedTo {
-            message: message.clone(),
-            from: self.holds(message)?.from.clone(),
-        };
-        let replies = Some(Follows::Reply(replied_to));
-        Ok(draft.into_message(self.id().clone(), replies, Kind::Note, None))
     }
 
     fn holds(&self, message: &MessageId) -> Result<&Message, NotInSafehouse> {
@@ -468,8 +466,17 @@ mod tests {
             (more.kind, &more.subject),
             (Kind::Note, &Some(subject("The port")))
         );
-        let safehouse = Safehouse::new(vec![first.clone(), more.clone()]).unwrap();
-        let reply = safehouse.reply(&id(1), draft(3, agent())).unwrap();
+        let asked = OpenToReply {
+            id: first.id.clone(),
+            safehouse: first.safehouse.clone(),
+            from: first.from.clone(),
+            by: first.by.clone(),
+            to: first.to.clone(),
+            holder: first.holder.clone(),
+            messages: 2,
+            holders: BTreeSet::new(),
+        };
+        let reply = asked.reply(draft(3, agent()));
         assert_eq!((reply.kind, &reply.subject), (Kind::Note, &None));
         let replied_to = RepliedTo {
             message: id(1),
@@ -480,7 +487,7 @@ mod tests {
 
         let safehouse = Safehouse::new(vec![first, more, reply]).unwrap();
         assert_eq!(
-            safehouse.reply(&id(9), draft(7, agent())),
+            safehouse.go_on(&id(9), draft(7, agent()), Kind::Note, subject("The port")),
             Err(NotInSafehouse {
                 message: id(9),
                 safehouse: "sh-7f3a9c-1".parse().unwrap(),

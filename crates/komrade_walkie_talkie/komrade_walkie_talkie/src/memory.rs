@@ -9,7 +9,7 @@ use komrade_kernel::{Address, MessageId, RequestId, SafehouseId};
 
 use crate::contracts::{
     InList, KeptAt, KeptReplies, KeptReply, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf,
-    MailBook, MailChanges, MailOf, MailStore, MailStoreError, MoreReplies, ScopePage, Since,
+    MailBook, MailChanges, MailOf, MailStore, MailStoreError, Origin, ScopePage, Since,
 };
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, OpenToReply, Reader, Safehouse, Writer};
@@ -40,6 +40,8 @@ enum Damage {
     Body,
     /// What its sender was called.
     Sender,
+    /// Who its sender was.
+    Writer,
 }
 
 #[derive(Debug, Default)]
@@ -132,6 +134,11 @@ impl MemoryMailStore {
         self.mail().unreadable.insert(message, Damage::Sender);
     }
 
+    /// Has who sent `message` be nothing that this build reads from now on.
+    pub fn make_writer_unreadable(&self, message: MessageId) {
+        self.mail().unreadable.insert(message, Damage::Writer);
+    }
+
     /// Has the mailbox of `holder` be nothing that this build reads from now on.
     pub fn make_mailbox_unreadable(&self, holder: Holder) {
         self.mail().unreadable_mailboxes.insert(holder);
@@ -175,18 +182,34 @@ impl Mail {
 
     fn read(&self, message: &Message) -> Result<Message, MailStoreError> {
         match self.unreadable.get(&message.id) {
-            Some(Damage::Whole | Damage::Body | Damage::Sender) => Err(unreadable(message)),
+            Some(Damage::Whole | Damage::Body | Damage::Sender | Damage::Writer) => {
+                Err(unreadable(message))
+            }
             None => Ok(message.clone()),
         }
     }
 
+    /// Who sent `message`, when that can be read.
+    fn writer(&self, message: &Message) -> Option<Writer> {
+        match self.unreadable.get(&message.id) {
+            Some(Damage::Writer) => None,
+            Some(Damage::Whole | Damage::Body | Damage::Sender) | None => Some(message.by.clone()),
+        }
+    }
+
+    /// Who sent and received `message`, as far as that can be read.
+    fn ends(&self, message: &Message) -> Vec<Holder> {
+        let by = self.writer(message);
+        let ends = by.iter().map(Holder::from);
+        ends.chain([message.holder.clone()]).collect()
+    }
+
     fn open_to_reply(&self, message: &Message) -> Result<OpenToReply, MailStoreError> {
         match self.unreadable.get(&message.id) {
-            Some(Damage::Sender) => return Err(unreadable(message)),
+            Some(Damage::Sender | Damage::Writer) => return Err(unreadable(message)),
             Some(Damage::Whole | Damage::Body) | None => {}
         }
         let all = self.safehouse(&message.safehouse);
-        let ends = |it: &&Message| [Holder::from(&it.by), it.holder.clone()];
         Ok(OpenToReply {
             id: message.id.clone(),
             safehouse: message.safehouse.clone(),
@@ -195,7 +218,7 @@ impl Mail {
             to: message.to.clone(),
             holder: message.holder.clone(),
             messages: all.len(),
-            holders: all.iter().flat_map(ends).collect(),
+            holders: all.iter().flat_map(|it| self.ends(it)).collect(),
         })
     }
 }
@@ -233,7 +256,7 @@ impl MailStore for MemoryMailStore {
         self.moves().await;
         let mail = self.mail();
         let message = mail.messages.iter().find(|it| it.id == *id);
-        let seen = message.filter(|it| reader.sees(it));
+        let seen = message.filter(|it| reader.sees_mail_of(&mail.ends(it)));
         seen.map(|it| mail.open_to_reply(it)).transpose()
     }
 
@@ -279,9 +302,13 @@ impl MailStore for MemoryMailStore {
         let Some(message) = mail.messages.iter().find(|it| it.id == *id) else {
             return Ok(None);
         };
-        let more = match mail.open_to_reply(message) {
-            Ok(_) => MoreReplies::MayCome,
-            Err(error) => MoreReplies::NoneCan {
+        let origin = match mail.open_to_reply(message) {
+            Ok(open) => Origin::Read { by: open.by },
+            Err(error) => Origin::Unreadable {
+                by: mail.writer(message),
+                holders: (mail.safehouse(&message.safehouse).iter())
+                    .flat_map(|it| mail.ends(it))
+                    .collect(),
                 reason: error.to_string(),
             },
         };
@@ -302,9 +329,8 @@ impl MailStore for MemoryMailStore {
             })
         });
         Ok(Some(KeptReplies {
-            to: message.by.clone(),
+            origin,
             replies: replies.collect(),
-            more,
         }))
     }
 

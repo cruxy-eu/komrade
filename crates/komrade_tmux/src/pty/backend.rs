@@ -7,7 +7,7 @@ use komrade_pty::{AlivePty, AliveWindow, ConnectError, PtyBackend, PtyName, Spaw
 
 use crate::client::{Client, Execute, NewSessionOutput, Operations};
 use crate::prelude::*;
-use crate::{Context, TmuxContext, TmuxError};
+use crate::{CarriedOut, Context, TmuxContext, TmuxError};
 
 use super::{TmuxPty, TmuxSession};
 
@@ -56,7 +56,9 @@ impl<C: Context> TmuxPtyBackend<C> {
             }
             TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
             TmuxError::NotAvailable => "tmux could not be found".to_owned(),
-            TmuxError::NoAnswer { .. } | TmuxError::NotAsked => error.to_string(),
+            TmuxError::NoAnswer { .. } | TmuxError::NotRead { .. } | TmuxError::NotAsked => {
+                error.to_string()
+            }
             other => format!("tmux failed: {}", other.to_string().trim()),
         }
     }
@@ -73,6 +75,7 @@ impl<C: Context> TmuxPtyBackend<C> {
             | TmuxError::InvalidWindowId(_)
             | TmuxError::CommandFailed
             | TmuxError::NoAnswer { .. }
+            | TmuxError::NotRead { .. }
             | TmuxError::NotAsked => ConnectError::NotListed { reason },
         }
     }
@@ -81,8 +84,8 @@ impl<C: Context> TmuxPtyBackend<C> {
         Client::with_backend(self.ctx.backend())
     }
 
-    /// What the start of the session called `name` in `dir` came to. tmux may have carried out one that it did not answer in
-    /// time, so that one is looked for: it did not fail as far as anybody knows.
+    /// What the start of the session called `name` in `dir` came to. One that tmux may have
+    /// carried out is looked for: it did not fail as far as anybody knows.
     fn came_to(
         &self,
         created: Result<NewSessionOutput, TmuxError>,
@@ -90,8 +93,13 @@ impl<C: Context> TmuxPtyBackend<C> {
         dir: &Path,
         failed: impl FnOnce(String) -> SpawnError,
     ) -> exn::Result<TmuxPty<C>, SpawnError> {
-        match created {
-            Err(error @ TmuxError::NoAnswer { .. }) => {
+        let error = match created {
+            Ok(created) => return Ok(self.started(name, created.line, dir)),
+            Err(error) => error,
+        };
+        match error.carried_out() {
+            CarriedOut::No => bail!(failed(error.to_string().trim().to_owned())),
+            CarriedOut::NotKnown => {
                 let at = TmuxSession::resolved(dir);
                 let is_it = |it: &TmuxSession| it.name == name.as_str() && it.path == at;
                 match self
@@ -106,8 +114,6 @@ impl<C: Context> TmuxPtyBackend<C> {
                     }),
                 }
             }
-            Err(error) => bail!(failed(error.to_string().trim().to_owned())),
-            Ok(created) => Ok(self.started(name, created.line, dir)),
         }
     }
 
@@ -431,6 +437,34 @@ mod tests {
 
         let ended = TmuxPty::called(name, Arc::clone(&backend.ctx)).kill();
         assert!(matches!(*ended.unwrap_err(), KillError::NotKnown { .. }));
+    }
+
+    #[test]
+    fn a_start_whose_answer_was_not_read_is_looked_for_and_never_said_to_have_failed() {
+        let start = |tmux: MockBackend| {
+            let backend = mock_backend(tmux);
+            let started = backend.spawn_shell(&PtyName::new("fix"), Path::new("/work/fix"));
+            started.map(drop).map_err(|it| it.to_string())
+        };
+        let not_read = || MockBackend::new().with_unread_answer_to(&["new-session"]);
+
+        let is_there = start(not_read().with_stdout("$7\tfix\t0\t/work/fix\t\t10\t0\tzsh\t1\n"));
+        let is_not = start(not_read());
+
+        assert_eq!(is_there, Ok(()));
+        let not_known = "whether the session 'fix' started is not known: the answer of tmux could not be read: the \
+                         pipe broke";
+        assert_eq!(is_not, Err(not_known.to_owned()));
+    }
+
+    #[test]
+    fn an_end_whose_answer_was_not_read_may_have_ended_it() {
+        let backend = mock_backend(MockBackend::new().with_unread_answer_to(&["kill-session"]));
+
+        let ended = TmuxPty::called(PtyName::new("fix"), Arc::clone(&backend.ctx)).kill();
+
+        let ended = ended.unwrap_err();
+        assert!(matches!(*ended, KillError::NotKnown { .. }), "{ended:?}");
     }
 
     #[test]
