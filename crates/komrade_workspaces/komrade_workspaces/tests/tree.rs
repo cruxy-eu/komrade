@@ -712,3 +712,31 @@ fn a_clone_that_git_cannot_read_for_once_stays_and_a_worktree_whose_clone_is_gon
     assert_eq!(read_again, ["/git/kp/docs.git", "/git/kp/main"]);
     assert_eq!(gone, Vec::<String>::new());
 }
+
+#[test]
+fn a_project_inside_another_waits_for_a_search_that_began_after_it_was_declared() {
+    let docs = HubProject {
+        name: "docs".parse().expect("a project name"),
+        aliases: BTreeSet::new(),
+        directory: Some("/git/kp/docs".into()),
+        ..project()
+    };
+    let search = Output::Search {
+        directory: "/git/kp".into(),
+        projects: vec!["/git/kp".into(), "/git/kp/docs".into()],
+    };
+    let mut hub = hub();
+    hub.handle(kp(), now());
+
+    let both = Input::ProjectsStated {
+        projects: vec![project(), docs],
+    };
+    hub.handle(both, now());
+    // This one does not know that the directory of `docs` is to be looked at, and says nothing of it.
+    let outdated = hub.handle(found(vec![]), now());
+
+    assert_eq!(clones_told(&hub, "docs"), None);
+    assert!(outdated.contains(&search), "{outdated:?}");
+    hub.handle(found(vec![]), now());
+    assert_eq!(clones_told(&hub, "docs"), Some(vec![]));
+}
