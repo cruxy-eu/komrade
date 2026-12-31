@@ -95,5 +95,5 @@ pub use workspaces::{
     ProjectUnavailable, Proposal, Proposals, ProposeWorkspace, RemoveCheckoutError, Removed,
     RenameWorkspaceError, RepositoryBranches, Request, RequestId, StartOn, StartWorkspace,
     StartWorkspaceError, ToGiveUp, Unknown, WhatToRemove, Workspaces, WorkspacesEvent,
-    WorktreeToRemove,
+    WorktreeToRemove, and_directory,
 };

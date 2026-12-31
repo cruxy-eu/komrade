@@ -17,8 +17,9 @@ use super::{
     Workspaces, WorkspacesEvent, not_started, owner_of,
 };
 use crate::contracts::{
-    AtPath, BranchStart, FetchBranchError, IfOneFails, MakeCloneError, MakeWorktreeError,
-    ReadTakenError, Taken, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
+    AtPath, BranchStart, FetchBranchError, IfOneFails, LeftBehind, MakeCloneError,
+    MakeWorktreeError, ReadTakenError, Taken, WorkspaceStoreError, WorktreeToMake,
+    WorktreesNotMade,
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
 use crate::workspace::{
@@ -191,10 +192,14 @@ pub enum StartWorkspaceError {
     BranchElsewhere { branch: BranchName, path: PathBuf },
     #[error("the workspace was not kept: {error}")]
     NotKept { error: WorkspaceStoreError },
-    /// A worktree was not made. What was made before it was taken back. The directory of the workspace may be there, under
-    /// a session or with something in it that komrade did not make.
-    #[error("the workspace was not made, and none of its worktrees is left: {error}")]
-    TakenBack { error: MakeWorktreeError },
+    /// A worktree was not made. What was made before it was taken back.
+    #[error("the workspace was not made, and none of its worktrees is left: {error}{}", and_directory(directory.as_deref()))]
+    TakenBack {
+        error: MakeWorktreeError,
+        /// The directory of the workspace, when it stays: under a session, or with something in it that komrade did not
+        /// make. The next workspace cannot have its name.
+        directory: Option<Box<LeftBehind>>,
+    },
     /// The workspace is kept, because something of it is there: it was cut off once before, or not everything could be
     /// taken back.
     #[error("the workspace `{workspace}` is there, and not all of its worktrees: {error}")]
@@ -210,6 +215,17 @@ pub enum StartWorkspaceError {
         workspace: WorkspaceAddress,
         error: WorkspaceStoreError,
     },
+}
+
+/// That `directory` of a workspace stays which was not made, as the end of a sentence that says why it was not.
+pub fn and_directory(directory: Option<&LeftBehind>) -> String {
+    match directory {
+        Some(LeftBehind { path, reason }) => format!(
+            ". The directory `{}` was not removed, because {reason}",
+            path.display()
+        ),
+        None => String::new(),
+    }
 }
 
 /// A workspace that has no name yet.
@@ -575,7 +591,12 @@ impl Workspaces {
         for worktree in &worktrees {
             self.outdate(&worktree.path);
         }
-        if let Err(WorktreesNotMade { error, left }) = made {
+        if let Err(WorktreesNotMade {
+            error,
+            left,
+            directory,
+        }) = made
+        {
             let is_taken_back = matches!(if_one_fails, IfOneFails::TakeBack { .. })
                 && !matches!(error, MakeWorktreeError::HalfMade { .. })
                 && left.is_empty();
@@ -590,14 +611,26 @@ impl Workspaces {
                     id,
                     workspace: workspace.parts().address.clone(),
                 };
-                return vec![self.wait(id, Step::TakingBack { workspace, error }, output)];
+                return vec![self.wait(
+                    id,
+                    Step::TakingBack {
+                        workspace,
+                        error,
+                        directory,
+                    },
+                    output,
+                )];
             }
             if matches!(error, MakeWorktreeError::GitAtWork { .. }) {
                 self.tried_last(&workspace.parts().address, LastTry::MetGit);
             }
             let error = StartWorkspaceError::NotMade {
                 workspace: workspace.parts().address.clone(),
-                error: Box::new(WorktreesNotMade { error, left }),
+                error: Box::new(WorktreesNotMade {
+                    error,
+                    left,
+                    directory,
+                }),
             };
             return vec![not_made(id, &workspace, error)];
         }
@@ -627,13 +660,18 @@ impl Workspaces {
         id: RequestId,
         workspace: Workspace,
         error: MakeWorktreeError,
+        directory: Option<Box<LeftBehind>>,
         withdrawn: Result<(), WorkspaceStoreError>,
     ) -> Vec<Output> {
         if withdrawn.is_err() {
             // It is there again when the daemon starts, which tries to make it.
             let workspace = workspace.into_parts().address;
             let left = Vec::new();
-            let error = Box::new(WorktreesNotMade { error, left });
+            let error = Box::new(WorktreesNotMade {
+                error,
+                left,
+                directory,
+            });
             let error = StartWorkspaceError::NotMade { workspace, error };
             return vec![not_started(id, error)];
         }
@@ -647,7 +685,7 @@ impl Workspaces {
         }
         vec![
             Output::Emit(WorkspacesEvent::WorkspaceWithdrawn { workspace }),
-            not_started(id, StartWorkspaceError::TakenBack { error }),
+            not_started(id, StartWorkspaceError::TakenBack { error, directory }),
         ]
     }
 

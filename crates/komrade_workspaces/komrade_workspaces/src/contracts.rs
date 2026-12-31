@@ -724,6 +724,9 @@ pub struct WorktreesNotMade {
     pub error: MakeWorktreeError,
     /// What stays of those before it that were to be [taken back](IfOneFails::TakeBack).
     pub left: Vec<TakeBackError>,
+    /// The directory of the workspace, when it was to go with them and was not removed. The message leaves it out: when
+    /// something is `left`, that is in it.
+    pub directory: Option<Box<LeftBehind>>,
 }
 
 fn and_left(left: &[TakeBackError]) -> String {
@@ -883,6 +886,22 @@ pub struct LeftBehind {
     /// The hidden directory that the rest of the clone is in, or the directory of the workspace.
     pub path: PathBuf,
     pub reason: String,
+}
+
+impl LeftBehind {
+    /// That the directory of a workspace at `path` is not removed while `there` runs in it, when that is a reason.
+    pub fn while_there(
+        path: &Path,
+        there: Result<BTreeSet<Occupant>, ReadOccupantsError>,
+    ) -> Option<Self> {
+        let reason = match there {
+            Ok(sessions) if sessions.is_empty() => return None,
+            Ok(sessions) => format!("these sessions are in it: {}", names(&sessions)),
+            Err(error) => format!("there may be a session in it: {error}"),
+        };
+        let path = path.to_path_buf();
+        Some(Self { path, reason })
+    }
 }
 
 /// What cleaning the build directories of a worktree did.

@@ -603,10 +603,10 @@ async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_t
     fs::remove_file(&hook).expect("removed");
     let made = start().await.expect("answered");
 
-    assert!(
-        matches!(failed, Err(StartWorkspaceError::NotStarted { .. })),
-        "{failed:?}"
-    );
+    let Err(StartWorkspaceError::NotStarted { reason }) = failed else {
+        panic!("nothing of it is there: {failed:?}");
+    };
+    assert!(!reason.contains("was not removed"), "{reason}");
     assert_eq!(after, before);
     assert!(!is_there);
     assert_eq!(tree.projects[0].contents.workspaces.len(), 1);
@@ -649,26 +649,35 @@ async fn a_worktree_is_not_taken_back_while_a_session_is_in_its_workspace_or_may
 }
 
 #[tokio::test]
-async fn the_directory_of_a_workspace_stays_under_a_session_also_when_no_worktree_was_made() {
-    let directory = TempDir::new().expect("a temporary directory");
-    let root = directory.path().canonicalize().expect("a path");
-    let project = root.join("kp");
-    clone_with_a_worktree(&project, "platform");
-    clone_with_a_worktree(&project, "docs");
-    // The first one that is made.
-    fails_to_check_out(&root, &project.join("docs"), ":");
-    let there = Ok(BTreeSet::from([claude()]));
-    let served = Served::with_sessions(there, &root, &project).await;
-    let branch = StartOn::New("fix/links".parse().expect("a branch"));
+async fn the_directory_that_stays_under_a_session_is_named_also_when_no_worktree_was_made() {
+    let not_known = core::ReadOccupantsError {
+        reason: "tmux does not answer".to_owned(),
+    };
+    for (there, why) in [
+        (Ok(BTreeSet::from([claude()])), "`claude`"),
+        (Err(not_known), "tmux does not answer"),
+    ] {
+        let directory = TempDir::new().expect("a temporary directory");
+        let root = directory.path().canonicalize().expect("a path");
+        let project = root.join("kp");
+        clone_with_a_worktree(&project, "platform");
+        clone_with_a_worktree(&project, "docs");
+        // The first one that is made.
+        fails_to_check_out(&root, &project.join("docs"), ":");
+        let served = Served::with_sessions(there, &root, &project).await;
+        let branch = StartOn::New("fix/links".parse().expect("a branch"));
 
-    let failed = served.client.start_workspace(links(branch)).await;
+        let failed = served.client.start_workspace(links(branch)).await;
 
-    let failed = failed.expect("answered");
-    assert!(
-        matches!(failed, Err(StartWorkspaceError::NotStarted { .. })),
-        "{failed:?}"
-    );
-    assert!(project.join("links").exists());
+        let Err(StartWorkspaceError::NotStarted { reason }) = failed.expect("answered") else {
+            panic!("no worktree of it is there");
+        };
+        let links = project.join("links");
+        assert!(links.exists());
+        let named = format!("The directory `{}` was not removed", links.display());
+        assert!(reason.contains(&named), "{reason}");
+        assert!(reason.contains(why), "{reason}");
+    }
 }
 
 #[tokio::test]
@@ -786,7 +795,7 @@ async fn what_lies_next_to_the_worktrees_of_a_workspace_stays_when_it_is_archive
 }
 
 #[tokio::test]
-async fn a_start_leaves_a_directory_alone_that_holds_something_else() {
+async fn a_start_leaves_a_directory_alone_that_holds_something_else_and_names_it() {
     let directory = TempDir::new().expect("a temporary directory");
     let root = directory.path().canonicalize().expect("a path");
     let project = root.join("kp");
@@ -816,12 +825,16 @@ async fn a_start_leaves_a_directory_alone_that_holds_something_else() {
     let refused = start(Some("links")).await.expect("answered");
     let made = start(None).await.expect("answered").expect("made");
 
-    assert!(
-        matches!(failed, Err(StartWorkspaceError::NotStarted { .. })),
-        "{failed:?}"
-    );
+    let Err(StartWorkspaceError::NotStarted { reason }) = failed else {
+        panic!("no worktree of it is there: {failed:?}");
+    };
     assert_eq!(after_the_failed_one, notes_alone);
     let path = project.join("links");
+    let named = format!(
+        "The directory `{}` was not removed, because it holds `notes`",
+        path.display()
+    );
+    assert!(reason.ends_with(&named), "{reason}");
     assert_eq!(refused, Err(StartWorkspaceError::PathTaken { path }));
     assert_eq!(made.address.to_string(), "kp/links-2");
     assert_eq!(there(), notes_alone);
