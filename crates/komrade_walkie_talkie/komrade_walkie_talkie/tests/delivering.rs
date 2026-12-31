@@ -531,6 +531,28 @@ async fn what_an_agent_went_on_with_does_not_come_to_the_next_main_session() {
 }
 
 #[tokio::test]
+async fn an_agent_that_is_the_main_one_elsewhere_by_then_is_handed_the_mail_of_there_alone() {
+    let elsewhere = "kp/0.20/docs";
+    let mut mail = another_main_session_while_one_reads().await;
+    let mains = &mut mail.addresses.as_mut().unwrap().mains;
+    mains.insert(elsewhere.parse().unwrap(), MAIN.into());
+    let changed = Input::AddressesChanged;
+    mail.walkie_talkie.handle(changed, mail.now);
+    for (request, to) in [("2", WORKSPACE), ("3", elsewhere)] {
+        mail.send(agent(API), note(request, to, "More"))
+            .await
+            .unwrap();
+    }
+
+    let next = take_and_print(&mut mail, Moment::ToolBoundary, "p", 20).await;
+
+    assert_eq!(given(&next), [3]);
+    assert_eq!(handed_over(&mail), [1]);
+    assert_eq!(other_takes(&mut mail, 10).await, [2]);
+    assert_ne!(what_is_known(&mail), KnownMail::Nothing);
+}
+
+#[tokio::test]
 async fn what_i_stopped_an_agent_from_reading_comes_to_the_next_main_session() {
     let mut mail = another_main_session_while_one_reads().await;
     mail.wait(1);

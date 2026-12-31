@@ -206,7 +206,7 @@ pub enum Loaded {
     SentBefore(Option<Box<Message>>),
     ToSend(Box<ToSend>),
     Mailbox(Mailbox),
-    /// In the order in which they were asked for.
+    /// One for each holder, in the order of the holders: that of a session is before those of workspaces.
     Mailboxes(Vec<LoadedMailbox>),
     Messages(Vec<LoadedMessage>),
     Safehouses(Vec<InList>),
@@ -230,6 +230,15 @@ pub enum LoadedMailbox {
         holder: Holder,
         reason: String,
     },
+}
+
+impl LoadedMailbox {
+    fn holder(&self) -> &Holder {
+        match self {
+            Self::Read(mailbox) => mailbox.holder(),
+            Self::Unreadable { holder, .. } => holder,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

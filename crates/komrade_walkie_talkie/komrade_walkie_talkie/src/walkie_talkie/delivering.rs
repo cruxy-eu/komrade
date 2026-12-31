@@ -134,7 +134,8 @@ impl WalkieTalkie {
         let by = Writer::Session {
             id: delivering.session.clone(),
         };
-        let left = loaded.split_off(delivering.holders.len().min(loaded.len()));
+        let is_left = |it: &mut LoadedMailbox| !delivering.holders.contains(it.holder());
+        let left: Vec<_> = loaded.extract_if(.., is_left).collect();
         let mut mailboxes = match mailboxes_of(&by, loaded) {
             Ok((mailboxes, not_read)) => {
                 delivering.workspace_not_known = not_read.or(delivering.workspace_not_known);

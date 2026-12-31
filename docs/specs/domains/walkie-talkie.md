@@ -125,7 +125,7 @@ Each has one, and an address is what they are called now.
 - **It waits while no main session is known there**, and the first one gets it.
   A `check` of any other session in the workspace says how much waits for that, and hands none of it over.
 - **When another session becomes the main one, that one reads it from then on.**
-  What the one before read does not come again.
+  What the one before read does not come again: its agent may still go on with what it was handed there, and that counts as read.
   It no longer lists or reads the safehouses of the workspace, but for those that it wrote in.
 - **What nobody read stays with a session that may be the main one again**: one whose record cannot be read, which stays the main one meanwhile, or one that has no address now.
 - **Nobody is handed what they wrote themselves**, by a check, a wait or a hook.
