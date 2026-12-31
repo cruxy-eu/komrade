@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, MessageId, SessionAddress, SessionId};
+use komrade_kernel::{Address, MessageId, SessionId};
 
 use super::checking::{Looks, Mailboxes, characters_of, looks, mailboxes_of};
 use super::waiting::WhoLooks;
@@ -81,18 +81,18 @@ pub(super) fn begin_delivery(
 }
 
 impl WalkieTalkie {
-    /// What is known for the agent of `session` at `address`, which asks after each of its steps.
-    pub(super) fn takes_delivery(
-        &self,
-        session: &SessionId,
-        address: Option<SessionAddress>,
-    ) -> KnownDelivery {
-        match address {
-            Some(address) if self.nothing_for.contains_key(session) => {
-                KnownDelivery::Known(Delivery::nothing(address.into()))
+    /// What is known for the agent of `actor`, which asks after each of its steps.
+    pub(super) fn takes_delivery(&self, actor: &Actor) -> KnownDelivery {
+        match actor {
+            Actor::Me => KnownDelivery::Known(Err(DeliveryError::NotASession)),
+            Actor::Session {
+                id,
+                address: Some(address),
+            } if self.nothing_for.contains_key(id) => {
+                KnownDelivery::Known(Ok(Delivery::nothing(address.clone().into())))
             }
             // One without an address is refused once it asks for its mail.
-            Some(_) | None => KnownDelivery::NotKnown {
+            Actor::Session { .. } => KnownDelivery::NotKnown {
                 addresses: self.addresses,
             },
         }

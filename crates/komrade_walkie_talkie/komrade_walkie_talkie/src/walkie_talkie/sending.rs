@@ -172,7 +172,7 @@ impl WalkieTalkie {
             },
         };
         let draft = |request, typed_to, body| Draft {
-            id: MessageId::new(book.mark.clone(), book.last),
+            id: book.id_of(book.last),
             from,
             by: by.clone(),
             to: to.address,

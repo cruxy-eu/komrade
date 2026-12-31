@@ -121,8 +121,9 @@ pub enum Delivery {
 /// What is known for an agent that takes its mail, without reading any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KnownDelivery {
-    /// This is the answer: nothing is unread, and nothing that the agent was given waits to be confirmed.
-    Known(Delivery),
+    /// This is the answer: a refusal, or nothing, when nothing is unread and nothing that the agent was given waits to be
+    /// confirmed.
+    Known(Result<Delivery, DeliveryError>),
     /// Look, with addresses that are asked for after this.
     NotKnown { addresses: AddressesAsOf },
 }
