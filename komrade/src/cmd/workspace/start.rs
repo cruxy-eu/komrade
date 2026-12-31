@@ -272,6 +272,10 @@ fn without_session(address: &WorkspaceAddress, error: &StartSessionError) -> Str
         StartSessionError::CommandNotStarted { .. } => {
             format!("The workspace `{address}` is there, with a terminal: {error}")
         }
+        StartSessionError::NotKnown { reason } => format!(
+            "The workspace `{address}` is there, and whether its terminal started is not known: {reason}. Look with \
+             `komrade session list {address}` before you start another."
+        ),
         StartSessionError::DirectoryUnusable { .. }
         | StartSessionError::WorktreeNotMade { .. }
         | StartSessionError::NotStarted { .. } => {
@@ -1157,6 +1161,21 @@ mod tests {
         let said = without_session(&"kp/metrics".parse().unwrap(), &error);
 
         assert!(said.contains("is there, with a terminal: "), "{said}");
+    }
+
+    #[test]
+    fn a_session_that_may_have_started_is_not_said_to_be_missing() {
+        let error = StartSessionError::NotKnown {
+            reason: "tmux hangs".to_owned(),
+        };
+
+        let said = without_session(&"kp/metrics".parse().unwrap(), &error);
+
+        assert_eq!(
+            said,
+            "The workspace `kp/metrics` is there, and whether its terminal started is not known: tmux hangs. Look with \
+             `komrade session list kp/metrics` before you start another."
+        );
     }
 
     #[tokio::test]
