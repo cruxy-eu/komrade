@@ -15,7 +15,7 @@ use crate::delivery::{AgentRuns, Delivery, DeliveryError, DeliveryPrinted, Speak
 use crate::message::{Kind, Message};
 use crate::scope::Scope;
 use crate::text::{Body, ReplyBody, Subject};
-use crate::waking::{KnownWake, Resting, WaitToWake, Wake};
+use crate::waking::{KnownWake, NotWoken, Silent, WaitToWake, Wake};
 use crate::walkie_talkie::AddressesAsOf;
 
 /// Who asks, as it was proven.
@@ -51,8 +51,12 @@ pub enum Request {
         /// What [`Answer::KnownWake`] said before the addresses were asked for.
         addresses: AddressesAsOf,
     },
-    /// Whether mail that is worth a turn waits for a session. It takes none, and wakes nobody.
-    IsWorthATurn,
+    /// For which of the `silent` agents mail waits that is worth a turn. It is the same whoever asks, takes none, and wakes
+    /// nobody.
+    WhoIsNotWoken {
+        /// What [`Answer::CannotBeWoken`] said.
+        silent: Vec<Silent>,
+    },
     List(ListSafehouses),
     Read(Reference),
     /// The messages of a scope one after the other, for me alone. It marks nothing.
@@ -72,12 +76,12 @@ pub enum Answer {
     /// To [`Request::Printed`], also when nothing is known of that delivery any more.
     PrintedNoted,
     Woken(Result<Wake, DeliveryError>),
-    IsWorthATurn(Result<bool, CheckError>),
+    NotWoken(NotWoken),
     /// To [`Input::WaitsToWake`](crate::Input::WaitsToWake).
     KnownWake(KnownWake),
-    /// To [`Input::WhoCannotBeWoken`](crate::Input::WhoCannotBeWoken): those that cannot be, each with since when. Whether
-    /// mail waits for them is not looked at.
-    CannotBeWoken(Vec<(Resting, DateTime<Utc>)>),
+    /// To [`Input::WhoCannotBeWoken`](crate::Input::WhoCannotBeWoken): those that cannot be, but for those of
+    /// which it is known that nothing is unread. Without any there is nothing to ask.
+    CannotBeWoken(Vec<Silent>),
     Listed(Result<ListedSafehouses, ListError>),
     Read(Result<ReadSafehouse, ReadError>),
     Heard(Result<HeardMail, HearError>),

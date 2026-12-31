@@ -348,8 +348,8 @@ pub trait Occupants: Send + Sync {
 
     /// Ends everything that komrade runs in `workspace`. When nothing runs there, that is done.
     ///
-    /// Nothing ends while an agent works in a session that was not `agreed` to end: one may have started, or begun to
-    /// work, since [`of_workspace`](Self::of_workspace) said what runs there.
+    /// Nothing ends while something is there that `may_end` leaves out: a session may have started, or its agent begun
+    /// to work, since [`of_workspace`](Self::of_workspace) said what runs there.
     ///
     /// The worktrees of `premises` go next. What runs in a checkout of somebody else is no part of the workspace, and
     /// neither is a terminal that I started there by hand: they go on.
@@ -367,7 +367,7 @@ pub trait Occupants: Send + Sync {
         asked_by: &AskedBy,
         workspace: &WorkspaceAddress,
         premises: &Premises,
-        agreed: &BTreeSet<SessionId>,
+        may_end: &MayEnd,
         caller: Option<&Caller>,
     ) -> impl Future<Output = Result<(), VacateError>> + Send;
 
@@ -422,6 +422,15 @@ pub struct Lobby {
     /// What runs in it, as a line for the shell.
     pub command: String,
     pub directory: PathBuf,
+}
+
+/// What may end with a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MayEnd {
+    /// Everything there, but for a session whose agent works and that was not `agreed` to end.
+    UnlessItWorks { agreed: BTreeSet<SessionId> },
+    /// Nothing: everything there ended before, so whoever is there now came since, and nobody was asked about them.
+    NothingNew,
 }
 
 /// Something that komrade runs in a directory.
@@ -518,6 +527,18 @@ pub enum VacateError {
          lost or an agent works"
     )]
     NotAllEnded { reason: String },
+}
+
+impl VacateError {
+    /// That `occupants` came after everything there had ended, so that they stay.
+    pub fn came_since(occupants: &BTreeSet<Occupant>) -> Self {
+        Self::NothingEnded {
+            reason: format!(
+                "{} came there after the end had begun, and nobody was asked about that",
+                names(occupants)
+            ),
+        }
+    }
 }
 
 fn names(occupants: &BTreeSet<Occupant>) -> String {
@@ -734,6 +755,9 @@ pub enum MakeWorktreeError {
     PathTaken { path: PathBuf },
     #[error("the worktree `{}` was not made: {reason}", path.display())]
     NotMade { path: PathBuf, reason: String },
+    /// A git that an earlier daemon started still works in its clone, and may be making it. That ends by itself.
+    #[error("the worktree `{}` is not made yet: git is still at work in its clone", path.display())]
+    GitAtWork { path: PathBuf },
     /// Something of it is there all the same: `error` says what.
     #[error("the worktree `{}` was not made whole: {reason}: {error}", path.display())]
     HalfMade {
@@ -876,6 +900,9 @@ pub struct BuildDirectoriesError {
 }
 
 impl RemoveWorktreeError {
+    /// Why a worktree stays for [`GitAtWork`](Self::GitAtWork), for whoever names its place themselves.
+    pub(crate) const GIT_AT_WORK: &str = "git is still at work in its clone";
+
     /// Where the worktree or the clone is that it is about.
     pub fn path(&self) -> &Path {
         match self {
@@ -883,6 +910,7 @@ impl RemoveWorktreeError {
             | Self::HoldsRepository { path, .. }
             | Self::IsClone { path }
             | Self::NotRemoved { path, .. }
+            | Self::GitAtWork { path }
             | Self::HalfRemoved { path, .. }
             | Self::NothingFound { path, .. } => path,
         }
@@ -919,6 +947,9 @@ pub enum RemoveWorktreeError {
     /// Every file of it is there.
     #[error("`{}` was not removed: {reason}", path.display())]
     NotRemoved { path: PathBuf, reason: String },
+    /// A git that an earlier daemon started still works in its clone, and may be making it. That ends by itself.
+    #[error("`{}` is not removed yet: {}", path.display(), Self::GIT_AT_WORK)]
+    GitAtWork { path: PathBuf },
     /// Its removal began, and can go on.
     #[error("`{}` was not removed whole, and some of its files may be gone: {reason}", path.display())]
     HalfRemoved { path: PathBuf, reason: String },

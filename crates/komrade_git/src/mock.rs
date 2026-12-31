@@ -1,7 +1,7 @@
 use crate::mock_clone::{MockClones, MockFetch, MockGitClone};
 use crate::{
-    Access, BranchHead, BranchHeadsError, CommitInfo, GitBackend, GitCloneError, GitError, GitFile,
-    Worktree,
+    Access, BranchHead, BranchHeadsError, CloneCondition, CommitInfo, GitBackend, GitCloneError,
+    GitError, GitFile, Worktree,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -150,6 +150,17 @@ impl GitBackend for MockGitBackend {
             access,
             Arc::clone(&self.clones),
         ))
+    }
+
+    fn clone_condition(&self, path: &Path) -> CloneCondition {
+        match locked(&self.clones).holds(path) {
+            true => CloneCondition::Whole,
+            false => CloneCondition::NotThere,
+        }
+    }
+
+    fn put_clone_aside(&self, path: &Path) -> exn::Result<PathBuf, GitCloneError> {
+        Ok(locked(&self.clones).put_aside(path))
     }
 
     fn repo_root(&self) -> Result<PathBuf, GitError> {

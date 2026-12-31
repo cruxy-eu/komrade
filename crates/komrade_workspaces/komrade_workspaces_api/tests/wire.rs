@@ -666,8 +666,8 @@ fn an_end_that_is_not_finished_is_said_with_what_holds_it_back() {
     assert_eq!(
         read.to_string(),
         "the workspace `kp/authz` did not end. Agree to cut off the agents that work in kp/authz/claude. It began to \
-         be archived before, and the next start of the daemon goes on with that, unless work would be lost or an \
-         agent works"
+         be archived before, and the daemon goes on with that by itself, at the latest at its next start, \
+         unless work would be lost or an agent works"
     );
 }
 

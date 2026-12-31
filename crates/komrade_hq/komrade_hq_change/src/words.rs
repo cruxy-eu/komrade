@@ -341,7 +341,10 @@ pub fn side_note(note: &SideNote) -> String {
 fn unavailable(why: FetchFailure) -> &'static str {
     match why {
         FetchFailure::Unreachable => {
-            "Its commits cannot be fetched: its forge cannot be reached, or git has no login for it over HTTPS. A refresh tries again."
+            "Its commits cannot be fetched: its forge cannot be reached, or does not let git read this repository. A refresh tries again."
+        }
+        FetchFailure::NoLogin => {
+            "Its commits cannot be fetched: its forge wants a login over HTTPS, and git has none that it takes. A refresh tries again."
         }
         FetchFailure::RefNotFound => {
             "Its commits cannot be fetched: its forge no longer has its pull request, or the branch it merges into."
@@ -937,11 +940,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn commits_that_do_not_come_may_want_a_login_of_git() {
-        let said = unavailable(FetchFailure::Unreachable);
+    fn only_commits_that_want_a_login_of_git_say_so() {
+        let wants_a_login = |why| unavailable(why).contains("login");
+        assert!(wants_a_login(FetchFailure::NoLogin));
+        assert!(!wants_a_login(FetchFailure::Unreachable));
+        // A forge that answers git with a 404 was reached.
         assert!(
-            said.contains("git has no login for it over HTTPS"),
-            "{said}"
+            unavailable(FetchFailure::Unreachable)
+                .contains("does not let git read this repository")
         );
     }
 
@@ -1128,6 +1134,7 @@ mod tests {
     fn commits_that_cannot_be_fetched_say_why_each_in_its_own_words() {
         let reasons = [
             FetchFailure::Unreachable,
+            FetchFailure::NoLogin,
             FetchFailure::RefNotFound,
             FetchFailure::HeadNotFound,
             FetchFailure::NotConfigured,

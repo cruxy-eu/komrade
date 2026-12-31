@@ -6,6 +6,8 @@
 //! gitoxide itself starts the programs that a transport is made of, as git does: `ssh` for an address over ssh, and
 //! `git-upload-pack` for a repository on this machine.
 
+mod condition;
+mod fetching;
 mod patch;
 mod unattended;
 
@@ -23,19 +25,22 @@ use gix::remote::Direction;
 use gix::revision::walk::Sorting;
 use gix::traverse::commit::simple::CommitTimeOrder;
 
+pub(crate) use fetching::Fetching;
+
 use crate::clone::{
-    Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile, OwnAccess,
+    Access, CloneCondition, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile,
+    OwnAccess,
 };
+use unattended::Login;
 
 /// A bare clone on disk, through gitoxide. See [`GitClone`] for what it does.
 #[derive(Debug, Clone)]
 pub struct GitoxideClone {
     path: PathBuf,
     access: Access,
+    /// What the other clones of its backend know too.
+    fetching: Fetching,
 }
-
-/// The name that a token is the password of: forges take a token under it, whoever the token belongs to.
-const TOKEN_USERNAME: &str = "x-access-token";
 
 /// What gitoxide said when it failed: the cause below an error of this module.
 #[derive(Debug, thiserror::Error)]
@@ -62,10 +67,15 @@ impl GitoxideClone {
     ///
     /// [`GitCloneError::Failed`] when the path holds something else than a clone, which komrade must not
     /// write over.
-    pub(crate) fn open(path: &Path, access: Access) -> exn::Result<Self, GitCloneError> {
+    pub(crate) fn open(
+        path: &Path,
+        access: Access,
+        fetching: Fetching,
+    ) -> exn::Result<Self, GitCloneError> {
         let clone = Self {
             path: path.to_owned(),
             access,
+            fetching,
         };
         let something_else = match std::fs::read_dir(path) {
             Ok(mut entries) => !clone.is_made() && entries.next().is_some(),
@@ -222,6 +232,7 @@ impl GitoxideClone {
             .sanitized_url_and_version(Direction::Fetch)
             .map_err(said)
             .or_raise(unreachable)?;
+        let login = Login::new(token, &url.scheme);
         let ssh = repo.ssh_connect_options().map_err(said).or_raise(failed)?;
         let options = connect::Options {
             version,
@@ -232,25 +243,16 @@ impl GitoxideClone {
             .map_err(said)
             .or_raise(unreachable)?;
         let connection = remote.to_connection_with_transport(transport);
-        let connection = connection.with_credentials(move |action| match (&token, action) {
-            (Some(token), gix::credentials::helper::Action::Get(context)) => {
-                Ok(Some(gix::credentials::protocol::Outcome {
-                    identity: gix::sec::identity::Account {
-                        username: TOKEN_USERNAME.to_owned(),
-                        password: token.clone(),
-                        oauth_refresh_token: None,
-                    },
-                    next: context.into(),
-                }))
-            }
-            // Nothing is stored and nothing is forgotten: the token is komrade's own to hold.
-            (Some(_), _) => Ok(None),
-            (None, action) => unattended::credentials(action),
-        });
+        let connection = connection.with_credentials(|action| login.answer(action));
         let prepared = connection
             .prepare_fetch(gix::progress::Discard, Default::default())
             .map_err(said)
-            .or_raise(unreachable)?;
+            .or_raise(|| match login.is_missing() {
+                true => FetchError::NoLogin {
+                    address: address.to_owned(),
+                },
+                false => unreachable(),
+            })?;
         let mappings = &prepared.ref_map().mappings;
         let missing = refs.iter().find(|reference| {
             let wanted = reference.remote.as_bytes().as_bstr();
@@ -276,6 +278,35 @@ impl GitoxideClone {
     }
 }
 
+/// What the files of the clone at `path` say of it.
+pub(crate) fn condition_of(path: &Path, fetching: &Fetching) -> CloneCondition {
+    if fetching.is_into(path) {
+        return CloneCondition::StillFetched;
+    }
+    condition::condition(path)
+}
+
+/// Renames the clone at `path` to the first of `<name>.spoiled`, `<name>.spoiled-2` and so on that is free.
+pub(crate) fn put_aside(path: &Path) -> exn::Result<PathBuf, GitCloneError> {
+    let failed = || GitCloneError::Failed {
+        path: path.to_owned(),
+    };
+    let names = std::iter::once("spoiled".to_owned());
+    let names = names.chain((2_u32..).map(|which| format!("spoiled-{which}")));
+    for name in names {
+        let aside = path.with_extension(name);
+        match std::fs::symlink_metadata(&aside) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::rename(path, &aside).or_raise(failed)?;
+                return Ok(aside);
+            }
+            Err(error) => return Err(error).or_raise(failed),
+        }
+    }
+    exn::bail!(failed())
+}
+
 impl GitClone for GitoxideClone {
     fn fetch(
         &self,
@@ -292,9 +323,13 @@ impl GitClone for GitoxideClone {
         let fetch = {
             let (clone, given_up) = (self.clone(), Arc::clone(&given_up));
             let (address, refs) = (address.to_owned(), refs.to_vec());
+            let writes = self.fetching.begin(&self.path);
             move || {
+                let fetched = clone.fetch_until(&address, &refs, &given_up);
+                // Whoever hears that it failed may look at the clone at once.
+                drop(writes);
                 // When it took too long nobody waits for it any more.
-                let _ = send.send(clone.fetch_until(&address, &refs, &given_up));
+                let _ = send.send(fetched);
             }
         };
         std::thread::Builder::new()
@@ -490,7 +525,7 @@ fn is_full_ref(reference: &FetchRef) -> bool {
 #[cfg(test)]
 mod tests {
     use std::fs::OpenOptions;
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::process::Command;
 
@@ -778,6 +813,49 @@ mod tests {
             .expect_err("nothing was sent");
 
         assert_eq!(*failed, FetchError::TookTooLong { address, limit });
+    }
+
+    /// The address of a repository on a server that answers each request with `status`.
+    fn served_with(status: &'static str) -> String {
+        let server = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = server.local_addr().expect("an address").port();
+        std::thread::spawn(move || {
+            for connection in server.incoming() {
+                let mut connection = connection.expect("a connection");
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    if connection.read(&mut byte).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    request.extend(byte);
+                }
+                let login = "WWW-Authenticate: Basic realm=\"a forge\"";
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\n{login}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = connection.write_all(answer.as_bytes());
+            }
+        });
+        format!("http://127.0.0.1:{port}/widgets.git")
+    }
+
+    #[test]
+    fn a_login_that_is_not_there_is_told_from_an_address_that_is_unreachable() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let fetched = |address: &str| {
+            clone_in(&directory)
+                .fetch(address, &[branch("main", None)], LIMIT)
+                .map_err(|error| (*error).clone())
+        };
+
+        let address = served_with("401 Unauthorized");
+        assert_eq!(fetched(&address), Err(FetchError::NoLogin { address }));
+        for status in ["403 Forbidden", "404 Not Found", "500 Broken"] {
+            let address = served_with(status);
+            let failed = fetched(&address);
+            assert_eq!(failed, Err(FetchError::Unreachable { address }), "{status}");
+        }
     }
 
     #[test]

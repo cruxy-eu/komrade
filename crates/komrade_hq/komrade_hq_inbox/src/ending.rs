@@ -43,7 +43,7 @@ pub enum EndOutcome {
     /// It did not end: it holds this, and I did not agree to give it up.
     Holds {
         to_give_up: Box<ToGiveUp>,
-        /// How it began to end before, when that is not finished: the next start of the daemon goes on with it.
+        /// How it began to end before, when that is not finished: the daemon goes on with it by itself.
         unfinished: Option<WorkspaceEnd>,
     },
     /// It did not end for another reason, or nobody knows whether it did.
