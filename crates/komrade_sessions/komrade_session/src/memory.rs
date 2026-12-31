@@ -416,7 +416,7 @@ impl Terminals for MemoryTerminals {
             from: from.clone(),
             to: to.clone(),
         });
-        let failed = |reason: &str| RenameTerminalError {
+        let failed = |reason: &str| RenameTerminalError::NotRenamed {
             from: from.clone(),
             to: to.clone(),
             reason: reason.to_owned(),

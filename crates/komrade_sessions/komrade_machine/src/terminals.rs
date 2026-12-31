@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName, SpawnError};
+use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName, RenameError, SpawnError};
 use komrade_session::{
     AttachTerminalError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
     RenameTerminalError, Runs, SessionId, Sizing, StartTerminal, StartTerminalError, StartedBy,
@@ -158,14 +158,21 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
         from: &TerminalName,
         to: &TerminalName,
     ) -> Result<(), RenameTerminalError> {
-        let failed = |reason: String| RenameTerminalError {
+        let failed = |reason: String| RenameTerminalError::NotRenamed {
             from: from.clone(),
             to: to.clone(),
             reason,
         };
         let pty = self.pty(from).map_err(failed)?;
         pty.rename(&pty_name(to), of.as_str())
-            .map_err(|error| failed(error.to_string()))
+            .map_err(|error| match &*error {
+                RenameError::NotKnown { reason, .. } => RenameTerminalError::Unclear {
+                    from: from.clone(),
+                    to: to.clone(),
+                    reason: reason.clone(),
+                },
+                RenameError::Failed(_) => failed(error.to_string()),
+            })
     }
 
     async fn end(&self, name: &TerminalName) -> Result<(), EndTerminalError> {

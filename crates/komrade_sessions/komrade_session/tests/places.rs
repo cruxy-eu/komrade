@@ -784,7 +784,7 @@ fn a_terminal_that_is_not_renamed_leaves_the_session_as_it_was() {
     let outputs = sessions.handle(
         Input::Renamed {
             ticket: TICKET,
-            result: Err(RenameTerminalError {
+            result: Err(RenameTerminalError::NotRenamed {
                 from: terminal("fix-inbox"),
                 to: terminal("claude"),
                 reason: "no server".to_owned(),
@@ -803,6 +803,29 @@ fn a_terminal_that_is_not_renamed_leaves_the_session_as_it_was() {
             })),
         }]
     );
+    assert_eq!(sessions.records(), [running]);
+}
+
+#[test]
+fn a_terminal_that_may_have_been_renamed_is_not_said_to_have_its_old_name() {
+    let running = session(ID, "fix-inbox");
+    let mut sessions = sessions(std::slice::from_ref(&running), &[("fix-inbox", WORKTREE)]);
+    ask(&mut sessions, rename(ID, "claude"));
+
+    let result = Err(RenameTerminalError::Unclear {
+        from: terminal("fix-inbox"),
+        to: terminal("claude"),
+        reason: "tmux hangs".to_owned(),
+    });
+    let ticket = TICKET;
+    let outputs = sessions.handle(Input::Renamed { ticket, result }, now());
+
+    let unclear = RenameSessionError::RenameUnclear {
+        terminal: terminal("fix-inbox"),
+        reason: "tmux hangs".to_owned(),
+    };
+    let answer = Answer::Renamed(Err(unclear));
+    assert_eq!(outputs, [Output::Answer { ticket, answer }]);
     assert_eq!(sessions.records(), [running]);
 }
 
