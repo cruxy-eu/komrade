@@ -2,6 +2,7 @@
 
 use chrono::TimeDelta;
 use komrade_hq_shell::Connection;
+use komrade_hq_shell::words::ASKED_AFTER_THE_WAIT;
 use komrade_review_api::{
     CheckState, Checks, ForgeError, ForgeVerdict, Pushed, Shown, StackPlace, Timestamp, WhyNotRead,
 };
@@ -35,8 +36,8 @@ pub fn notice(notice: &Notice, stream: Connection) -> (String, String) {
             ),
         },
         Notice::NoPullRequest => (
-            "No pull request",
-            "No forge knows a pull request of this branch.",
+            "No pull request is known",
+            "While its forge does not answer, the end of the list says why.",
         ),
         Notice::NotTold => (
             "Nothing more is said",
@@ -56,11 +57,11 @@ fn not_answered(error: &ForgeError) -> (String, String) {
     match error {
         ForgeError::NotSignedIn => (
             "Not signed in to the forge".to_owned(),
-            "It is asked again once you are, with a refresh.".to_owned(),
+            "For GitHub, `gh auth login` does it. A refresh asks again after that.".to_owned(),
         ),
         ForgeError::AskedToWait { .. } => (
             "The forge asks to wait".to_owned(),
-            "It is asked again later.".to_owned(),
+            ASKED_AFTER_THE_WAIT.to_owned(),
         ),
         ForgeError::Unreachable { reason } => {
             ("The forge cannot be reached".to_owned(), reason.clone())
@@ -306,6 +307,23 @@ mod tests {
 
     fn at(moment: &str) -> Timestamp {
         moment.parse().expect("a moment")
+    }
+
+    #[test]
+    fn that_no_pull_request_is_known_does_not_say_that_a_forge_was_asked() {
+        let (line, under) = notice(&Notice::NoPullRequest, Connection::Live);
+        assert_eq!(line, "No pull request is known");
+        assert!(!under.contains("No forge knows"), "{under}");
+    }
+
+    #[test]
+    fn a_forge_that_asks_to_wait_is_asked_again_by_a_refresh_and_not_by_itself() {
+        let waits = ForgeError::AskedToWait {
+            until: at("2026-12-30T12:00:00Z"),
+        };
+        let (line, under) = not_answered(&waits);
+        assert_eq!(line, "The forge asks to wait");
+        assert_eq!(under, "A refresh after that asks it again.");
     }
 
     #[test]

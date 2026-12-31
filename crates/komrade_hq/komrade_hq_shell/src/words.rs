@@ -18,7 +18,9 @@ pub fn notice(connection: Connection, as_of: Option<&str>, socket: &str) -> Opti
         Connection::Live => return None,
         Connection::Connecting => "Connecting to the daemon.".to_owned(),
         Connection::NoDaemon => {
-            format!("No daemon answers on {socket}. Start one with `komrade daemon`.")
+            format!(
+                "No daemon answers on {socket}. `komrade daemon install` runs one as a service."
+            )
         }
         Connection::NotServed => {
             "The daemon does not serve review as this app reads it: the two are of different versions."
@@ -37,6 +39,9 @@ pub fn notice(connection: Connection, as_of: Option<&str>, socket: &str) -> Opti
         None => why,
     })
 }
+
+/// When a forge that asks to wait is asked again: when I refresh or come back to the window, and never by the clock.
+pub const ASKED_AFTER_THE_WAIT: &str = "A refresh after that asks it again.";
 
 /// Why an agent recommends none of its answers.
 pub fn recommends_nothing(why: &str) -> String {
@@ -245,7 +250,7 @@ mod tests {
         assert_eq!(
             notice(Connection::NoDaemon, Some("09:00"), SOCKET).as_deref(),
             Some(
-                "No daemon answers on /run/komrade/daemon.sock. Start one with `komrade daemon`. \
+                "No daemon answers on /run/komrade/daemon.sock. `komrade daemon install` runs one as a service. \
                  The inbox is as of 09:00."
             )
         );
