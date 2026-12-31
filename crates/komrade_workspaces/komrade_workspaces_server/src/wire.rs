@@ -877,6 +877,7 @@ fn to_give_up(to_give_up: core::ToGiveUp) -> Box<api::ToGiveUp> {
         worktrees,
         not_read,
         not_found,
+        without_git,
         working,
         may_work,
     } = to_give_up;
@@ -889,6 +890,7 @@ fn to_give_up(to_give_up: core::ToGiveUp) -> Box<api::ToGiveUp> {
         worktrees: worktrees.iter().map(|path| readable(path)).collect(),
         not_read: unknown(not_read),
         not_found: unknown(not_found),
+        without_git: without_git.iter().map(|path| readable(path)).collect(),
         working: sessions_there(working),
         may_work: sessions_there(may_work),
     })

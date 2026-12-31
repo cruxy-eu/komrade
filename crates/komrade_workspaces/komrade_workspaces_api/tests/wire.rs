@@ -522,16 +522,19 @@ fn a_workspace_that_ended_says_where_nothing_was_found() {
     let seen = Ended {
         workspace: authz(),
         nothing_at: vec![],
+        files_at: vec![],
         merged: vec![],
         left: None,
     };
     let unseen = Ended {
         nothing_at: vec!["/git/kp/0.19/authz".into()],
+        files_at: vec!["/git/kp/0.19/tools".into()],
         ..seen.clone()
     };
 
     let mut with_path = whole.clone();
     with_path["nothing_at"] = json!(["/git/kp/0.19/authz"]);
+    with_path["files_at"] = json!(["/git/kp/0.19/tools"]);
     assert_eq!(serde_json::to_value(&seen).expect("written"), whole);
     assert_eq!(serde_json::to_value(&unseen).expect("written"), with_path);
     assert_eq!(
@@ -545,6 +548,7 @@ fn a_workspace_that_ended_says_which_directory_stays_and_why() {
     let ended = Ended {
         workspace: authz(),
         nothing_at: vec![],
+        files_at: vec![],
         merged: vec![],
         left: Some(LeftBehind {
             path: "/git/kp/0.19/authz".into(),
@@ -590,6 +594,7 @@ fn it_is_said_what_was_merged_and_why_that_is_not_known() {
     let ended = Ended {
         workspace: authz(),
         nothing_at: vec![],
+        files_at: vec![],
         merged: vec![MergedWorktree {
             path: "/git/kp/0.19/authz".into(),
             pull_request: 12,
@@ -719,6 +724,7 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 path: "/git/kp/0.19/authz/docs".into(),
                 reason: "its disk may be missing".into(),
             }],
+            without_git: vec!["/git/kp/0.19/authz/tools".into()],
             ..ToGiveUp::default()
         }),
     };
@@ -735,7 +741,8 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
          `/git/kp/0.19/authz/platform/target/b`, `/git/kp/0.19/authz/platform/target/c`, \
          `/git/kp/0.19/authz/platform/target/d` and 1 more. Agree to leave these worktrees without their clone: \
          `/git/kp/lib-fix`. Agree to lose what could not be read at `/git/kp/0.19/authz/web` \
-         (its clone is gone). Agree to forget what was not found at `/git/kp/0.19/authz/docs` (its disk may be missing)"
+         (its clone is gone). Agree to forget what was not found at `/git/kp/0.19/authz/docs` (its disk may be missing). \
+         Agree to forget these worktrees, whose `.git` is gone and whose files stay: `/git/kp/0.19/authz/tools`"
     );
     assert_eq!(
         serde_json::to_value(&needed).expect("written"),
@@ -761,6 +768,7 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
             "worktrees": ["/git/kp/lib-fix"],
             "not_read": [{ "path": "/git/kp/0.19/authz/web", "reason": "its clone is gone" }],
             "not_found": [{ "path": "/git/kp/0.19/authz/docs", "reason": "its disk may be missing" }],
+            "without_git": ["/git/kp/0.19/authz/tools"],
         })
     );
     let written = serde_json::to_value(&needed).expect("written");

@@ -641,6 +641,9 @@ pub struct Ended {
     /// Where nothing was found of it, though it may be somewhere that cannot be read. Missing when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nothing_at: Vec<PathBuf>,
+    /// Where the files of a worktree stay, because its `.git` was gone. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files_at: Vec<PathBuf>,
     /// Its worktrees with commits that are on no remote, and that were merged. Missing when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged: Vec<MergedWorktree>,
@@ -1078,7 +1081,7 @@ pub enum EndWorkspaceError {
         path: PathBuf,
     },
     /// Asking again ends it, with the [`Consent`] to lose what is at each path of `work`, `nested`, `worktrees` and
-    /// `not_read`, to forget each of `not_found`, and to end each of `working`: all of them, also those that were agreed
+    /// `not_read`, to forget each of `not_found` and `without_git`, and to end each of `working`: all of them, also those that were agreed
     /// to. Nothing went, and no session ended, unless a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end. {to_give_up}{}", goes_on(*unfinished))]
     ConsentNeeded {
@@ -1349,6 +1352,9 @@ pub struct ToGiveUp {
     /// Each that was not found, and may be somewhere that cannot be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_found: Vec<Unknown>,
+    /// Each that holds files and lost its `.git`, so nobody can say what is in them. It is forgotten, and they stay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub without_git: Vec<PathBuf>,
     /// Each session of the workspace whose agent works. A worktree or a clone that is no workspace has none here: its
     /// sessions hold it back whatever they do ([`RemoveWorktreeError::HoldsSessions`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1368,6 +1374,7 @@ impl ToGiveUp {
             worktrees,
             not_read,
             not_found,
+            without_git,
             working,
             may_work,
         } = self;
@@ -1379,7 +1386,12 @@ impl ToGiveUp {
             .chain(not_read.iter().map(|it| &it.path));
         Consent {
             lose_work: lose_work.cloned().collect(),
-            forget: not_found.iter().map(|it| it.path.clone()).collect(),
+            forget: not_found
+                .iter()
+                .map(|it| &it.path)
+                .chain(without_git)
+                .cloned()
+                .collect(),
             end_sessions: working
                 .iter()
                 .chain(may_work)
@@ -1388,7 +1400,7 @@ impl ToGiveUp {
         }
     }
 
-    /// Whether anything but the work of agents goes with it.
+    /// Whether anything but the work of agents goes with it. The files that are `without_git` stay.
     pub fn loses_work(&self) -> bool {
         let Self {
             work,
@@ -1396,6 +1408,7 @@ impl ToGiveUp {
             worktrees,
             not_read,
             not_found,
+            without_git: _,
             working: _,
             may_work: _,
         } = self;
@@ -1434,6 +1447,10 @@ impl ToGiveUp {
             && now.worktrees.iter().all(|it| self.worktrees.contains(it))
             && among(&self.not_read, &now.not_read)
             && among(&self.not_found, &now.not_found)
+            && now
+                .without_git
+                .iter()
+                .all(|it| self.without_git.contains(it))
     }
 }
 
@@ -1493,6 +1510,14 @@ impl fmt::Display for ToGiveUp {
         if !self.not_found.is_empty() {
             let places = each(&self.not_found);
             needed.push(format!("Agree to forget what was not found at {places}"));
+        }
+        if !self.without_git.is_empty() {
+            let paths = self.without_git.iter();
+            let paths: Vec<_> = paths.map(|it| format!("`{}`", it.display())).collect();
+            needed.push(format!(
+                "Agree to forget these worktrees, whose `.git` is gone and whose files stay: {}",
+                paths.join(", ")
+            ));
         }
         if !self.working.is_empty() {
             let terminals = terminals_of(&self.working);

@@ -18,7 +18,7 @@ use komrade_workspaces_api::{LeftBehind, NestedWork, SessionThere, ToGiveUp};
 use crate::arrange::{ChangedIn, Show};
 use crate::asked::{Asked, GITHUB};
 use crate::commands::caps_of;
-use crate::ending::{Answer, Because, Came, Held, Stage, WorkspaceEnd};
+use crate::ending::{Answer, Because, Came, Goes, Held, Stage, WorkspaceEnd};
 use crate::signs::Sign;
 use crate::state::InboxCommand;
 use crate::tiles::Under;
@@ -398,14 +398,24 @@ pub(crate) fn answer(answer: Answer, stage: &Stage, end: WorkspaceEnd, holds: us
     }
 }
 
+/// At how many paths of `holds` something would be lost.
+pub(crate) fn lost(holds: &[Held]) -> usize {
+    holds.iter().filter(|it| it.goes == Goes::Away).count()
+}
+
 /// What the question says over `holds`: how many there are, and how many of them are new.
 pub(crate) fn loses(holds: &[Held]) -> Option<String> {
     let paths = count(holds.len(), "path", "paths");
     let new = holds.iter().filter(|it| it.came == Came::Since).count();
+    let what = match (lost(holds), holds.len()) {
+        (0, _) => "What stays",
+        (lost, all) if lost == all => "What would be lost",
+        (_, _) => "What would be lost, and what stays",
+    };
     match (holds.len(), new) {
         (0, _) => None,
-        (_, 0) => Some(format!("What would be lost, at {paths}")),
-        (_, new) => Some(format!("What would be lost, at {paths}, {new} new")),
+        (_, 0) => Some(format!("{what}, at {paths}")),
+        (_, new) => Some(format!("{what}, at {paths}, {new} new")),
     }
 }
 
@@ -450,6 +460,7 @@ pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
         worktrees,
         not_read,
         not_found,
+        without_git,
         working: _,
         may_work: _,
     } = to_give_up;
@@ -457,6 +468,7 @@ pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
         path: path.display().to_string(),
         what,
         merged: None,
+        goes: Goes::Away,
         came,
     };
     let of_worktrees = of_worktrees.iter().map(|it| Held {
@@ -495,11 +507,21 @@ pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
         let what = format!("Was not found, and is forgotten: {}", it.reason);
         held(&it.path, what)
     });
+    let without_git = without_git.iter().map(|path| Held {
+        goes: Goes::Nowhere,
+        ..held(
+            path,
+            "Its .git is gone, so Komrade cannot tell what is in the files. They stay where they are, and Komrade \
+             forgets them"
+                .to_owned(),
+        )
+    });
     of_worktrees
         .chain(nested)
         .chain(worktrees)
         .chain(not_read)
         .chain(not_found)
+        .chain(without_git)
         .collect()
 }
 
@@ -522,7 +544,8 @@ pub(crate) fn holds_back(
     let holds = match (to_give_up.loses_work(), to_give_up.working.is_empty()) {
         (true, true) => "It holds work that would be lost",
         (true, false) => "It holds work that would be lost, and an agent works in it",
-        (false, _) => "An agent works in it",
+        (false, false) => "An agent works in it",
+        (false, true) => "The .git of a worktree in it is gone",
     };
     let mut reason = format!("{holds}. Ask for it again to see more.");
     if let Some(unfinished) = unfinished {
@@ -556,7 +579,11 @@ pub(crate) fn did_not_end(
 }
 
 /// What may still be there of a workspace that ended, or nothing.
-pub(crate) fn what_stays(left: Option<&LeftBehind>, nothing_at: &[PathBuf]) -> Option<String> {
+pub(crate) fn what_stays(
+    left: Option<&LeftBehind>,
+    nothing_at: &[PathBuf],
+    files_at: &[PathBuf],
+) -> Option<String> {
     let left = left.map(|left| format!("{} stays: {}.", left.path.display(), left.reason));
     let nothing_at = nothing_at.iter().map(|path| {
         format!(
@@ -564,7 +591,10 @@ pub(crate) fn what_stays(left: Option<&LeftBehind>, nothing_at: &[PathBuf]) -> O
             path.display()
         )
     });
-    let says: Vec<String> = left.into_iter().chain(nothing_at).collect();
+    let files_at = files_at
+        .iter()
+        .map(|path| format!("The files at {} stay: their .git was gone.", path.display()));
+    let says: Vec<String> = left.into_iter().chain(nothing_at).chain(files_at).collect();
     (!says.is_empty()).then(|| says.join(" "))
 }
 

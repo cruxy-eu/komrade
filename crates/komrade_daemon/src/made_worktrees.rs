@@ -154,7 +154,10 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
                 ..api::WorkToLose::default()
             },
             Err(ReadWorktreeError::Stays { reason, .. }) => return Err(stays(reason)),
-            Err(error @ ReadWorktreeError::NothingFound { .. }) => {
+            Err(
+                error @ (ReadWorktreeError::NothingFound { .. }
+                | ReadWorktreeError::WithoutGit { .. }),
+            ) => {
                 return Err(stays(error.to_string()));
             }
         };

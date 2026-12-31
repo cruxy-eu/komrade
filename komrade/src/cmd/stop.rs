@@ -3,7 +3,9 @@ pub(super) mod ask;
 use crate::caller::Caller;
 use crate::cmd::session::end_with_worktree::{self, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::session::named::short_id;
-use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
+use crate::cmd::workspace::end::{
+    How, HowIAmAsked, Outcome, directory_stays, end_workspace, files_stay,
+};
 use crate::error::CmdError;
 use crate::local_daemon::asking::as_proven;
 use crate::local_daemon::{ControlPlane, SocketArgs};
@@ -72,6 +74,9 @@ async fn stop_as(
         match end_workspace(daemon, workspace, &how, asked).await? {
             Outcome::Ended(ended) => {
                 stopped_as(&session.terminal);
+                for path in &ended.files_at {
+                    println!("{}", files_stay(path));
+                }
                 if let Some(left) = &ended.left {
                     println!("{}", directory_stays(left));
                 }
@@ -235,6 +240,7 @@ mod tests {
                 unfinished: None,
             },
             nothing_at: Vec::new(),
+            files_at: Vec::new(),
             merged: Vec::new(),
             left: None,
         };

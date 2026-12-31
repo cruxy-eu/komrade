@@ -1,6 +1,8 @@
 //! Archiving and removing a workspace: first with no consent, and once more with what I agreed to lose and to cut off.
 //! The daemon says what that is.
 
+use std::path::Path;
+
 use komrade_control_client::SendError;
 use komrade_kernel::SessionId;
 use komrade_machine::prelude::*;
@@ -21,6 +23,14 @@ pub fn directory_stays(left: &LeftBehind) -> String {
         "The directory `{}` stays: {}.",
         left.path.display(),
         left.reason
+    )
+}
+
+/// That the files of a worktree which lost its `.git` stay at `path`.
+pub fn files_stay(path: &Path) -> String {
+    format!(
+        "The files at `{}` stay: their `.git` was gone.",
+        path.display()
     )
 }
 
@@ -246,10 +256,16 @@ fn unasked(workspace: &WorkspaceAddress, how: &How, holds: &Held, why: &str) -> 
                 "Run `komrade workspace archive {workspace}` in a terminal, where you are asked."
             )
         }
-        How::Remove { .. } | How::Stop { .. } => format!(
-            "Run `komrade workspace rm {workspace}` in a terminal, where you are asked. `--force` asks nothing, and \
-             all of this is lost."
-        ),
+        How::Remove { .. } | How::Stop { .. } => {
+            let lost = match holds.work.is_empty() {
+                true => "",
+                false => ", and all of this is lost",
+            };
+            format!(
+                "Run `komrade workspace rm {workspace}` in a terminal, where you are asked. `--force` asks \
+                 nothing{lost}."
+            )
+        }
     };
     CmdError::failed(format!(
         "The workspace `{workspace}` is not {}, because it holds\n{}\nand {why}. {ask}{}",
@@ -272,6 +288,7 @@ fn held(to_give_up: &ToGiveUp, begun: Option<Begun>) -> Held {
         worktrees,
         not_read,
         not_found,
+        without_git,
         working,
         may_work,
     } = to_give_up;
@@ -313,11 +330,18 @@ fn held(to_give_up: &ToGiveUp, begun: Option<Begun>) -> Held {
             it.reason
         )
     });
+    let stay = without_git.iter().map(|path| {
+        format!(
+            "files at `{}` whose `.git` is gone, so Komrade cannot tell what is in them",
+            path.display()
+        )
+    });
     let work = work.iter().map(ToString::to_string);
     let lost = work.chain(nested).chain(worktrees);
     Held {
         agents: working.chain(may_work).collect(),
         work: lost.chain(not_read).chain(not_found).collect(),
+        stay: stay.collect(),
         begun,
     }
 }
@@ -391,6 +415,7 @@ mod tests {
         let ended = Ended {
             workspace: workspace("kp/authz"),
             nothing_at: Vec::new(),
+            files_at: Vec::new(),
             merged: Vec::new(),
             left: None,
         };
@@ -604,6 +629,7 @@ mod tests {
             worktrees: vec!["/git/elsewhere".into()],
             not_read: vec![unknown("/git/kp/authz/docs", "its clone is gone")],
             not_found: vec![unknown("/git/kp/authz/web", "the disk is missing")],
+            without_git: vec!["/git/kp/authz/tools".into()],
             working: vec![there("claude")],
             may_work: vec![there("docs")],
         };
@@ -626,6 +652,12 @@ mod tests {
             ]
         );
         assert_eq!(
+            held(&to_give_up, None).stay,
+            [
+                "files at `/git/kp/authz/tools` whose `.git` is gone, so Komrade cannot tell what is in them"
+            ]
+        );
+        assert_eq!(
             to_give_up.consent(),
             Consent {
                 lose_work: [
@@ -636,7 +668,9 @@ mod tests {
                 ]
                 .map(Into::into)
                 .into(),
-                forget: ["/git/kp/authz/web"].map(Into::into).into(),
+                forget: ["/git/kp/authz/web", "/git/kp/authz/tools"]
+                    .map(Into::into)
+                    .into(),
                 end_sessions: ["claude", "docs"].map(Into::into).into(),
             }
         );

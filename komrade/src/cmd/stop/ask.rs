@@ -15,6 +15,10 @@ use crate::shell::{quoted, quoted_text};
 const WORK_GOES: &str = "What is not committed is lost, and so is every repository inside.\n\
      The commits of its branch stay on it: on no remote, in this clone alone.";
 
+/// What becomes of files without their `.git`.
+const FILES_STAY: &str =
+    "The files without a `.git` stay where they are, and Komrade forgets them.";
+
 /// What becomes of the agents.
 const AGENTS_GO: &str = "An agent that works is cut off, and its session ends.";
 
@@ -59,6 +63,8 @@ pub struct Held {
     pub agents: Vec<String>,
     /// The work that would be lost.
     pub work: Vec<String>,
+    /// The files that stay, and that komrade forgets.
+    pub stay: Vec<String>,
     /// What a no does not call off.
     pub begun: Option<Begun>,
 }
@@ -66,16 +72,26 @@ pub struct Held {
 impl Held {
     /// All of it, as a list.
     pub fn listed(&self) -> String {
-        let lines: Vec<_> = self.agents.iter().chain(&self.work).cloned().collect();
+        let lines: Vec<_> = self.all().cloned().collect();
         bullets(&lines)
+    }
+
+    fn all(&self) -> impl Iterator<Item = &String> {
+        self.agents.iter().chain(&self.work).chain(&self.stay)
     }
 
     /// What becomes of it once it is ended, and what goes on when it is not.
     pub fn what_goes(&self) -> String {
         let agents = (!self.agents.is_empty()).then_some(AGENTS_GO);
         let work = (!self.work.is_empty()).then_some(WORK_GOES);
+        let stay = (!self.stay.is_empty()).then_some(FILES_STAY);
         let goes_on = self.begun.map(Begun::goes_on);
-        let goes: Vec<_> = agents.into_iter().chain(work).chain(goes_on).collect();
+        let goes: Vec<_> = agents
+            .into_iter()
+            .chain(work)
+            .chain(stay)
+            .chain(goes_on)
+            .collect();
         goes.join("\n")
     }
 }
@@ -103,6 +119,10 @@ pub struct StopAskArgs {
     /// One thing that would be lost
     #[arg(long = "holds")]
     pub holds: Vec<String>,
+
+    /// Files that would stay, and be forgotten
+    #[arg(long = "stays")]
+    pub stays: Vec<String>,
 
     /// How it began to end before
     #[arg(long, value_enum)]
@@ -141,7 +161,12 @@ pub async fn ask_in_popup(
 /// The arguments that have komrade ask it, as a shell reads them.
 fn arguments(what: &str, held: &Held) -> String {
     let mut arguments = "stop-ask".to_owned();
-    for (name, lines) in [("agents", &held.agents), ("holds", &held.work)] {
+    let lists = [
+        ("agents", &held.agents),
+        ("holds", &held.work),
+        ("stays", &held.stay),
+    ];
+    for (name, lines) in lists {
         for line in lines {
             arguments.push_str(&format!(" --{name}={}", quoted_text(line)));
         }
@@ -156,8 +181,9 @@ fn arguments(what: &str, held: &Held) -> String {
 /// How many lines the question takes. A popup that is higher than the terminal it is over is made smaller.
 fn rows(held: &Held) -> u16 {
     let width = usize::from(Question::COLUMNS);
-    let listed = held.agents.iter().chain(&held.work);
-    let lines = listed.map(|line| (line.chars().count() + 4).div_ceil(width));
+    let lines = held
+        .all()
+        .map(|line| (line.chars().count() + 4).div_ceil(width));
     let around = held.what_goes().lines().count() + 7;
     u16::try_from(lines.sum::<usize>() + around).unwrap_or(u16::MAX)
 }
@@ -167,6 +193,7 @@ pub fn stop_ask(args: StopAskArgs) -> ExitCode {
     let held = Held {
         agents: args.agents,
         work: args.holds,
+        stay: args.stays,
         begun: args.begun,
     };
     println!();
@@ -249,6 +276,7 @@ mod tests {
                 "`/git/kp/it's` has 2 files not committed".into(),
                 "-x".into(),
             ],
+            stay: vec!["files at `/git/kp/docs`".into()],
             begun: Some(Begun::Archiving),
         };
         let line = arguments("the workspace `kp/authz`", &held);
@@ -263,6 +291,7 @@ mod tests {
 
         assert_eq!(args.what, "the workspace `kp/authz`");
         assert_eq!((args.agents, args.holds), (held.agents, held.work));
+        assert_eq!(args.stays, held.stay);
         assert_eq!(args.begun, held.begun);
     }
 
@@ -275,6 +304,12 @@ mod tests {
 
         assert_eq!(agents.what_goes(), AGENTS_GO);
         assert_eq!(work(&["a file"]).what_goes(), WORK_GOES);
+        let stays = Held {
+            stay: vec!["files at `/git/kp`".into()],
+            ..Held::default()
+        };
+        assert_eq!(stays.what_goes(), FILES_STAY);
+        assert_eq!(stays.listed(), "  · files at `/git/kp`");
     }
 
     #[test]

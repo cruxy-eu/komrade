@@ -707,7 +707,6 @@ What it began is kept before it touches the first one, and the daemon that start
   komrade locks it with a reason of its own before the first file goes, and its `.git` goes last, so what a removal that was cut off left is still known as that worktree.
   The next one goes on from there: what was committed or is ignored goes, and a file that came or changed since stays, unless the removal was forced.
   Then the workspace stays listed, and komrade says which directory is left.
-  A worktree that lost its `.git` some other way and still holds files is not removed: komrade says that files are left there, and git goes on listing it.
   A submodule goes the same way, its `.git` last, and one that lost its `.git` and still holds files is somebody's.
   When I delete the directory by hand meanwhile, the next try only has git forget the worktree, so that its branch is free again.
   For that komrade looks for the clone in the directory of the project, and finds none elsewhere.
@@ -716,6 +715,14 @@ What it began is kept before it touches the first one, and the daemon that start
 - **Agreeing to forget is not agreeing to lose work.**
   When a worktree was not found, I can agree to forget it, by its place, and the workspace ends and says where nothing was found.
   One that is there after all is not removed: komrade says what work would be lost, or that it is there again.
+- **Files that lost their `.git` stay, whatever I agree to.**
+  Nobody can say what is in them, so komrade deletes none of them, and no empty directory there.
+  Their worktree is something to forget: komrade says that its `.git` is gone, and that the files stay.
+  Once I agree the workspace ends, and komrade says where they are.
+  Its other worktrees go as always, each with its own question.
+  Git goes on listing the worktree, so its branch counts as checked out there: no workspace starts on it until I run `git worktree prune` in the clone.
+  When a removal was cut off there before, git holds it locked, and `git worktree unlock` comes first.
+  A `.git` that is there and cannot be read is not this case, and neither is a directory that cannot be read: those are refused.
 - **Agreeing to lose work names its worktrees too**, once I heard what is in them.
   Naming a worktree does not name the repositories in it.
   Work in any other worktree of the workspace stops the end, also in one that was missing when I was told and is back, and one that is not found is not forgotten.

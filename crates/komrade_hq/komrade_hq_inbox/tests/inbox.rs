@@ -4675,6 +4675,7 @@ fn ended() -> EndOutcome {
     EndOutcome::Ended {
         left: None,
         nothing_at: Vec::new(),
+        files_at: Vec::new(),
     }
 }
 
@@ -4878,6 +4879,44 @@ fn a_worktree_that_i_agreed_to_lose_and_that_is_gone_is_new_because_i_did_not_ag
     assert!(question.says[0].starts_with("Something changed since you agreed"));
     assert_eq!(question.holds.len(), 1);
     assert_eq!(question.holds[0].came, Came::Since);
+}
+
+#[test]
+fn files_without_their_git_stay_and_the_question_says_so() {
+    let mut inbox = holding_links_with_a_session();
+    let gizmos = "/work/platform/0.19/links/gizmos";
+    let without_git = || ToGiveUp {
+        without_git: vec![gizmos.into()],
+        ..ToGiveUp::default()
+    };
+    agreed_to_remove(&mut inbox);
+    came_of_ending(&mut inbox, holds_these(without_git()));
+
+    let question = inbox.question().expect("it asks");
+    assert_eq!(question.asks, "Remove platform/0.19/links all the same?");
+    assert_eq!(question.loses.as_deref(), Some("What stays, at 1 path"));
+    assert_eq!(question.holds[0].path, gizmos);
+    assert_eq!(
+        question.holds[0].what,
+        "Its .git is gone, so Komrade cannot tell what is in the files. They stay where they are, and Komrade forgets \
+         them"
+    );
+    assert_eq!(question.answers[1].title, "Remove all the same");
+    press(&mut inbox, "tab");
+    press(&mut inbox, "enter");
+    let consent = end_chosen(WorkspaceEnd::Remove, without_git().consent());
+    let sent = came_of_ending(&mut inbox, holds_these(without_git()));
+    assert_eq!(sent, [consent]);
+
+    let stays = EndOutcome::Ended {
+        left: None,
+        nothing_at: Vec::new(),
+        files_at: vec![gizmos.into()],
+    };
+    let mut events = came_of_ending(&mut inbox, stays);
+    assert_eq!(events.remove(0), InboxEvent::QuestionClosed);
+    let says = format!("The files at {gizmos} stay: their .git was gone.");
+    assert_eq!(said(events).reason, says);
 }
 
 #[test]
@@ -5105,6 +5144,7 @@ fn a_workspace_that_did_not_end_says_why_and_one_whose_directory_stays_says_that
             reason: "it holds `notes`".to_owned(),
         }),
         nothing_at: Vec::new(),
+        files_at: Vec::new(),
     };
     for (outcome, tone, title, reason) in [
         (
