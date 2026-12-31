@@ -2,6 +2,7 @@
 //!
 //! It holds no rule of either and keeps nothing. What may start, and why it did not, those two say.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use komrade_control_api::Actor;
@@ -16,7 +17,7 @@ use komrade_start_api::{
     Runs, Start, StartOperation, StartWithSessionError, StartWorkspaceWithSession,
     StartedWithSession,
 };
-use komrade_workspaces_api::{StartWorkspace, Workspace};
+use komrade_workspaces_api::StartWorkspace;
 
 use crate::control::Mounted;
 use crate::workspaces::ServedSessions;
@@ -88,7 +89,14 @@ async fn both(
             return Some(Err(StartWithSessionError::NotMade { error }));
         }
     };
-    let started = session_in(&workspace, sessions.as_ref(), asked_by, start.runs).await;
+    let Some(directory) = workspace.directory.clone() else {
+        let workspace = Box::new(workspace);
+        return Some(Err(StartWithSessionError::NoDirectory { workspace }));
+    };
+    let place = Place::Workspace {
+        workspace: workspace.address.clone(),
+    };
+    let started = session_in(directory, place, sessions.as_ref(), asked_by, start.runs).await;
     Some(match started {
         Ok(session) => Ok(StartedWithSession { workspace, session }),
         Err(error) => Err(StartWithSessionError::SessionNotStarted {
@@ -99,18 +107,13 @@ async fn both(
 }
 
 async fn session_in(
-    workspace: &Workspace,
+    directory: PathBuf,
+    place: Place,
     sessions: &dyn ServedSessions,
     asked_by: AskedBy,
     runs: Runs,
 ) -> Result<Session, StartSessionError> {
-    let Some(directory) = workspace.directory.clone() else {
-        let reason = "the workspace has no directory on this machine".to_owned();
-        return Err(StartSessionError::NotStarted { reason });
-    };
-    let place = Some(Place::Workspace {
-        workspace: workspace.address.clone(),
-    });
+    let place = Some(place);
     let command = match runs {
         Runs::Shell => None,
         Runs::Command { command } => Some(command),

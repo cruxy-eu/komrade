@@ -963,6 +963,7 @@ It is the one operation of the feature `start`, which has no live state and whic
 - **The answer has both**: the `workspace` and the `session`.
 - **`not-made` says why there is no workspace**, or why it is not finished, and no session was started.
   Its `why` is the error of `start-workspace`.
+- **`no-directory` has the `workspace`, which stays**: this machine has no directory of it to start a session in.
 - **`session-not-started` has the `workspace`, which stays**, and its `why` is the error of the session.
   After `command-not-started` and `agent-not-started` the session is there too.
 - **The first message is what the client sends**, and not the prompt of the workspace: for an issue that is its title alone.

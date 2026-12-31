@@ -131,6 +131,7 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
   When that text cannot be read, or not all of it is told, the command says so on its error output and goes on.
   *Assumed*: a prompt of one word is a name or a branch and says nothing to do, so the agent is told nothing, and waits for me.
 - **When the agent does not start, the workspace stays, with a terminal**, and the command says why and fails.
+- **When the daemon does not say how it went, the workspace may be there**, and the command says that it does not know.
 - *Not built yet*: `--terminal`, which says what is the case without `--agent`, and `--label`.
 
 - **`show` reads the pull requests from the inbox**, and says so when a forge has said nothing yet, or cannot be asked.

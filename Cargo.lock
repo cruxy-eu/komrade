@@ -6017,6 +6017,7 @@ dependencies = [
  "komrade_session_files",
  "komrade_sessions_api",
  "komrade_sessions_client",
+ "komrade_start_api",
  "komrade_tmux",
  "komrade_walkie_talkie",
  "komrade_walkie_talkie_api",
