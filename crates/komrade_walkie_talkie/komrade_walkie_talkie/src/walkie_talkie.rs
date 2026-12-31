@@ -42,7 +42,7 @@ use sending::{
 };
 use waiting::LookedAt;
 pub use waiting::WhoLooks;
-use waking::{Sleeps, Waking, Weighing, begin_waking, begin_who_is_not_woken, weighed};
+use waking::{Sleeps, Waking, Weighing, begin_waking, begin_who_is_not_woken};
 
 /// How much there may be of what. I am held by none of the counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -648,7 +648,7 @@ impl WalkieTalkie {
                 self.wake(waking, mailboxes, now)
             }
             (Stage::ToWeigh(weighing), Loaded::Mailboxes(mailboxes)) => {
-                Step::done(Answer::NotWoken(weighed(weighing, &mailboxes)))
+                Step::done(Answer::NotWoken(self.weighed(weighing, &mailboxes)))
             }
             (Stage::ToLook { by }, Loaded::Mailboxes(mailboxes)) => {
                 let given = match &by {

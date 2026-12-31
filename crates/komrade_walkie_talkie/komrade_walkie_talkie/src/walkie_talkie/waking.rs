@@ -94,27 +94,12 @@ pub(super) fn begin_who_is_not_woken(
         }
     }
     let holders = weighing.all.iter().flat_map(|(_, it)| it.holders.clone());
-    let of = MailOf::Holders(holders.collect());
-    Step::Load(Box::new(Stage::ToWeigh(weighing)), Wanted::Mailboxes { of })
-}
-
-/// What the agent was handed counts too, until it went on with it: the turn in which it was may have failed.
-pub(super) fn weighed(weighing: Weighing, loaded: &[LoadedMailbox]) -> NotWoken {
-    let mut not_woken = NotWoken {
-        all: Vec::new(),
-        not_known: weighing.not_known,
-    };
-    for (silent, Looks { by, holders, .. }) in weighing.all {
-        let of_it = |holder| loaded.iter().find(|it| it.holder() == holder).cloned();
-        match mailboxes_of(&by, holders.iter().filter_map(of_it).collect()) {
-            Ok((mailboxes, _)) if mailboxes.unread_that_wakes().is_empty() => {}
-            Ok(_) => not_woken.all.push(silent),
-            Err(_) => {
-                not_woken.not_known.insert(silent.agent.session);
-            }
-        }
+    let holders: Vec<_> = holders.collect();
+    if holders.is_empty() {
+        return Step::done(Answer::NotWoken(weighing.not_read()));
     }
-    not_woken
+    let of = MailOf::Holders(holders);
+    Step::Load(Box::new(Stage::ToWeigh(weighing)), Wanted::Mailboxes { of })
 }
 
 pub(super) fn begin_waking(
@@ -221,6 +206,29 @@ impl WalkieTalkie {
         // They are remembered all the same: since when they are silent is not known later.
         all.retain(|it| !self.nothing_for.contains_key(&it.agent.session));
         all
+    }
+
+    /// What the agent was handed counts too, until it went on with it: the turn in which it was may have failed. One that
+    /// was heard since it was said to be silent is left out.
+    pub(super) fn weighed(&self, weighing: Weighing, loaded: &[LoadedMailbox]) -> NotWoken {
+        let mut not_woken = NotWoken {
+            all: Vec::new(),
+            not_known: weighing.not_known,
+        };
+        for (silent, Looks { by, holders, .. }) in weighing.all {
+            if !self.cannot_be_woken.contains_key(&silent.agent.session) {
+                continue;
+            }
+            let of_it = |holder| loaded.iter().find(|it| it.holder() == holder).cloned();
+            match mailboxes_of(&by, holders.iter().filter_map(of_it).collect()) {
+                Ok((mailboxes, _)) if mailboxes.unread_that_wakes().is_empty() => {}
+                Ok(_) => not_woken.all.push(silent),
+                Err(_) => {
+                    not_woken.not_known.insert(silent.agent.session);
+                }
+            }
+        }
+        not_woken
     }
 
     /// A hook of the agent of `session` says `take` at `now`, when it `speaks` for that agent.

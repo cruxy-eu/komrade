@@ -400,6 +400,8 @@ async fn a_note_is_not_worth_a_turn() {
     let sent = mail.send(agent(API), note("0", MAIN, "Something")).await;
     sent.unwrap();
     let rests = resting("conversation-1", mail.now);
+    mail.wait(1);
+    assert!(cannot_be_woken(&mut mail, &rests).is_some());
     assert!(!is_not_woken(&mut mail, &rests).await);
     assert_eq!(wake(&mut mail, 1).await, Wake::NotYet);
 }
@@ -505,6 +507,21 @@ async fn who_is_not_known_to_be_the_agent_takes_nobodys_place() {
     assert_eq!(wake(&mut mail, 1).await, now());
 }
 
+/// The agents at `addresses`, as the mail says a minute later that they are silent.
+fn said_to_be_silent(mail: &mut Mail, addresses: &[&str]) -> Vec<Silent> {
+    mail.wait(1);
+    let resting = addresses.iter().map(|it| silent(it).agent).collect();
+    let answer = mail.answered_at_once(|ticket| Input::WhoCannotBeWoken {
+        ticket,
+        resting,
+        up_for: TimeDelta::hours(1),
+    });
+    match answer {
+        Answer::CannotBeWoken(all) => all,
+        other => panic!("another answer: {other:?}"),
+    }
+}
+
 /// The agent at `address`, silent since the beginning.
 fn silent(address: &str) -> Silent {
     let rests = resting("conversation-1", DateTime::UNIX_EPOCH);
@@ -545,7 +562,8 @@ async fn the_mail_of_all_silent_agents_is_read_at_once_and_a_damaged_mailbox_hid
     let api = Writer::Session { id: API.into() };
     mail.store.make_mailbox_unreadable(Holder::from(&api));
 
-    let all = [MAIN, REVIEWER, API].map(silent).to_vec();
+    let all = said_to_be_silent(&mut mail, &[MAIN, REVIEWER, API]);
+    assert_eq!(all, [MAIN, REVIEWER, API].map(silent));
     let (_, outputs) = mail.asked(Actor::Me, Request::WhoIsNotWoken { silent: all });
     let reads = |it: &Output| {
         matches!(
@@ -564,6 +582,30 @@ async fn the_mail_of_all_silent_agents_is_read_at_once_and_a_damaged_mailbox_hid
     };
     assert_eq!(not_woken.all, [silent(MAIN), silent(REVIEWER)]);
     assert_eq!(not_woken.not_known, [API.into()].into());
+}
+
+#[tokio::test]
+async fn an_agent_that_is_heard_before_its_mail_is_looked_at_is_not_listed() {
+    let mut mail = Mail::new();
+    let sent = mail.send(agent(API), escalation("1", MAIN)).await;
+    sent.unwrap();
+    let silent = said_to_be_silent(&mut mail, &[MAIN]);
+    assert_eq!(silent.len(), 1);
+    let before = mail.who_is_not_woken(silent.clone()).await;
+    assert_eq!(before.all, silent);
+
+    // What it is handed is unread until it goes on.
+    let heard = at(Moment::ToolBoundary, "p", 10);
+    mail.take(agent(MAIN), heard).await.unwrap();
+    assert_eq!(mail.who_is_not_woken(silent).await, NotWoken::default());
+}
+
+#[tokio::test]
+async fn nothing_is_read_when_there_is_no_agent_to_look_for() {
+    let mut mail = Mail::new();
+    mail.unreadable = |_| panic!("nothing is to be read");
+    let nobody = mail.who_is_not_woken(Vec::new()).await;
+    assert_eq!(nobody, NotWoken::default());
 }
 
 #[tokio::test]
