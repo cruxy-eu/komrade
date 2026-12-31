@@ -7,7 +7,7 @@ use komrade_review_diff::{Anchor, AnchoredLines, Columns, LineRange, Placed, Sid
 use komrade_text::several_lines;
 
 use super::{
-    CommentId, DiffAtHead, FinishedReview, OldLines, Reply, ReplyBy, Sits, Thread, ToSend, Verdict,
+    CommentId, FinishedReview, OldLines, PlaceNow, Reply, ReplyBy, Sits, Thread, ToSend, Verdict,
 };
 use crate::change::ChangeId;
 use crate::stamp::{AsksFor, Given, Says, StampKind, Suggestion, Words};
@@ -37,9 +37,13 @@ fn number(thread: &Thread, reply: Option<&Reply>) -> u32 {
 }
 
 /// `threads` of `change` with where each is now.
-pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)]) -> String {
+pub(super) fn text(
+    change: &ChangeId,
+    send: &ToSend,
+    threads: &[(&Thread, &PlaceNow<'_>)],
+) -> String {
     let mut text = Text(String::new());
-    let is_stamp = |(it, _): &(&Thread, &Sits)| {
+    let is_stamp = |(it, _): &(&Thread, &PlaceNow<'_>)| {
         it.comment.says.stamp().is_some() && it.waiting_reply().is_none()
     };
     let what = match (threads.iter().all(is_stamp), threads.len()) {
@@ -103,23 +107,39 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
     if words.any(|words| words.given() == Given::Spoken) {
         text.line("What follows \"I said\" was spoken, so a name in it may be spelled wrong.");
     }
-    for (thread, sits) in threads {
+    for (thread, place) in threads {
         text.line("");
-        let why = match (sits.placed, send.diff) {
-            (Placed::At(_), _) => None,
-            (Placed::Outdated | Placed::Gone, DiffAtHead::TooLarge) => {
-                Some("The diff of this change is too large to say where this is now.")
+        let reply = thread.waiting_reply();
+        match place {
+            PlaceNow::Known(sits) => {
+                let why = match sits.placed {
+                    Placed::At(_) => None,
+                    Placed::Outdated | Placed::Gone => {
+                        Some(match send.placed_at.is_behind(thread) {
+                            true => "This is not in what was pushed.",
+                            false => "This is not there any more.",
+                        })
+                    }
+                };
+                text.thread(thread, sits, reply, why);
             }
-            (Placed::Outdated | Placed::Gone, DiffAtHead::Read) => {
-                Some(match send.placed_at.is_behind(thread) {
-                    true => "This is not in what was pushed.",
-                    false => "This is not there any more.",
-                })
+            PlaceNow::NotKnown => {
+                let why = "The diff of this change is too large to say where this is now.";
+                text.thread(thread, &as_written(thread), reply, Some(why));
             }
-        };
-        text.thread(thread, sits, thread.waiting_reply(), why);
+        }
     }
     text.0
+}
+
+/// Where `thread` was as I wrote it.
+fn as_written(thread: &Thread) -> Sits {
+    Sits {
+        path: thread.anchor.parts().path.clone(),
+        placed: Placed::At(thread.anchor.place()),
+        line: None,
+        old_lines: OldLines::TakenOut,
+    }
 }
 
 /// `review` of the change that is called `title`, or the draft: its `comments`, each with the code that it was written
@@ -159,12 +179,7 @@ pub(super) fn review_text(
         )),
     }
     for thread in threads {
-        let sits = Sits {
-            path: thread.anchor.parts().path.clone(),
-            placed: Placed::At(thread.anchor.place()),
-            line: None,
-            old_lines: OldLines::TakenOut,
-        };
+        let sits = as_written(thread);
         let replies = thread.replies.iter();
         let replies = replies.filter(|it| comments.contains(&it.id)).map(Some);
         let comment = comments.contains(&thread.comment.id).then_some(None);
