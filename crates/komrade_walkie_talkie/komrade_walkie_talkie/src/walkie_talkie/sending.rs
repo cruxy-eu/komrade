@@ -12,7 +12,7 @@ use crate::addresses::{AddressBook, AddressesError, SessionStands};
 use crate::contracts::{MailBook, MailChanges, NewMessage};
 use crate::events::Moved;
 use crate::mailbox::{Entry, Wakes};
-use crate::message::{Draft, Holder, Kind, Message, OpenToReply, Safehouse, Writer};
+use crate::message::{Draft, Holder, Kind, Message, OpenToReply, OtherEnd, Safehouse, Writer};
 use crate::requests::{Actor, Answer, Reaches, ReplyToMessage, SendError, SendMessage, Sent};
 use crate::scope::Filed;
 
@@ -80,7 +80,7 @@ impl Goes {
         match self {
             Self::First(_) => 0,
             Self::On(_, safehouse, _) => safehouse.count(),
-            Self::Back(_, to) => to.messages,
+            Self::Back(_, to) => to.count(),
         }
     }
 
@@ -89,7 +89,7 @@ impl Goes {
         match self {
             Self::First(_) => false,
             Self::On(_, safehouse, _) => safehouse.messages().any(|it| it.concerns(&Holder::Me)),
-            Self::Back(_, to) => to.holders.contains(&Holder::Me),
+            Self::Back(_, to) => to.is_with(&Holder::Me),
         }
     }
 }
@@ -155,7 +155,15 @@ impl WalkieTalkie {
         };
         let mut mailbox = found.mailbox;
         let before = goes.before();
-        let is_mine = by == Writer::Me || to.holder == Holder::Me || goes.is_with_me();
+        let mine = match (&by, &to.holder) {
+            (Writer::Me, _) | (Writer::Session { .. }, Holder::Me) => Mine::Changed,
+            (Writer::Session { .. }, Holder::Session { .. } | Holder::Workspace { .. }) => {
+                match goes.is_with_me() {
+                    true => Mine::Changed,
+                    false => Mine::Untouched,
+                }
+            }
+        };
         let book = match found.book {
             Some(book) => book.next(),
             None => MailBook {
@@ -183,9 +191,11 @@ impl WalkieTalkie {
                     Kind::Note => Wakes::Nobody,
                 }
             }
-            (Writer::Session { .. }, Goes::Back(_, asked)) if asked.by != by => Wakes::AnIdleAgent,
-            // One to a message of the sender goes to whoever that was sent to, who waits for nothing.
-            (Writer::Session { .. }, Goes::Back(..)) => Wakes::Nobody,
+            (Writer::Session { .. }, Goes::Back(_, asked)) => match asked.other_end(&by) {
+                OtherEnd::Writer { .. } => Wakes::AnIdleAgent,
+                // They wait for nothing.
+                OtherEnd::Recipient { .. } => Wakes::Nobody,
+            },
         };
         let message = match goes {
             Goes::First(message) => {
@@ -231,11 +241,7 @@ impl WalkieTalkie {
             position: book.last.get(),
             filed: Box::new(Filed::from(&message)),
             by,
-            mine: if is_mine {
-                Mine::Changed
-            } else {
-                Mine::Untouched
-            },
+            mine,
         };
         let changes = MailChanges {
             sent: Some(NewMessage { book, message }),
@@ -373,12 +379,9 @@ pub(super) fn reply_to(
             message: reply.message.clone(),
         },
     })?;
-    let (holder, last) = if message.by == by {
-        (message.holder.clone(), &message.to)
-    } else {
-        (Holder::from(&message.by), &message.from)
-    };
-    let address = addresses.last_of(&holder, last);
+    let (OtherEnd::Writer { holder, address } | OtherEnd::Recipient { holder, address }) =
+        message.other_end(&by);
+    let address = addresses.last_of(&holder, address);
     let address = address.map_err(|error| SendError::Address { error })?;
     let written = Written::Reply { to: message, reply };
     Ok(load_to_send(Sending {

@@ -38,8 +38,8 @@ pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Wakes};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
 pub use message::{
-    Draft, Follows, Holder, Kind, Message, MessageSummary, NotInSafehouse, OpenToReply, Reader,
-    RepliedTo, Safehouse, SafehouseError, Writer,
+    Draft, Envelope, Follows, Holder, Kind, Message, MessageSummary, NotInSafehouse, OpenToReply,
+    Reader, RepliedTo, Safehouse, SafehouseError, Writer,
 };
 pub use requests::{
     Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, HearError, HearMail,

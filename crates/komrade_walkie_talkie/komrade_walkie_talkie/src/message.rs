@@ -231,31 +231,111 @@ pub struct Safehouse {
     later: Vec<Message>,
 }
 
-/// A message as whoever replies to it needs it, and who is in its safehouse. No text is in it, and nothing that a damaged
-/// text keeps from being known.
+/// What is known of a message without its text: where it is, and who sent and received it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenToReply {
+pub struct Envelope {
     pub id: MessageId,
     pub safehouse: SafehouseId,
     pub from: Address,
     pub by: Writer,
     pub to: Address,
     pub holder: Holder,
+}
+
+impl From<&Message> for Envelope {
+    fn from(message: &Message) -> Self {
+        Self {
+            id: message.id.clone(),
+            safehouse: message.safehouse.clone(),
+            from: message.from.clone(),
+            by: message.by.clone(),
+            to: message.to.clone(),
+            holder: message.holder.clone(),
+        }
+    }
+}
+
+/// A message as whoever replies to it needs it, and who is in its safehouse. No text is in it, and nothing that a damaged
+/// text keeps from being known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenToReply {
+    message: Envelope,
     /// How many messages the safehouse has.
-    pub messages: usize,
+    count: usize,
     /// Everybody who sent or received one of them, but for whoever cannot be read.
-    pub holders: BTreeSet<Holder>,
+    holders: BTreeSet<Holder>,
+}
+
+/// To whom a reply goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OtherEnd<'a> {
+    /// Whoever wrote the message, and may wait for a reply.
+    Writer {
+        holder: Holder,
+        address: &'a Address,
+    },
+    /// Whoever got it, because its writer adds something to it.
+    Recipient {
+        holder: Holder,
+        address: &'a Address,
+    },
 }
 
 impl OpenToReply {
+    /// `message`, in a safehouse with `others`: of each other message there, who sent and received it, as far as that can be
+    /// read.
+    pub fn new(message: Envelope, others: impl IntoIterator<Item = Vec<Holder>>) -> Self {
+        let mut count = 1;
+        let mut holders = BTreeSet::from([Holder::from(&message.by), message.holder.clone()]);
+        for ends in others {
+            count += 1;
+            holders.extend(ends);
+        }
+        Self {
+            message,
+            count,
+            holders,
+        }
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Whether `holder` sent or received a message of its safehouse.
+    pub(crate) fn is_with(&self, holder: &Holder) -> bool {
+        self.holders.contains(holder)
+    }
+
+    /// To whom a reply of `by` goes.
+    pub(crate) fn other_end(&self, by: &Writer) -> OtherEnd<'_> {
+        let message = &self.message;
+        match message.by == *by {
+            true => OtherEnd::Recipient {
+                holder: message.holder.clone(),
+                address: &message.to,
+            },
+            false => OtherEnd::Writer {
+                holder: Holder::from(&message.by),
+                address: &message.from,
+            },
+        }
+    }
+
     /// The reply to it. It has no subject, so nothing that somebody else wrote is said by whoever replies.
     pub fn reply(&self, draft: Draft) -> Message {
+        let Envelope {
+            id,
+            safehouse,
+            from,
+            ..
+        } = &self.message;
         let replied_to = RepliedTo {
-            message: self.id.clone(),
-            from: self.from.clone(),
+            message: id.clone(),
+            from: from.clone(),
         };
         let replies = Some(Follows::Reply(replied_to));
-        draft.into_message(self.safehouse.clone(), replies, Kind::Note, None)
+        draft.into_message(safehouse.clone(), replies, Kind::Note, None)
     }
 }
 
@@ -466,16 +546,7 @@ mod tests {
             (more.kind, &more.subject),
             (Kind::Note, &Some(subject("The port")))
         );
-        let asked = OpenToReply {
-            id: first.id.clone(),
-            safehouse: first.safehouse.clone(),
-            from: first.from.clone(),
-            by: first.by.clone(),
-            to: first.to.clone(),
-            holder: first.holder.clone(),
-            messages: 2,
-            holders: BTreeSet::new(),
-        };
+        let asked = OpenToReply::new(Envelope::from(&first), []);
         let reply = asked.reply(draft(3, agent()));
         assert_eq!((reply.kind, &reply.subject), (Kind::Note, &None));
         let replied_to = RepliedTo {
@@ -493,6 +564,26 @@ mod tests {
                 safehouse: "sh-7f3a9c-1".parse().unwrap(),
             })
         );
+    }
+
+    #[test]
+    fn a_message_that_is_open_to_a_reply_counts_itself_and_whoever_is_known_of_the_others() {
+        let agent = |id: &str| Holder::Session { id: id.into() };
+        let asked = message(1, None);
+        let ends = [Holder::from(&asked.by), asked.holder.clone()];
+
+        let alone = OpenToReply::new(Envelope::from(&asked), []);
+        let nobody_known = Vec::new();
+        let others = [vec![agent("a"), agent("b")], nobody_known, vec![agent("b")]];
+        let open = OpenToReply::new(Envelope::from(&asked), others);
+
+        assert_eq!((alone.count(), open.count()), (1, 4));
+        for holder in &ends {
+            assert!(alone.is_with(holder) && open.is_with(holder));
+        }
+        for other in [agent("a"), agent("b")] {
+            assert!(open.is_with(&other) && !alone.is_with(&other));
+        }
     }
 
     #[test]
