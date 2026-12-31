@@ -196,6 +196,11 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
 /// What a user reads of a listing that failed: that tmux could not be run, when it could not.
 fn listing_failed(error: &TmuxError) -> String {
     match error {
+        TmuxError::IoError(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            "tmux was not found on the `PATH`. A daemon that runs as a service keeps the one of its install: once tmux \
+             is there, run `komrade daemon install` again"
+                .to_owned()
+        }
         TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
         TmuxError::NotAvailable => "tmux could not be found".to_owned(),
         TmuxError::NoAnswer { .. } | TmuxError::NotAsked => error.to_string(),
@@ -271,7 +276,14 @@ mod tests {
     fn a_listing_that_failed_says_when_tmux_could_not_be_run() {
         let missing = TmuxError::IoError(std::io::Error::from(std::io::ErrorKind::NotFound));
 
-        assert!(listing_failed(&missing).starts_with("tmux could not be run: "));
+        let said = listing_failed(&missing);
+        assert!(
+            said.starts_with("tmux was not found on the `PATH`"),
+            "{said}"
+        );
+        assert!(said.contains("`komrade daemon install`"), "{said}");
+        let denied = TmuxError::IoError(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(listing_failed(&denied).starts_with("tmux could not be run: "));
         assert_eq!(
             listing_failed(&TmuxError::NotAvailable),
             "tmux could not be found"
