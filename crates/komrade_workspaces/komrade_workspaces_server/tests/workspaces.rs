@@ -266,7 +266,7 @@ struct Machine {
     /// The words that its forge was asked to look for in titles, and how.
     searched: Mutex<Vec<(String, core::AskForge)>>,
     /// How long that may take, when not as long as it may in any daemon.
-    occupants_within: Option<Duration>,
+    occupants_within: Mutex<Option<Duration>>,
     /// How often it was looked for what is in no project.
     looked_outside: Mutex<usize>,
     /// How often its daemon looks for what is in no project, while the tree is followed.
@@ -464,7 +464,7 @@ impl WorkspacesContext for Parts {
     }
 
     fn occupants_within(&self) -> Duration {
-        self.0.occupants_within.unwrap_or(LONG_ENOUGH)
+        held(&self.0.occupants_within).unwrap_or(LONG_ENOUGH)
     }
 
     fn merges_within(&self) -> Duration {
@@ -1081,7 +1081,7 @@ async fn an_adoption_is_answered_once_what_runs_there_is_part_of_the_workspace_o
 #[tokio::test]
 async fn a_workspace_whose_sessions_do_not_end_in_time_stays_and_ends_when_i_ask_again() {
     let daemon = Daemon::of_kp(Machine {
-        occupants_within: Some(Duration::from_millis(200)),
+        occupants_within: Mutex::new(Some(Duration::from_millis(200))),
         ..Machine::default()
     })
     .await;
@@ -1102,6 +1102,7 @@ async fn a_workspace_whose_sessions_do_not_end_in_time_stays_and_ends_when_i_ask
     let too_late = end().await;
     let left = checkouts.find(&path, &[]).await.worktrees.len();
     drop(hanging);
+    *held(&daemon.machine.occupants_within) = None;
     held(&daemon.machine.sessions).insert("claude".into(), core::AgentIs::Working);
     let held_back = end().await;
     held(&daemon.machine.sessions).clear();
