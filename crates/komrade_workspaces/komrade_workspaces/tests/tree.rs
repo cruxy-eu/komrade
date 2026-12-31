@@ -4,13 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use komrade_kernel::{AskedBy, Repository, WorkspaceAddress};
+use komrade_kernel::{AskedBy, ProjectName, Repository, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, AgentIs, Answer, BranchNaming, CloneInProject, Consent, Contents, End,
     EndWorkspaceError, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, Input,
     KeptWorkspaces, Occupant, Output, OutsideWorktree, Premises, ProjectStatus, ProjectUnavailable,
-    RemoveWorktreeError, Request, RequestId, Tree, Unfinished, VacateError, WorkAt, WorkToLose,
-    Workspace, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    RemoveWorktreeError, Request, RequestId, Tree, Unfinished, UnreadableWorkspace, VacateError,
+    WorkAt, WorkToLose, Workspace, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -659,6 +660,78 @@ fn the_clones_of_a_project_are_told_once_it_was_searched_and_not_while_its_disk_
         hub.handle(found(vec![main.clone()]), now());
         assert_eq!(hub.tree().clones, told(&main_alone));
     }
+}
+
+#[test]
+fn a_project_whose_records_could_not_be_read_is_read_again_with_the_next_look() {
+    let project = || "kp".parse::<ProjectName>().expect("a project name");
+    let loads = |outputs: &[Output]| {
+        let loads = outputs
+            .iter()
+            .filter(|it| matches!(it, Output::Load { .. }));
+        loads.count()
+    };
+    let error = WorkspaceStoreError {
+        reason: "the disk is busy".into(),
+    };
+    let failed = || Input::Loaded {
+        project: project(),
+        loaded: Err(error.clone()),
+    };
+    let lost = ProjectStatus::Unavailable {
+        error: ProjectUnavailable::NotKept {
+            error: error.clone(),
+        },
+    };
+    let mut hub = hub();
+    hub.handle(kp(), now());
+    hub.handle(found(vec![worktree(AUTHZ, "authz")]), now());
+    assert_eq!(loads(&hub.handle(failed(), now())), 0, "not at once");
+
+    for look in [Input::SearchDue, Input::LookedAt, Input::SearchNow] {
+        assert_eq!(loads(&hub.handle(look, now())), 1);
+        let meanwhile = hub.handle(Input::SearchDue, now());
+        assert_eq!(loads(&meanwhile), 0, "one at a time");
+        assert_eq!(hub.tree().projects[0].status, lost);
+        let refused = hub.handle(end("kp/0.19/authz", End::Remove, to_lose(AUTHZ)), now());
+        assert!(
+            matches!(
+                refused.as_slice(),
+                [Output::Answer {
+                    answer: Answer::Ended(Err(_)),
+                    ..
+                }]
+            ),
+            "{refused:?}"
+        );
+        hub.handle(failed(), now());
+    }
+
+    hub.handle(Input::SearchDue, now());
+    let damaged = UnreadableWorkspace {
+        address: "kp/login".parse().expect("an address"),
+        directory: None,
+        reason: "it is no JSON".into(),
+    };
+    let kept = KeptWorkspaces {
+        workspaces: vec![authz()],
+        unreadable: vec![damaged],
+        ..KeptWorkspaces::default()
+    };
+    let read = Input::Loaded {
+        project: project(),
+        loaded: Ok(kept),
+    };
+    hub.handle(read, now());
+
+    let tree = hub.tree();
+    let [kp] = tree.projects.as_slice() else {
+        panic!("not one project: {tree:?}");
+    };
+    assert_ne!(kp.status, lost);
+    assert_eq!(kp.contents.unreadable.len(), 1, "it is still damaged");
+    assert_eq!(kp.contents.folders[0].contents.workspaces.len(), 1);
+    assert_eq!(loads(&hub.handle(Input::SearchDue, now())), 0);
 }
 
 /// The repositories of the clones that `hub` tells of the project `called`, by path. None when it says nothing of it.
