@@ -324,7 +324,7 @@ impl Waits {
                 "The question ended without an answer. Ask again when you still need it."
                     .to_owned(),
             ),
-            Ok(Waited::NotKnown) => {
+            Ok(Waited::UnknownQuestion) => {
                 let Some(ask) = &self.ask else {
                     return never(format!("The daemon does not know `{}` any more.", self.id));
                 };

@@ -1336,7 +1336,7 @@ where
             let sessions =
                 sessions.map_err(|error| not_attached(error.reason, api::Lasts::ForNow))?;
             let session = sessions.records().iter().find(|session| session.id == id);
-            let terminal = session.ok_or(AttachError::NotKnown)?.terminal();
+            let terminal = session.ok_or(AttachError::UnknownSubject)?.terminal();
             let (size, sizing) = (terminal_size(view.size), sizing(view.sizing));
             match client.attach_terminal(&terminal, size, sizing).await {
                 Ok(attached) => {
@@ -2977,7 +2977,7 @@ pub(crate) mod tests {
                 end: api::TerminalEnd::SessionEnded
             })
         ));
-        assert!(matches!(unknown, Some(AttachError::NotKnown)));
+        assert!(matches!(unknown, Some(AttachError::UnknownSubject)));
         assert!(pty.spawns().is_empty(), "following starts no terminal");
     }
 
