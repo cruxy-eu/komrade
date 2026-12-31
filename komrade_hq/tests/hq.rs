@@ -37,7 +37,9 @@ use komrade_hq_terminal::{
 };
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
-use komrade_review_client::{Attachment, DraftError, Row, SourceStatus, StampKind, WrittenText};
+use komrade_review_client::{
+    Attachment, DraftError, Looked, Row, SourceKind, SourceStatus, StampKind, WrittenText,
+};
 use komrade_walkie_talkie_client::{MailText, Reaches};
 use komrade_workspaces_api::{CloseTab, FileList, LayoutList, PaneTab};
 
@@ -1162,6 +1164,12 @@ fn a_daemon_that_starts_again_leaves_the_keys_in_the_session() {
     without_rows.state.groups.clear();
     for source in &mut without_rows.state.sources {
         source.status = SourceStatus::Waiting;
+        source.kind = match source.kind {
+            SourceKind::Rows { .. } => SourceKind::Rows {
+                looked: Looked::NotEverywhere,
+            },
+            other @ (SourceKind::Forge | SourceKind::Unknown) => other,
+        };
     }
     let with_rows = Snapshot {
         run: another_run,

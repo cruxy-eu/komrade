@@ -376,9 +376,10 @@ Those that are built are described in [the control plane](../architecture/contro
   So it is after ten seconds with a shell that never reads each key, such as `dash`, which has no line editor.
   So it is too when my shell is started by another one that waits for it, as `fish` at the end of a `.bashrc`, unless it is started with `exec`.
 - **A command that may have been typed is not called "not started".**
-  When tmux does not say in time whether it was typed, the refusal is `command-not-known`: the command may run.
+  When tmux does not say in time whether it was typed, or its answer cannot be read, the refusal is `command-not-known`: the command may run.
   Whoever asked is told to look in the terminal first, as typing it again could run it twice.
 - **A start that tmux does not answer in time is not known, and never "not started".**
+  So is one whose answer cannot be read.
   The refusal, `not-known`, says so, and the session stays on the list: with its terminal when that started after all, and then with my shell alone.
   Nobody starts another one by themselves, because there could be two.
 - **`start-session-with-agent` takes an agent in place of a command**: its CLI, a model, and what it is told first.

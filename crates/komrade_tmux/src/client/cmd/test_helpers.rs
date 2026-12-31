@@ -15,6 +15,7 @@ pub struct MockBackend {
     failed_lists: Mutex<usize>,
     /// The commands that tmux does not answer in time.
     hangs_at: &'static [&'static str],
+    not_read_at: &'static [&'static str],
     hangs: Hangs,
     /// What tmux says to every command, which it refuses.
     refuses: Option<&'static str>,
@@ -30,6 +31,7 @@ impl Default for MockBackend {
             popup_exit: None,
             failed_lists: Mutex::new(0),
             hangs_at: &[],
+            not_read_at: &[],
             hangs: Hangs::default(),
             refuses: None,
         }
@@ -65,6 +67,12 @@ impl MockBackend {
     /// Have tmux not answer these `commands` in time.
     pub fn with_no_answer_to(mut self, commands: &'static [&'static str]) -> Self {
         self.hangs_at = commands;
+        self
+    }
+
+    /// Have what tmux answers to these `commands` be lost.
+    pub fn with_unread_answer_to(mut self, commands: &'static [&'static str]) -> Self {
+        self.not_read_at = commands;
         self
     }
 
@@ -121,6 +129,10 @@ impl Backend for MockBackend {
         if self.hangs_at.contains(&name.as_str()) {
             let within = std::time::Duration::from_secs(1);
             return Err(TmuxError::NoAnswer { within });
+        }
+        if self.not_read_at.contains(&name.as_str()) {
+            let reason = "the pipe broke".to_owned();
+            return Err(TmuxError::NotRead { reason });
         }
         if let Some(why) = self.refuses {
             return Err(TmuxError::CommandError(why.to_owned()));

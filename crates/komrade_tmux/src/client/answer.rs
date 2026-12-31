@@ -32,6 +32,6 @@ pub(super) fn answered(child: Child, within: Duration) -> Result<CmdProcess, Tmu
 fn not_answered(error: SaidError) -> TmuxError {
     match error {
         SaidError::Late { within } => TmuxError::NoAnswer { within },
-        SaidError::NotRead { reason } => TmuxError::IoError(std::io::Error::other(reason)),
+        SaidError::NotRead { reason } => TmuxError::NotRead { reason },
     }
 }
