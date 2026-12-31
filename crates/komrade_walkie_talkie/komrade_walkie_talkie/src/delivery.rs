@@ -121,7 +121,8 @@ pub enum Delivery {
 pub struct HandedMail {
     pub address: Address,
     pub messages: Vec<HandedMessage>,
-    /// Those that it was given before, as often as one is, and was never seen to go on with. They wait for a check.
+    /// Those that were printed for it before, as often as one is, and that it was never seen to go on with. They wait for a
+    /// check.
     pub given_before: Vec<MessageId>,
     /// Those that this build cannot read.
     pub unreadable: Vec<MessageId>,
@@ -199,7 +200,7 @@ pub struct DeliveryLimits {
     pub messages_in_a_turn: usize,
     /// It is looked at before each delivery, so the last one may go past it.
     pub characters_in_a_turn: usize,
-    /// How often one message is given in one conversation, and how often it keeps a turn from ending.
+    /// How often one message is printed for the agent in one conversation, and how often it keeps a turn from ending.
     pub times: usize,
     /// How long a delivery may be on its way. A prompt of mine makes none void that may be: the agent works then, and is
     /// about to read it.
@@ -236,7 +237,8 @@ pub(crate) struct Given {
     unconfirmed: Vec<Unconfirmed>,
     /// What the agent went on with, and is not kept as read yet. It is never given again.
     seen: BTreeSet<MessageId>,
-    /// How often each message was given in this conversation.
+    /// How often each message was printed in this conversation, as its hooks said. One that says nothing may have given up
+    /// before the answer, and the agent never had the text: it rather comes once too often, as long as the turn has room.
     times: BTreeMap<MessageId, usize>,
     /// How often each kept a turn from ending in this conversation, for an agent that did not check its mail then.
     held_for: BTreeMap<MessageId, usize>,
@@ -333,8 +335,11 @@ impl Given {
             return;
         }
         let delivery = self.unconfirmed.iter_mut();
-        for delivery in delivery.filter(|it| it.taken == printed.taken) {
-            delivery.printed.get_or_insert(printed.order);
+        for delivery in delivery.filter(|it| it.taken == printed.taken && it.printed.is_none()) {
+            delivery.printed = Some(printed.order);
+            for id in &delivery.messages {
+                *self.times.entry(id.clone()).or_default() += 1;
+            }
         }
     }
 
@@ -443,9 +448,6 @@ impl Given {
     ) {
         let messages = delivery.messages.iter().map(|it| it.message.id.clone());
         let messages: BTreeSet<_> = messages.collect();
-        for id in &messages {
-            *self.times.entry(id.clone()).or_default() += 1;
-        }
         let turn = &mut self.in_this_turn;
         turn.messages += messages.len();
         turn.characters += characters;

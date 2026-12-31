@@ -233,6 +233,37 @@ async fn what_i_stopped_the_agent_from_reading_comes_with_my_next_prompt() {
 }
 
 #[tokio::test]
+async fn a_message_comes_whole_until_two_hooks_said_that_they_printed_it() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+
+    for order in [10, 20, 30] {
+        let gave_up = take(&mut mail, Moment::ToolBoundary, "p", order).await;
+        assert_eq!(
+            given(&gave_up),
+            [1],
+            "the hook at {order} may not have had it"
+        );
+        mail.wait(3);
+    }
+    // I stop each turn before the agent goes on.
+    for (turn, order) in [("q", 40), ("r", 50)] {
+        let printed = take_and_print(&mut mail, Moment::Prompt, turn, order).await;
+        assert_eq!(given(&printed), [1], "{turn}");
+        mail.wait(1);
+    }
+    let third = take(&mut mail, Moment::Prompt, "s", 60).await;
+    let fourth = take(&mut mail, Moment::ToolBoundary, "s", 70).await;
+    let next_turn = take(&mut mail, Moment::Prompt, "t", 80).await;
+
+    assert_eq!(given(&third), [], "twice in one conversation at most");
+    assert_eq!(third.given_before, [message_id(1)]);
+    assert_eq!(fourth.given_before, [], "it is named once in a turn");
+    assert_eq!(next_turn.given_before, [message_id(1)]);
+    assert_eq!(handed_over(&mail), []);
+}
+
+#[tokio::test]
 async fn a_hook_that_did_not_say_that_it_printed_confirms_nothing() {
     let mut mail = Mail::new();
     sent(&mut mail, "1").await;
@@ -242,15 +273,9 @@ async fn a_hook_that_did_not_say_that_it_printed_confirms_nothing() {
     let second = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
     mail.wait(1);
     let third = take(&mut mail, Moment::ToolBoundary, "p", 30).await;
-    mail.wait(1);
-    let fourth = take(&mut mail, Moment::ToolBoundary, "p", 40).await;
-    let next_turn = take(&mut mail, Moment::Prompt, "q", 50).await;
 
     assert_eq!((given(&first), given(&second)), (vec![1], vec![1]));
-    assert_eq!(given(&third), [], "twice in one conversation at most");
-    assert_eq!(third.given_before, [message_id(1)]);
-    assert_eq!(fourth.given_before, [], "it is named once in a turn");
-    assert_eq!(next_turn.given_before, [message_id(1)]);
+    assert_eq!(given(&third), [1]);
     assert_eq!(handed_over(&mail), []);
 }
 
@@ -541,11 +566,11 @@ async fn a_message_that_was_kept_although_its_save_failed_is_handed_over() {
 async fn nothing_is_remembered_of_a_session_that_ended() {
     let mut mail = Mail::new();
     sent(&mut mail, "1").await;
-    for order in [10, 20] {
-        take(&mut mail, Moment::ToolBoundary, "p", order).await;
+    for (turn, order) in [("p", 10), ("q", 20)] {
+        take_and_print(&mut mail, Moment::Prompt, turn, order).await;
         mail.wait(1);
     }
-    let as_often_as_one_is = take(&mut mail, Moment::ToolBoundary, "p", 30).await;
+    let as_often_as_one_is = take(&mut mail, Moment::Prompt, "r", 30).await;
 
     let ended = Input::SessionEnded {
         session: MAIN.into(),
