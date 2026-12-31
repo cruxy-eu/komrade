@@ -114,6 +114,12 @@ impl FollowConfiguration {
             .without_max_times()
     }
 
+    /// For a stream that opens now: over once it may be said to have ended. The window opens it again at once, and one that
+    /// ends as soon as it is open is not opened over and over.
+    fn rests_after_it_opened(&self) -> tokio::time::Sleep {
+        tokio::time::sleep(self.first_wait)
+    }
+
     /// How long the app waits between its tries to attach to a terminal that cannot be shown for now.
     pub(crate) fn waits_to_attach(&self) -> ExponentialBuilder {
         self.waits().with_max_times(self.attach_retries)
@@ -1297,6 +1303,7 @@ async fn follow_change(
         message: Box::new(message),
     };
     say(said(first));
+    let rested = configuration.rests_after_it_opened();
     loop {
         match stream.next().await {
             Ok(message) => say(said(message)),
@@ -1308,9 +1315,12 @@ async fn follow_change(
                     SubjectStreamError::NotKnown
                     | SubjectStreamError::NotServed { .. }
                     | SubjectStreamError::TooLarge => refused(&error),
-                    _ => Input::ChangeEnded {
-                        change: change.clone(),
-                    },
+                    _ => {
+                        rested.await;
+                        Input::ChangeEnded {
+                            change: change.clone(),
+                        }
+                    }
                 });
                 return;
             }
@@ -1361,6 +1371,7 @@ async fn follow_layouts(
         }
     };
     say(Input::Layouts(first));
+    let rested = configuration.rests_after_it_opened();
     loop {
         match stream.next().await {
             Ok(message) => say(Input::Layouts(message)),
@@ -1368,7 +1379,10 @@ async fn follow_layouts(
                 tracing::info!("the stream of the layouts ended: {error:?}");
                 let refusal = change_refusal(&error);
                 say(match may_open_again(refusal) {
-                    true => Input::LayoutsEnded,
+                    true => {
+                        rested.await;
+                        Input::LayoutsEnded
+                    }
                     false => Input::LayoutsRefused(refusal),
                 });
                 return;
@@ -1729,6 +1743,7 @@ async fn follow(
         }
     };
     say(Input::Review(first));
+    let rested = configuration.rests_after_it_opened();
     loop {
         match stream.next().await {
             Ok(message) => say(Input::Review(message)),
@@ -1736,7 +1751,10 @@ async fn follow(
                 tracing::info!("the stream of review ended: {error:?}");
                 let refusal = refusal(&error);
                 say(match may_open_again(refusal) {
-                    true => Input::StreamEnded,
+                    true => {
+                        rested.await;
+                        Input::StreamEnded
+                    }
                     false => Input::StreamRefused(refusal),
                 });
                 return;
@@ -1810,13 +1828,17 @@ async fn follow_state<F: Feature, Opening>(
         }
     };
     say((says.message)(first));
+    let rested = configuration.rests_after_it_opened();
     loop {
         match stream.next().await {
             Ok(message) => say((says.message)(message)),
             Err(error) => {
                 tracing::info!(feature = F::NAME, "a stream ended: {error:?}");
                 say(match may_open_again(state_refusal(&error)) {
-                    true => says.ended,
+                    true => {
+                        rested.await;
+                        says.ended
+                    }
                     false => (says.refused)(&error),
                 });
                 return;

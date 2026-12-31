@@ -3479,6 +3479,77 @@ async fn an_open_stream_that_says_too_much_is_said_and_not_opened_again() {
     daemon.server.stop().await;
 }
 
+/// Has `server` stop once the stream of `effect` opened, and checks when that is said to have ended.
+async fn ends_after_the_first_wait(server: ControlServer, socket: &Path, effect: Effect) {
+    let first_wait = Duration::from_millis(300);
+    let configuration = FollowConfiguration {
+        first_wait,
+        ..at_once(socket)
+    };
+    let (effects, mut inputs) = follow::start(configuration).unwrap();
+    effects.run(effect.clone());
+    let mut next = async || {
+        let arrived = tokio::time::timeout(PATIENCE, inputs.next()).await;
+        let arrived = arrived.expect("in time").expect("the tasks run");
+        match arrived.input {
+            Input::With { said, .. } => (*said, arrived.at),
+            said => (said, arrived.at),
+        }
+    };
+    let (first, opened) = next().await;
+    let is_open = matches!(
+        first,
+        Input::Review(_) | Input::Fleet(_) | Input::Layouts(_) | Input::Change { .. }
+    );
+    assert!(is_open, "{first:?}");
+    server.stop().await;
+    let ended = loop {
+        let (said, at) = next().await;
+        if let Input::StreamEnded
+        | Input::FleetEnded
+        | Input::LayoutsEnded
+        | Input::ChangeEnded { .. } = said
+        {
+            break at;
+        }
+    };
+    let after = (ended - opened).to_std().unwrap();
+    assert!(after >= first_wait, "{after:?}: {effect:?}");
+}
+
+/// The window opens one that ended again at once, and a daemon that stops brings each its whole state before it ends it.
+#[tokio::test]
+async fn a_stream_that_ends_as_soon_as_it_is_open_is_not_opened_over_and_over() {
+    let [inbox, fleet, layouts, _] = streams();
+    for effect in [inbox, fleet, layouts] {
+        let daemon = Talking::start();
+        ends_after_the_first_wait(daemon.server, &daemon.socket, effect).await;
+    }
+}
+
+#[tokio::test]
+async fn the_stream_of_a_change_that_ends_as_soon_as_it_is_open_is_not_opened_over_and_over() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one")]));
+    let feed = MemoryFeed::new(forge(), [pull_request()]);
+    let clones = MemoryClones::new([held_head()]);
+    let server = serve_with_clones(&socket, FIRST_RUN, &rows, &feed, &clones);
+    // Once it is on the screen, review knows it.
+    let mut app = App::open(&socket);
+    app.until(|view| matches!(view.change, ChangeView::Files(_)))
+        .await;
+
+    let looks = Effect::LookAt {
+        changes: vec![ChangeRef {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+        }],
+        unread: UnreadCounts::default(),
+    };
+    ends_after_the_first_wait(server, &socket, looks).await;
+}
+
 /// An app whose inbox said too much, and would say little now.
 async fn app_that_heard_too_much(daemon: &Talking) -> App {
     let mut app = App::follow(FollowConfiguration {
