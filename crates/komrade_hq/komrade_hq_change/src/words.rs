@@ -22,8 +22,8 @@ use crate::since::{MarksNote, MarksView, NthNew, Shows};
 use crate::stamps::{NoPlace, StampView};
 use crate::state::NotRead;
 use crate::view::{
-    About, ChangeHead, ChangeView, ChecksMark, Extent, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES,
-    HunkView, Missing, NoFiles, Syntax,
+    About, ChangeHead, ChangeView, ChecksMark, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView,
+    Missing, NoFiles, Syntax,
 };
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
@@ -465,7 +465,7 @@ pub fn remarks(head: &FileHead) -> Vec<String> {
     let generated = head.generated.then(|| "generated".to_owned());
     let plain = (head.syntax == Syntax::Plain)
         .then(|| format!("no colours over {HIGHLIGHTED_UP_TO_LINES} lines"));
-    let whole = (head.extent == Extent::Whole).then(|| "whole file".to_owned());
+    let whole = head.extent.is_whole().then(|| "whole file".to_owned());
     generated.into_iter().chain(plain).chain(whole).collect()
 }
 

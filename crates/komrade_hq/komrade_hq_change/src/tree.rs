@@ -361,7 +361,7 @@ impl Tree {
         while let Some(at) = self.rows.get(row) {
             shown.push(row);
             row = match at {
-                TreeRow::Folder(folder) if fold(folder) == Fold::Collapsed => folder.end,
+                TreeRow::Folder(folder) if fold(folder).is_collapsed() => folder.end,
                 TreeRow::Folder(_) | TreeRow::File(_) | TreeRow::Unchanged(_) => row + 1,
             };
         }

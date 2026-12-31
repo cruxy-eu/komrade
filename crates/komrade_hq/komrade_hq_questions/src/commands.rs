@@ -2,7 +2,6 @@
 
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Symbol, command_for, offered};
 
-use crate::question;
 use crate::state::{Another, Filter, QuestionsCommand, QuestionsState, RowView, Shown};
 use crate::writing::Saying;
 
@@ -121,7 +120,7 @@ fn has_one_part(state: &QuestionsState) -> bool {
 
 fn is_final(state: &QuestionsState) -> bool {
     let selected = state.selected();
-    selected.is_some_and(|it| it.question.kind() == question::Kind::Final)
+    selected.is_some_and(|it| it.question.kind().is_final())
 }
 
 /// The number that `key` answers with.
