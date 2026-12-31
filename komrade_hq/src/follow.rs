@@ -1526,8 +1526,12 @@ async fn follow_messages(
     }
 }
 
-/// Whether the stream of the messages of a scope may open the next time.
-fn may_open_later(error: &SubjectStreamError) -> bool {
+/// Whether the stream of a terminal, or of the messages of a scope, may open the next time. One of a subject that is not
+/// there or is for others, or of a daemon of another version, does not. When the daemon could not find out who asks, it may
+/// the next time: the app shows no token that could be wrong.
+///
+/// A change and the files of a worktree go by their [`change_refusal`], which gives up on one that the daemon closed.
+pub(crate) fn may_open_later(error: &SubjectStreamError) -> bool {
     match error {
         SubjectStreamError::Unreachable
         | SubjectStreamError::Stopped

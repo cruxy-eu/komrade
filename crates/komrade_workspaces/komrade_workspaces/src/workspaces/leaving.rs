@@ -1,7 +1,7 @@
 //! Which workspaces are left in a project, for whoever is to remove it, and what becomes of its clones once it is gone.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use komrade_kernel::{ProjectName, WorkspaceAddress};
 
@@ -21,6 +21,18 @@ pub enum LeftInError {
     Unavailable {
         project: ProjectName,
         error: WorkspaceStoreError,
+    },
+    /// Some are left, and none of them can end while its directory, or one around it, cannot be read.
+    #[error(
+        "`{}` cannot be read: {reason}. Nothing in the project ends while that is so. Bring its directory back with a \
+         clone in it, or give it another one that has a clone, with `komrade project set {project} --dir <path>`. It \
+         is searched again within five minutes. Then archive or remove its workspaces",
+        path.display()
+    )]
+    NotSearched {
+        project: ProjectName,
+        path: PathBuf,
+        reason: String,
     },
     /// It has no name yet, or is not kept yet, or is being kept with another title.
     #[error("a workspace of the project `{project}` is being started, adopted or renamed")]
@@ -62,9 +74,19 @@ impl Workspaces {
                 .chain(unreadable.keys()),
         };
         let left: BTreeSet<_> = workspaces.cloned().collect();
-        // Before the first search, one that is left may be a clone.
-        if !left.is_empty() && known.searched == Searched::NotYet {
-            return Err(not_loaded());
+        if !left.is_empty() {
+            match &known.searched {
+                // Before the first search, one that is left may be a clone.
+                Searched::NotYet => return Err(not_loaded()),
+                Searched::Unreadable { path, reason } => {
+                    return Err(LeftInError::NotSearched {
+                        project: project.clone(),
+                        path: path.clone(),
+                        reason: reason.clone(),
+                    });
+                }
+                Searched::Whole | Searched::Empty | Searched::Emptied => {}
+            }
         }
         if left.is_empty() && self.is_to_get_one(project) {
             return Err(LeftInError::BeingMade {

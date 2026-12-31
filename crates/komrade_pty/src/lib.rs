@@ -69,6 +69,9 @@ pub enum TypeError {
 pub enum RenameError {
     #[error("failed to rename the session to '{0}'")]
     Failed(PtyName),
+    /// It went since it was found, or has another name.
+    #[error("the session is not there any more")]
+    NotThere,
     /// It may have the new name.
     #[error("whether the session was renamed to '{to}' is not known: {reason}")]
     NotKnown { to: PtyName, reason: String },
@@ -97,7 +100,7 @@ pub enum WindowError {
     NotFound(String),
     #[error("window operation failed")]
     Failed,
-    /// A window that was asked for may be open, and its command may run.
+    /// A window that was asked for may be open and run its command, and one that was to go or to be renamed may have been.
     #[error("whether the window operation was done is not known: {reason}")]
     NotKnown { reason: String },
 }

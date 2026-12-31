@@ -46,8 +46,8 @@ pub use requests::{
     Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, HearError, HearMail,
     HeardMail, ListError, ListSafehouses, ListedSafehouse, ListedSafehouses, MarkError, MarkRead,
     MessageReference, MyMail, MyMailError, Only, Reaches, ReadError, ReadSafehouse, Reference,
-    ReplyToMessage, Request, SendError, SendMessage, Sent, Sought, Then, ToHear, WaitsForMain,
-    Whose,
+    ReplyToMessage, Request, SendError, SendMessage, Sent, Sought, Then, ToHear, Wait,
+    WaitsForMain, Whose,
 };
 pub use scope::{Filed, Scope};
 pub use text::{Body, BodyError, ReplyBody, ReplyBodyError, Subject, SubjectError};

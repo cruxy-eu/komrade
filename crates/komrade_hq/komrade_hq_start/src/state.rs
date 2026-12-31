@@ -897,7 +897,7 @@ impl StartState {
             Ok(places) => {
                 dialog.no_places = None;
                 dialog.asked_again = 0;
-                self.places = Some(places);
+                self.places = Some(places.after(self.places.as_ref()));
                 self.fit_the_form_to_the_places();
             }
             Err(reason) => dialog.no_places = Some(reason),
@@ -942,7 +942,7 @@ impl StartState {
             return;
         };
         let is_free = dialog.asked_places.is_none() && dialog.no_places.is_none();
-        let was_searched = places.searched.contains(&form.place.project);
+        let was_searched = places.is_searched(&form.place.project);
         if dialog.stage != Stage::Filling || !is_free || !was_searched {
             return;
         }

@@ -95,7 +95,7 @@ pub(crate) enum Attention {
 #[derive(Clone)]
 pub struct WorkspaceRows {
     tree: watch::Sender<Arc<Tree>>,
-    /// How many trees were told of which not everything is known.
+    /// How many trees were told while a first search went on.
     unsearched: Arc<AtomicU64>,
     sessions: watch::Sender<()>,
     searches: watch::Receiver<()>,
@@ -109,7 +109,7 @@ impl WorkspaceRows {
             TreeKnown::NotAll => {
                 self.unsearched.fetch_add(1, Ordering::SeqCst);
             }
-            TreeKnown::All => {}
+            TreeKnown::WhatCouldBeRead | TreeKnown::All => {}
         }
         self.tree.send_replace(Arc::new(tree));
     }
@@ -163,7 +163,7 @@ struct Watch {
     on_disk: Option<OnDisk>,
     /// What was stated last, or is as soon as `whole` is.
     stated: Option<RowsStated>,
-    /// How many trees were told, by the last read, of which not everything is known.
+    /// How many trees were told, by the last read, while a first search went on.
     unsearched: u64,
     /// The same, by the last read that was stated.
     unsearched_stated: u64,
@@ -385,8 +385,11 @@ impl RowSource for CheckoutReporter {
             watch.due = None;
             // A new place was searched before anybody read that it was to be. What was found there is no news, and only a
             // set that says that not everything was searched tells.
-            let was_passed_over =
-                watch.unsearched > watch.unsearched_stated && stated.looked == Looked::Everywhere;
+            let is_over = match stated.looked {
+                Looked::NotEverywhere => false,
+                Looked::WhereItCould | Looked::Everywhere => true,
+            };
+            let was_passed_over = is_over && watch.unsearched > watch.unsearched_stated;
             watch.unsearched_stated = watch.unsearched;
             if woken == Woken::Told || was_passed_over || watch.is_news(&stated) {
                 watch.stated = Some(stated.clone());
@@ -540,6 +543,7 @@ impl OnDisk {
             as_of,
             looked: match self.tree.known {
                 TreeKnown::NotAll => Looked::NotEverywhere,
+                TreeKnown::WhatCouldBeRead => Looked::WhereItCould,
                 TreeKnown::All => Looked::Everywhere,
             },
             groups: projects.map(|it| group_of(&it.name)).collect(),
@@ -1148,12 +1152,14 @@ mod tests {
             ..found_at(&[])
         };
 
-        reporter.workspaces().state(over(TreeKnown::NotAll));
+        reporter
+            .workspaces()
+            .state(over(TreeKnown::WhatCouldBeRead));
         let failed = soon(&reporter).await;
         reporter.workspaces().state(over(TreeKnown::All));
         let succeeded = soon(&reporter).await;
 
-        assert_eq!(failed.looked, Looked::NotEverywhere);
+        assert_eq!(failed.looked, Looked::WhereItCould);
         assert_eq!(succeeded.looked, Looked::Everywhere);
     }
 
@@ -1163,23 +1169,28 @@ mod tests {
         reporter.workspaces().state(nothing_there());
         soon(&reporter).await;
 
-        // I declare a project, and its search is quick.
-        reporter.workspaces().state(Tree {
-            search: TreeSearch::First,
-            ..Tree::default()
-        });
-        reporter.workspaces().state(found_at(&[]));
-        let (during, after) = (soon(&reporter).await, soon(&reporter).await);
-
         let acme = [group_of(&"acme".parse().unwrap())];
-        assert_eq!(
-            (&during.groups[..], during.looked),
-            (&acme[..], Looked::NotEverywhere)
-        );
-        assert_eq!(
-            (&after.groups[..], after.looked),
-            (&acme[..], Looked::Everywhere)
-        );
+        for (known, looked) in [
+            (TreeKnown::All, Looked::Everywhere),
+            (TreeKnown::WhatCouldBeRead, Looked::WhereItCould),
+        ] {
+            // I declare a project, and its search is quick.
+            reporter.workspaces().state(Tree {
+                search: TreeSearch::First,
+                ..Tree::default()
+            });
+            reporter.workspaces().state(Tree {
+                known,
+                ..found_at(&[])
+            });
+            let (during, after) = (soon(&reporter).await, soon(&reporter).await);
+
+            assert_eq!(
+                (&during.groups[..], during.looked),
+                (&acme[..], Looked::NotEverywhere)
+            );
+            assert_eq!((&after.groups[..], after.looked), (&acme[..], looked));
+        }
         let nothing_else = tokio::time::timeout(Duration::from_millis(200), reporter.next());
         assert!(nothing_else.await.is_err(), "it is said once");
     }

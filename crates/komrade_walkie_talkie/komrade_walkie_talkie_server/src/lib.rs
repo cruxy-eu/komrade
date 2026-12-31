@@ -40,12 +40,12 @@ use komrade_control_server::{
 };
 use komrade_kernel::{MailMark, MessageId, SessionId};
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
-    DeliveryError, HearError, HearMail, Input, KnownDelivery, KnownWake, Loaded, LoadedMailbox,
-    LoadedMessage, MailConfig, MailOf, MailStore, MailStoreError, MailStores, MessageReference,
-    NotWoken, Output, Reference, Request, Resting, Rests, SendError, SendMessage, Sent, Since,
-    Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
-    WalkieTalkieEvent, Wanted, WhoLooks, Writer,
+    AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Delivery, DeliveryError,
+    HearError, HearMail, Input, KnownDelivery, KnownWake, Loaded, LoadedMailbox, LoadedMessage,
+    MailConfig, MailOf, MailStore, MailStoreError, MailStores, MessageReference, NotWoken, Output,
+    Reference, Request, Resting, Rests, SendError, SendMessage, Sent, Since, Sought, Speaks,
+    TakeDelivery, Ticket, ToHear, ToSend, Wait, WaitToWake, WalkieTalkie, WalkieTalkieEvent,
+    Wanted, WhoLooks, Writer,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
@@ -380,20 +380,21 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         &self,
         actor: komrade_walkie_talkie::Actor,
         wait: WaitToWake,
-    ) -> Option<Result<Wake, DeliveryError>> {
+    ) -> Option<Answer> {
         let over = Instant::now() + self.waits_within;
-        let who = writer(&actor);
+        let who = Writer::from(&actor);
         loop {
             // What comes while it looks has it look again.
             let mut news = self.news.resubscribe();
-            match self.wake_now(&actor, &wait).await? {
-                Ok(Wake::NotYet) => {}
-                known => return Some(known),
+            let looked = self.wake_now(&actor, &wait).await?;
+            match looked.wait() {
+                Wait::GoesOn => {}
+                Wait::Ends => return Some(looked),
             }
             match pause(&mut news, &who, over).await {
                 Paused::LookAgain => {}
                 Paused::MailIsGone => return None,
-                Paused::TimeIsOver => return Some(Ok(Wake::NotYet)),
+                Paused::TimeIsOver => return Some(looked),
             }
         }
     }
@@ -402,7 +403,7 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         &self,
         actor: &komrade_walkie_talkie::Actor,
         wait: &WaitToWake,
-    ) -> Option<Result<Wake, DeliveryError>> {
+    ) -> Option<Answer> {
         let rests = rests_now(&*self.addresses, actor, wait).await;
         let (reply, answered) = oneshot::channel();
         let asked = Message::WaitsToWake {
@@ -416,17 +417,14 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
             return None;
         };
         let addresses = match known {
-            KnownWake::Known(known) => return Some(known),
+            KnownWake::Known(known) => return Some(Answer::Woken(known)),
             KnownWake::NotKnown { addresses } => addresses,
         };
         let request = Request::Wake {
             wait: wait.clone(),
             addresses,
         };
-        match self.ask(actor.clone(), request).await? {
-            Answer::Woken(woken) => Some(woken),
-            _ => None,
-        }
+        self.ask(actor.clone(), request).await
     }
 
     /// Looks for mail until it is there or the time is over. It takes none, so nothing is lost with whoever left.
@@ -436,15 +434,16 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         sought: Sought,
     ) -> Option<Answer> {
         let over = Instant::now() + self.waits_within;
-        let who = writer(&actor);
+        let who = Writer::from(&actor);
         loop {
             // What comes while it looks has it look again.
             let mut news = self.news.resubscribe();
             let looked = self
                 .ask(actor.clone(), Request::LookFor(sought.clone()))
                 .await?;
-            if !matches!(looked, Answer::LookedFor(Ok(Arrived::NotYet))) {
-                return Some(looked);
+            match looked.wait() {
+                Wait::GoesOn => {}
+                Wait::Ends => return Some(looked),
             }
             match pause(&mut news, &who, over).await {
                 Paused::LookAgain => {}
@@ -472,7 +471,7 @@ impl<A: Addresses + Agents + 'static> FeatureServer for WalkieTalkieServer<A> {
                 delivered.map(Answer::Delivered)
             }
             wire::Asked::Printed(printed) => self.ask(actor, Request::Printed(printed)).await,
-            wire::Asked::Wake(wait) => self.wait_to_wake(actor, wait).await.map(Answer::Woken),
+            wire::Asked::Wake(wait) => self.wait_to_wake(actor, wait).await,
         };
         let reply = answer.and_then(wire::answered);
         reply.unwrap_or_else(Reply::unavailable)
@@ -559,14 +558,6 @@ async fn addresses_now(addresses: &impl Addresses) -> Result<AddressBook, Addres
             reason: "the daemon could not say in time".to_owned(),
         })
     })
-}
-
-/// What `actor` is as a writer of mail.
-fn writer(actor: &komrade_walkie_talkie::Actor) -> Writer {
-    match actor {
-        komrade_walkie_talkie::Actor::Me => Writer::Me,
-        komrade_walkie_talkie::Actor::Session { id, .. } => Writer::Session { id: id.clone() },
-    }
 }
 
 /// Whether `agent` is the one of `actor`.

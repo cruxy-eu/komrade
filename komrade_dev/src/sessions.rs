@@ -296,7 +296,7 @@ impl SessionsContext for DevSessions {
         id: SessionId,
         view: TerminalView,
     ) -> Result<DevTerminal, AttachError<TerminalEnd>> {
-        let session = self.find(&id).ok_or(AttachError::NotKnown)?;
+        let session = self.find(&id).ok_or(AttachError::UnknownSubject)?;
         Ok(DevTerminal::of(&session.terminal, view))
     }
 

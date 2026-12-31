@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 
 use super::WalkieTalkie;
-use super::sending::writer;
 use crate::addresses::{AddressBook, AddressesError};
 use crate::message::{Holder, Writer};
 use crate::requests::Actor;
@@ -44,7 +43,7 @@ impl WalkieTalkie {
             return;
         };
         let reads = addresses.as_ref().ok().and_then(|book| {
-            let reads = book.read_by(&writer(actor));
+            let reads = book.read_by(&Writer::from(actor));
             let is_known = reads.not_known.is_none() && book.without_main(actor).is_ok();
             is_known.then_some(reads.holders)
         });

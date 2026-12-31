@@ -6839,6 +6839,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_orchestration"
+version = "0.1.0"
+dependencies = [
+ "komrade_ddd",
+ "komrade_kernel",
+ "komrade_text",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "komrade_picker"
 version = "0.1.0"
 dependencies = [

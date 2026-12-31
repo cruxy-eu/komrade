@@ -46,13 +46,14 @@ pub enum TreeSearch {
     Done,
 }
 
-/// Whether a [`Tree`] lists, or did since the daemon started, everything that is there. A first search that failed is
-/// over, and did not find it.
+/// Whether a [`Tree`] lists, or did since the daemon started, everything that is there.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TreeKnown {
-    /// Some of it was never read, so something that is missing may be there.
+    /// The first search of some of it goes on, so something that is missing may be there.
     #[default]
     NotAll,
+    /// Every first search is over, and some of it could not be read: only what is there may be missing.
+    WhatCouldBeRead,
     All,
 }
 

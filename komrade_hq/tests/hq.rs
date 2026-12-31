@@ -4178,6 +4178,82 @@ fn a_second_enter_does_nothing_right_after_the_one_that_left_the_silence() {
     assert_ne!(hq.key("enter", noon()), Pressed::Done);
 }
 
+#[test]
+fn a_key_for_a_question_that_closed_by_itself_does_not_send_my_draft_in_the_briefing() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = with_what_agents_ask(fixtures::QuestionsScene::EachKind, made_up);
+    let row = open(&hq);
+    keys(&mut hq, &["g", "b"], morning(), made_up);
+    for command in [
+        QuestionsCommand::EnterField,
+        QuestionsCommand::Write(QuestionText::new("Not yet")),
+    ] {
+        hq.handle(Input::Command(Command::Questions(command)), morning());
+    }
+    let end = komrade_hq_inbox::WorkspaceEnd::Archive;
+    let ask = Command::Inbox(InboxCommand::AskToEnd { end });
+    hq.handle(Input::Command(ask), morning());
+    assert_eq!(hq.focus(), Focus::Menu, "the question has the keys");
+
+    let gone = noon() + TimeDelta::seconds(1);
+    hq.handle(with_the_row(&row, |_| None), noon());
+    hq.handle(Input::TimePassed, gone);
+
+    assert_ne!(hq.focus(), Focus::Menu, "it closed");
+    let sends = Pressed::Runs(Command::Questions(QuestionsCommand::Submit));
+    let quick = gone + TimeDelta::milliseconds(300);
+    assert_eq!(hq.key("enter", quick), Pressed::Done);
+    assert_eq!(hq.held("enter", quick), Pressed::Done);
+    assert_eq!(hq.key("enter", gone + TimeDelta::seconds(1)), sends);
+}
+
+#[test]
+fn a_key_for_a_question_that_closed_by_itself_is_not_typed_in_a_session() {
+    let mut hq = over_the_fixtures();
+    has_room(&mut hq);
+    let attach = attached(&mut hq, &first_session());
+    hq.handle(says(attach, StreamSaid::Opened), morning());
+    let with_the_session = open(&hq);
+    let rows = komrade_hq_inbox::fixtures::changes();
+    let select = |row: &RowId| {
+        let row = row.clone();
+        Input::Command(Command::Inbox(InboxCommand::SelectRow { row }))
+    };
+
+    let end = komrade_hq_inbox::WorkspaceEnd::Archive;
+    let ask = || Input::Command(Command::Inbox(InboxCommand::AskToEnd { end }));
+    let mut others = rows.iter().map(|it| &it.row);
+    let can_end = others.any(|row| {
+        hq.handle(select(row), morning());
+        let open = hq.view().inbox.open.clone();
+        if open.is_some_and(|open| open != with_the_session) {
+            hq.handle(ask(), morning());
+        }
+        hq.focus() == Focus::Menu
+    });
+    assert!(
+        can_end,
+        "the question whether another workspace ends has the keys"
+    );
+    let other = open(&hq);
+    hq.handle(select(&with_the_session), morning());
+    hq.handle(with_the_row(&other, |_| None), noon());
+    let gone = noon() + TimeDelta::seconds(1);
+    hq.handle(Input::TimePassed, gone);
+    press(&mut hq, "cmd-1");
+    assert_eq!(hq.focus(), Focus::Session);
+
+    let enter = || {
+        Input::Terminal(TerminalInput::Typed {
+            text: "\r".to_owned(),
+        })
+    };
+    let writes = |effects: &[Effect]| effects.iter().any(|it| matches!(it, Effect::Write { .. }));
+    let quick = gone + TimeDelta::milliseconds(300);
+    assert!(!writes(&hq.handle(enter(), quick)));
+    assert!(writes(&hq.handle(enter(), gone + TimeDelta::seconds(1))));
+}
+
 /// The request and the body of the one reply among `effects`.
 fn reply_of(effects: &[Effect]) -> (RequestNumber, &str) {
     let mut replies = effects.iter().filter_map(|effect| match effect {

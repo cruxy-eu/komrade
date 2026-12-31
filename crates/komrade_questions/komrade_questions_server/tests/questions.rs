@@ -508,7 +508,7 @@ async fn an_agent_neither_answers_nor_sees_what_another_asks() {
     assert_eq!(refused, Err(AnswerError::NotYours));
     assert!(agent.list().await.is_err());
     let waited = served.session(FREE).wait_for_answer(id()).await;
-    assert_eq!(waited.unwrap(), Ok(Waited::NotKnown));
+    assert_eq!(waited.unwrap(), Ok(Waited::UnknownQuestion));
     // It is still there, for me.
     assert_eq!(served.me().list().await.unwrap().questions.len(), 1);
 }
