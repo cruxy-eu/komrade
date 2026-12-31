@@ -55,6 +55,21 @@ pub enum CodeFrom {
     NotCommitted,
 }
 
+/// Whether the lines of a [`CodePiece`] are those of the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeLines {
+    AsRead,
+    /// Something that cannot be shown was taken out of one or more: the file says something else than I see.
+    Cleaned,
+}
+
+/// Why something is no [`CodePiece`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CodePieceError {
+    #[error("a piece of code has at least one line")]
+    Empty,
+}
+
 /// Lines that follow one another in one file.
 #[derive(Clone, PartialEq, Eq)]
 pub struct CodePiece {
@@ -63,23 +78,47 @@ pub struct CodePiece {
     from: CodeFrom,
     first: NonZeroU32,
     lines: Vec<String>,
+    lines_are: CodeLines,
 }
 
 impl CodePiece {
-    /// `first` is the number of the first of `lines`. A repository without a remote has no name.
+    /// `first` is the number of the first of `lines`, which are cleaned. A repository without a remote has no name.
     pub fn new<'a>(
         repository: Option<Repository>,
         path: CodePath,
         from: CodeFrom,
         first: NonZeroU32,
         lines: impl IntoIterator<Item = &'a str>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, CodePieceError> {
+        let mut lines_are = CodeLines::AsRead;
+        let clean = |line: &str| {
+            // It is of the end of the line, as Windows writes that.
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            let cleaned = code_line(line);
+            if cleaned != line {
+                lines_are = CodeLines::Cleaned;
+            }
+            cleaned
+        };
+        let lines: Vec<_> = lines.into_iter().map(clean).collect();
+        if lines.is_empty() {
+            return Err(CodePieceError::Empty);
+        }
+        Ok(Self {
             repository,
             path,
             from,
             first,
-            lines: lines.into_iter().map(code_line).collect(),
+            lines,
+            lines_are,
+        })
+    }
+
+    /// The same of one whose lines were cleaned before, which they do not show any more.
+    pub fn with_lines_cleaned_before(self) -> Self {
+        Self {
+            lines_are: CodeLines::Cleaned,
+            ..self
         }
     }
 
@@ -102,6 +141,10 @@ impl CodePiece {
     pub fn lines(&self) -> impl ExactSizeIterator<Item = &str> {
         self.lines.iter().map(String::as_str)
     }
+
+    pub fn lines_are(&self) -> CodeLines {
+        self.lines_are
+    }
 }
 
 impl fmt::Debug for CodePiece {
@@ -113,8 +156,7 @@ impl fmt::Debug for CodePiece {
 
 /// `line` cleaned, with its tabs and what it is indented by. It stays one line, so those after it keep their numbers.
 fn code_line(line: &str) -> String {
-    let line = several_lines(line);
-    line.trim_end_matches('\n').replace('\n', " ")
+    several_lines(line).replace('\n', " ")
 }
 
 /// All the code of one question. It is never cut: whoever asks names less.
@@ -126,8 +168,6 @@ pub struct Code(Vec<CodePiece>);
 pub enum CodeError {
     #[error("the code of a question is 1 to {most} pieces, and this is {given}")]
     Pieces { most: usize, given: usize },
-    #[error("piece {piece} of the code has no line")]
-    Empty { piece: usize },
     #[error("the code of a question is at most {most} lines, and this is {given}")]
     Lines { most: usize, given: usize },
     #[error("the code of a question is at most {most} bytes, and this is {given}")]
@@ -146,9 +186,6 @@ impl Code {
                 most: Self::MOST_PIECES,
                 given: pieces.len(),
             });
-        }
-        if let Some(at) = pieces.iter().position(|it| it.lines.is_empty()) {
-            return Err(CodeError::Empty { piece: at + 1 });
         }
         let lines = || pieces.iter().flat_map(|it| &it.lines);
         let given = lines().count();
@@ -178,10 +215,14 @@ impl Code {
 mod tests {
     use super::*;
 
-    fn piece<'a>(lines: impl IntoIterator<Item = &'a str>) -> CodePiece {
+    fn read<'a>(lines: impl IntoIterator<Item = &'a str>) -> Result<CodePiece, CodePieceError> {
         let path = CodePath::new("src/sync.rs").unwrap();
         let first = NonZeroU32::new(88).unwrap();
         CodePiece::new(None, path, CodeFrom::NotCommitted, first, lines)
+    }
+
+    fn piece<'a>(lines: impl IntoIterator<Item = &'a str>) -> CodePiece {
+        read(lines).unwrap()
     }
 
     #[test]
@@ -194,6 +235,24 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_says_when_the_file_has_something_that_its_lines_do_not_show() {
+        for line in ["\tlet a = 1; // é, 猫 and 👩‍🚀", "a windows line\r", ""] {
+            assert_eq!(piece([line]).lines_are(), CodeLines::AsRead, "{line:?}");
+        }
+        for line in ["a\u{202e}b", "a\u{200b}", "\u{1b}[31ma", "a\rb", "a\r\r"] {
+            let read = piece(["before", line, "after"]);
+            assert_eq!(read.lines_are(), CodeLines::Cleaned, "{line:?}");
+        }
+        let kept = piece(["ab"]).with_lines_cleaned_before();
+        assert_eq!(kept.lines_are(), CodeLines::Cleaned);
+    }
+
+    #[test]
+    fn a_piece_without_a_line_is_none() {
+        assert_eq!(read([]), Err(CodePieceError::Empty));
+    }
+
+    #[test]
     fn too_much_code_is_refused_and_never_cut() {
         assert_eq!(
             Code::new(Vec::new()),
@@ -202,10 +261,6 @@ mod tests {
         assert_eq!(
             Code::new(vec![piece(["a"]); 5]),
             Err(CodeError::Pieces { most: 4, given: 5 })
-        );
-        assert_eq!(
-            Code::new(vec![piece(["a"]), piece([])]),
-            Err(CodeError::Empty { piece: 2 })
         );
 
         let hundred = piece(["a"; 100]);

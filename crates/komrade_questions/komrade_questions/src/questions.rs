@@ -2585,7 +2585,7 @@ mod tests {
             let path = CodePath::new("src/sync.rs").unwrap();
             let first = NonZeroU32::MIN;
             let piece = CodePiece::new(None, path, CodeFrom::NotCommitted, first, [line]);
-            ask.code = Some(Code::new(vec![piece]).unwrap());
+            ask.code = Some(Code::new(vec![piece.unwrap()]).unwrap());
             Input::Ask(ask)
         };
         let code = |questions: &Questions| questions.open().next().unwrap().question.code.clone();

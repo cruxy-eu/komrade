@@ -13,9 +13,9 @@ use komrade_kernel::{
     CommitId, ItemNumber, QuestionId, Repository, SessionAddress, SessionId, TicketKey,
 };
 use komrade_questions::{
-    Advice, AgentStart, Asked, Asker, Change, Choice, Code, CodeFrom, CodePath, CodePiece, Facts,
-    Given, How, KeptQuestion, Line, OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef,
-    Reached, Sent, Standing, Undoing,
+    Advice, AgentStart, Asked, Asker, Change, Choice, Code, CodeFrom, CodeLines, CodePath,
+    CodePiece, Facts, Given, How, KeptQuestion, Line, OwnWords, Part, PartGiven, Parts, Pick,
+    Question, QuestionRef, Reached, Sent, Standing, Undoing,
 };
 use serde::{Deserialize, Serialize};
 
@@ -180,6 +180,15 @@ struct KeptPiece {
     /// The number of the first line.
     first: NonZeroU32,
     lines: Vec<String>,
+    /// The lines do not show it any more.
+    lines_are: KeptLines,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptLines {
+    AsRead,
+    Cleaned,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -454,6 +463,10 @@ fn piece_of(piece: &CodePiece) -> KeptPiece {
         },
         first: piece.first(),
         lines: piece.lines().map(str::to_owned).collect(),
+        lines_are: match piece.lines_are() {
+            CodeLines::AsRead => KeptLines::AsRead,
+            CodeLines::Cleaned => KeptLines::Cleaned,
+        },
     }
 }
 
@@ -469,7 +482,12 @@ fn read_code(pieces: Vec<KeptPiece>) -> Result<Option<Code>, KeptQuestionError> 
             KeptFrom::NotCommitted => CodeFrom::NotCommitted,
         };
         let lines = it.lines.iter().map(String::as_str);
-        Ok(CodePiece::new(it.repository, path, from, it.first, lines))
+        let piece = CodePiece::new(it.repository, path, from, it.first, lines);
+        let piece = piece.map_err(not_a_question)?;
+        Ok(match it.lines_are {
+            KeptLines::AsRead => piece,
+            KeptLines::Cleaned => piece.with_lines_cleaned_before(),
+        })
     };
     let pieces = pieces.into_iter().map(piece).collect::<Result<_, _>>()?;
     Code::new(pieces).map(Some).map_err(not_a_question)
@@ -653,11 +671,15 @@ mod tests {
             ),
             (r#","sent":{"given":[],"at":"2026-12-29T14:02:11Z"}"#, None),
             (
-                r#","code":[{"path":"../secret","from":"not-committed","first":1,"lines":["secret"]}]"#,
+                r#","code":[{"path":"../secret","from":"not-committed","first":1,"lines":["secret"],"lines_are":"as-read"}]"#,
                 None,
             ),
             (
-                r#","code":[{"path":"a.rs","from":"a-secret-place","first":1,"lines":["secret"]}]"#,
+                r#","code":[{"path":"secret.rs","from":"not-committed","first":1,"lines":[],"lines_are":"as-read"}]"#,
+                None,
+            ),
+            (
+                r#","code":[{"path":"a.rs","from":"a-secret-place","first":1,"lines":["secret"],"lines_are":"as-read"}]"#,
                 None,
             ),
         ] {

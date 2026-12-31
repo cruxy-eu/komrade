@@ -57,6 +57,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 - **All pieces together have at most 200 lines and 16 KiB** (*Assumed*, as the 4 pieces are).
   More is refused, with how much it may be, and nothing is cut.
 - What is cleaned out of a text is cleaned out of a line too, but its tabs and its indent stay, and it stays one line.
+  The piece says that its lines were cleaned: the file then has something that I do not see.
 - **The same question that is asked again keeps its first lines.**
   A file on the disk may have changed by then, and that makes it no other question.
 - Its lines are the word of its agent, as all of it is, and nobody compares them with the repository.

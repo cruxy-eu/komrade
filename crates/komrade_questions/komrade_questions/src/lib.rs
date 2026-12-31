@@ -46,7 +46,9 @@ pub use asker::{
     StillAsks, WantsToRun,
 };
 pub use changing::{Change, InsteadOf, Reached, Reaches};
-pub use code::{Code, CodeError, CodeFrom, CodePath, CodePathError, CodePiece};
+pub use code::{
+    Code, CodeError, CodeFrom, CodeLines, CodePath, CodePathError, CodePiece, CodePieceError,
+};
 pub use given::{Given, NotGivenError, OwnWords, OwnWordsError, PartGiven};
 pub use keeping::Keeping;
 pub use kept::{

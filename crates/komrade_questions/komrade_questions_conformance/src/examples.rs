@@ -4,9 +4,9 @@ use std::num::NonZeroU32;
 
 use komrade_kernel::{CommitId, ItemNumber, TicketKey};
 use komrade_questions::{
-    Advice, AgentStart, Asked, Asker, Change, Choice, Code, CodeFrom, CodePath, CodePiece, Facts,
-    Given, How, KeptQuestion, KeptQuestionError, OwnWords, Part, PartGiven, Parts, Pick, Question,
-    QuestionRef, Reached, Sent, Standing, Undoing,
+    Advice, AgentStart, Asked, Asker, Change, Choice, Code, CodeFrom, CodeLines, CodePath,
+    CodePiece, Facts, Given, How, KeptQuestion, KeptQuestionError, OwnWords, Part, PartGiven,
+    Parts, Pick, Question, QuestionRef, Reached, Sent, Standing, Undoing,
 };
 
 use crate::{first_moment, later, named};
@@ -76,15 +76,18 @@ fn refs() -> Vec<QuestionRef> {
     vec![QuestionRef::Ticket { key: ticket }, pull_request]
 }
 
-/// A piece of each kind. It does not compile while there is a kind without one.
+/// A piece of each kind, one with lines that were cleaned. It does not compile while there is a kind without one.
 fn code() -> Vec<CodePiece> {
     let _has_an_example = |it: &CodeFrom| match it {
         CodeFrom::Commit(_) | CodeFrom::NotCommitted => (),
     };
+    let _has_an_example = |it: &CodeLines| match it {
+        CodeLines::AsRead | CodeLines::Cleaned => (),
+    };
     let path = |path| CodePath::new(path).expect("a path");
     let line = |number| NonZeroU32::new(number).expect("a line");
     let commit = CommitId::new(&"4f2c1e9a".repeat(5)).expect("a commit");
-    vec![
+    let pieces = [
         CodePiece::new(
             Some("github.com/acme/widgets".parse().expect("a repository")),
             path("src/colour.rs"),
@@ -97,9 +100,10 @@ fn code() -> Vec<CodePiece> {
             path("notes/my colours.md"),
             CodeFrom::NotCommitted,
             line(1),
-            ["Grey."],
+            ["Gr\u{200b}ey."],
         ),
-    ]
+    ];
+    pieces.map(|it| it.expect("a piece")).into()
 }
 
 /// A question of a free session, with nothing that may be left out.
