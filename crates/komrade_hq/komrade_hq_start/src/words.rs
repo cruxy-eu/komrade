@@ -444,7 +444,7 @@ pub(crate) fn half_way(outcome: &Outcome, not_told: Option<&NotTold>) -> Option<
         Outcome::Unfinished { workspace, reason } => Some(HalfWay {
             title: format!("{workspace} is there, and not all of its worktrees"),
             reason: sentence(reason),
-            go_on: "The daemon tries to finish it when it starts again. Or remove the workspace, \
+            go_on: "The daemon tries to finish it by itself, at the latest when it starts again. Or remove the workspace, \
                     and create it anew under another name."
                 .to_owned(),
         }),

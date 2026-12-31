@@ -915,7 +915,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths and its sessions is enough when nothing changed.
   A list that is empty is missing.
 - **`unfinished` of `consent-needed` says that an earlier end is not finished**, `archiving` or `removing`.
-  The next start of the daemon goes on with it, also when I do not agree now, so a client says that in its question.
+  The daemon goes on with it by itself, at the latest at its next start, also when I do not agree now, so a client says that in its question.
   It is missing when there is none.
 - **Every worktree is looked at before anything is removed**, and one that is refused keeps the others.
 - **No consent stands for another.**

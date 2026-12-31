@@ -309,12 +309,12 @@ pub(crate) fn becomes(stage: &Stage, end: WorkspaceEnd, sessions: SessionsAreSai
 fn goes_on(end: WorkspaceEnd) -> &'static str {
     match end {
         WorkspaceEnd::Archive => {
-            "It began to be archived before, and that is not finished. The next start of the daemon goes on with it, \
-             also when you keep it now, unless work would be lost or an agent works."
+            "It began to be archived before, and that is not finished. The daemon goes on with it by itself, at \
+             the latest at its next start, also when you keep it now, unless work would be lost or an agent works."
         }
         WorkspaceEnd::Remove => {
-            "It began to be removed before, and that is not finished. The next start of the daemon goes on with it, \
-             also when you keep it now, unless work would be lost or an agent works."
+            "It began to be removed before, and that is not finished. The daemon goes on with it by itself, at \
+             the latest at its next start, also when you keep it now, unless work would be lost or an agent works."
         }
     }
 }

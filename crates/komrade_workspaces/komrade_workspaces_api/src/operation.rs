@@ -924,8 +924,8 @@ pub enum StartWorkspaceError {
     /// Nothing of the workspace is there.
     #[error("the workspace was not started: {reason}")]
     NotStarted { reason: String },
-    /// The workspace is there, and unfinished: it can be archived or removed, and the next start of the daemon tries to
-    /// finish it.
+    /// The workspace is there, and unfinished: it can be archived or removed, and the daemon tries to finish it by
+    /// itself, at the latest at its next start.
     #[error("the workspace `{workspace}` is there, and is not finished: {reason}")]
     NotFinished {
         workspace: WorkspaceAddress,
@@ -980,7 +980,7 @@ pub enum AddRepositoryError {
     #[error("the repository was not added: {reason}")]
     NotStarted { reason: String },
     /// The workspace has the repository, and its worktree is not made or not kept as made: asking again goes on with it,
-    /// and so does the next start of the daemon.
+    /// and so does the daemon by itself, at the latest at its next start.
     #[error("the workspace `{workspace}` has the repository, and that is not finished: {reason}")]
     NotFinished {
         workspace: WorkspaceAddress,
@@ -1085,8 +1085,8 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         #[serde(flatten)]
         to_give_up: Box<ToGiveUp>,
-        /// An end that was begun and is not finished. The next start of the daemon goes on with it, also when nobody
-        /// asks again, unless work would be lost or an agent works. Missing when there is none.
+        /// An end that was begun and is not finished. The daemon goes on with it by itself, at the latest at its
+        /// next start, also when nobody asks again, unless work would be lost or an agent works. Missing when there is none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unfinished: Option<UnfinishedEnd>,
     },
@@ -1101,7 +1101,7 @@ pub enum EndWorkspaceError {
         path: PathBuf,
     },
     /// The live state says whether its end was begun, and is unfinished. Then its sessions may have ended, asking again
-    /// goes on, and so does the next start of the daemon.
+    /// goes on, and so does the daemon by itself, at the latest at its next start.
     #[error(
         "the workspace `{workspace}` did not end: {reason}{}",
         still_there(worktrees)
@@ -1131,8 +1131,8 @@ fn goes_on(unfinished: Option<UnfinishedEnd>) -> String {
         Some(UnfinishedEnd::Removing) => "removed",
     };
     format!(
-        ". It began to be {done} before, and the next start of the daemon goes on with that, unless work would be lost \
-         or an agent works"
+        ". It began to be {done} before, and the daemon goes on with that by itself, at the latest at its next start, \
+         unless work would be lost or an agent works"
     )
 }
 
