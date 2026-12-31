@@ -445,6 +445,8 @@ pub async fn start_session(
     sessions.start_session_with_agent(start).await
 }
 
+const LOOK_FOR_THE_COMMAND: &str = "Look in its terminal whether it ran before you type it.";
+
 /// Why no session started, or why one is there without its agent, and what I do then.
 pub fn not_started(refused: &StartSessionError) -> CmdError {
     CmdError::failed(match refused {
@@ -453,6 +455,9 @@ pub fn not_started(refused: &StartSessionError) -> CmdError {
         }
         StartSessionError::NotKnown { .. } => {
             format!("{refused}. Look with `komrade session list` before you start another.")
+        }
+        StartSessionError::CommandNotKnown { .. } => {
+            format!("{refused}. {LOOK_FOR_THE_COMMAND}")
         }
         StartSessionError::DirectoryUnusable { .. }
         | StartSessionError::WorktreeNotMade { .. }

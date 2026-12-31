@@ -336,6 +336,10 @@ pub enum StartSessionError {
     /// The session `id` is there with my shell in it, and its command was not typed there.
     #[error("the session runs, and its command was not started: {reason}")]
     CommandNotStarted { id: SessionId, reason: String },
+    /// The session `id` is there with my shell in it, and tmux did not say in time whether the command was typed there.
+    /// It may run, so typing it again may run it twice.
+    #[error("the session runs, and whether its command started is not known: {reason}")]
+    CommandNotKnown { id: SessionId, reason: String },
     /// The session `id` is there with my shell in it, and its agent did not start there.
     #[error("the session runs, and its agent did not start: {reason}")]
     AgentNotStarted { id: SessionId, reason: String },

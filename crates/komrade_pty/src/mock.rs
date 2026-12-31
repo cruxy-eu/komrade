@@ -98,6 +98,8 @@ struct Inner {
     start_not_known: Option<String>,
     /// Why nothing can be typed in a session, when nothing can.
     not_typed: Option<String>,
+    /// Why it is not known whether anything was typed in a session, when it is not.
+    typing_not_known: Option<String>,
     /// How often a shell is still starting when something is to be typed in it.
     not_ready: usize,
     /// The streams that were opened, by the number of each.
@@ -198,6 +200,11 @@ impl MockPtyBackend {
     /// Have typing in any session fail with `reason`.
     pub fn fail_to_type(&self, reason: &str) {
         self.inner.lock().unwrap().not_typed = Some(reason.to_owned());
+    }
+
+    /// Have nobody know whether something was typed in any session, because of `reason`.
+    pub fn typing_is_not_known(&self, reason: &str) {
+        self.inner.lock().unwrap().typing_not_known = Some(reason.to_owned());
     }
 
     /// Have the shell of a session not read yet, the next `times` that something is to be typed in it.
@@ -552,6 +559,9 @@ impl Pty for MockPty {
             let mut inner = self.inner.lock().unwrap();
             if let Some(reason) = inner.not_typed.clone() {
                 bail!(TypeError::NotTyped { reason });
+            }
+            if let Some(reason) = inner.typing_not_known.clone() {
+                bail!(TypeError::NotKnown { reason });
             }
             if let Some(left) = inner.not_ready.checked_sub(1) {
                 inner.not_ready = left;
