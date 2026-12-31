@@ -33,6 +33,12 @@ pub enum ServiceError {
          a service, for as long as its terminal is open"
     )]
     NoSystemd { reason: String },
+    #[error(
+        "the service was not stopped: `{}` was changed, and systemd would end every terminal with the daemon. Have it \
+         say `KillMode=process` below `[Service]`, and run `komrade daemon uninstall` again",
+        path.display()
+    )]
+    WouldEndTerminals { path: PathBuf },
     #[error("{command} failed: {stderr}")]
     Command { command: String, stderr: String },
 }
@@ -259,6 +265,18 @@ impl ServiceProcess {
     }
 }
 
+/// What the definition of a service needs before systemd stops it, so that its other processes go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BeforeStop {
+    Nothing,
+    /// It has to be this.
+    Rewritten {
+        unit: String,
+    },
+    /// Somebody changed it, so that komrade cannot tell what else goes with it.
+    Refused,
+}
+
 /// The service manager of this machine, and where it keeps the definitions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceManager {
@@ -360,10 +378,15 @@ impl ServiceManager {
                         path: definition.clone(),
                         source,
                     })?;
-                if let Some(unit) = Self::safe_to_stop(&unit, kind) {
-                    Self::write(&definition, &unit)?;
-                    Self::run("systemctl", &["--user", "daemon-reload"])?;
+                match Self::before_stop(&unit, kind) {
+                    BeforeStop::Nothing => {}
+                    BeforeStop::Rewritten { unit } => Self::write(&definition, &unit)?,
+                    BeforeStop::Refused => {
+                        return Err(ServiceError::WouldEndTerminals { path: definition });
+                    }
                 }
+                // Also for one that was changed by hand since systemd read it.
+                Self::run("systemctl", &["--user", "daemon-reload"])?;
                 Self::run(
                     "systemctl",
                     &["--user", "disable", "--now", kind.systemd_unit()],
@@ -380,16 +403,47 @@ impl ServiceManager {
         Ok(Some(definition))
     }
 
-    /// `unit`, the definition of a service of `kind` that komrade wrote, as it has to be before the service is stopped.
-    /// None when it is so already.
+    /// What `unit`, the definition of a service of `kind`, needs before the service is stopped.
     ///
-    /// Up to 0.1.0 it did not say that the other processes of the service go on, and the tmux server may be one of them.
-    fn safe_to_stop(unit: &str, kind: ServiceKind) -> Option<String> {
+    /// Up to 0.1.0 komrade did not write there that the other processes of the service go on, and the tmux server may
+    /// be one of them.
+    fn before_stop(unit: &str, kind: ServiceKind) -> BeforeStop {
+        const SERVICE: &str = "[Service]";
         let others = kind.systemd_other_processes();
-        if others.is_empty() || unit.contains("KillMode=") {
-            return None;
+        if others.is_empty() {
+            return BeforeStop::Nothing;
         }
-        Some(unit.replacen("[Service]\n", &format!("[Service]\n{others}"), 1))
+        let mut section = "";
+        let mut kill_mode = None;
+        for line in unit.lines().map(str::trim) {
+            if line.starts_with('[') {
+                section = line;
+            } else if section == SERVICE
+                && let Some((name, value)) = line.split_once('=')
+                && name.trim_end() == "KillMode"
+            {
+                kill_mode = Some(value.trim_start());
+            }
+        }
+        match kill_mode {
+            Some("process" | "none") => return BeforeStop::Nothing,
+            Some(_) => return BeforeStop::Refused,
+            None => {}
+        }
+        let mut lines = unit.lines();
+        let above: Vec<&str> = lines
+            .by_ref()
+            .take_while(|line| line.trim() != SERVICE)
+            .collect();
+        if above.len() == unit.lines().count() {
+            return BeforeStop::Refused;
+        }
+        let above = above.iter().map(|line| format!("{line}\n"));
+        let below = lines.map(|line| format!("{line}\n"));
+        let service = format!("{SERVICE}\n{others}");
+        BeforeStop::Rewritten {
+            unit: above.chain([service]).chain(below).collect(),
+        }
     }
 
     fn write_definition(&self, service: &Service) -> Result<PathBuf, ServiceError> {
@@ -748,18 +802,49 @@ WantedBy=default.target
         let older = new.replace("KillMode=process\nOOMPolicy=continue\n", "");
         assert_ne!(older, new);
 
-        let stopped = ServiceManager::safe_to_stop(&older, ServiceKind::Daemon);
-        let stopped = stopped.expect("it ends the terminals as it is");
-        assert!(
-            stopped.contains("[Service]\nKillMode=process\n"),
-            "{stopped}"
-        );
-        let menu_bar = ServiceManager::safe_to_stop(&older, ServiceKind::MenuBar);
-        assert_eq!(menu_bar, None);
-        assert_eq!(
-            ServiceManager::safe_to_stop(&new, ServiceKind::Daemon),
-            None
-        );
+        let before = |unit: &str| ServiceManager::before_stop(unit, ServiceKind::Daemon);
+        let BeforeStop::Rewritten { unit } = before(&older) else {
+            panic!("it ends the terminals as it is");
+        };
+        assert!(unit.contains("[Service]\nKillMode=process\n"), "{unit}");
+        assert_eq!(before(&unit), BeforeStop::Nothing);
+        assert_eq!(before(&new), BeforeStop::Nothing);
+        let menu_bar = ServiceManager::before_stop(&older, ServiceKind::MenuBar);
+        assert_eq!(menu_bar, BeforeStop::Nothing);
+    }
+
+    #[test]
+    fn a_unit_that_was_changed_by_hand_is_mended_or_not_stopped_and_never_ends_a_terminal() {
+        let before = |unit: &str| ServiceManager::before_stop(unit, ServiceKind::Daemon);
+        for (unit, mended) in [
+            (
+                "[Service]\n# KillMode=process\nExecStart=komrade\n",
+                "[Service]\nKillMode=process\nOOMPolicy=continue\n# KillMode=process\nExecStart=komrade\n",
+            ),
+            (
+                "# [Service]\n[Service] \nExecStart=komrade",
+                "# [Service]\n[Service]\nKillMode=process\nOOMPolicy=continue\nExecStart=komrade\n",
+            ),
+        ] {
+            let unit = before(unit);
+            let mended = mended.to_owned();
+            assert_eq!(unit, BeforeStop::Rewritten { unit: mended });
+        }
+        for unit in [
+            "[Service]\nKillMode=process\nKillMode=mixed\n",
+            "[Service]\nKillMode = control-group\n",
+            "ExecStart=komrade\n",
+            "",
+        ] {
+            assert_eq!(before(unit), BeforeStop::Refused, "{unit}");
+        }
+        let own = "[Service]\nKillMode = process\n";
+        assert_eq!(before(own), BeforeStop::Nothing);
+
+        let path = "/units/komrade.service".into();
+        let said = ServiceError::WouldEndTerminals { path }.to_string();
+        assert!(said.contains("`/units/komrade.service`"), "{said}");
+        assert!(said.contains("`KillMode=process`"), "{said}");
     }
 
     #[test]
