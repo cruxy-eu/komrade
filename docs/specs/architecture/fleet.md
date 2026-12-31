@@ -388,6 +388,7 @@ Each daemon keeps a trust list and rejects unknown keys at connection time.
 What is built, pairing by ticket:
 
 1. `komrade machine pair` on the new machine prints a short-lived, single-use ticket containing its machine ID, its relay URL and a pairing secret.
+   It lasts ten minutes, also when the machine sleeps meanwhile.
 2. `komrade machine add <name> <ticket>` on another machine connects and proves the secret.
    The new machine then lets the adding machine in, and knows it under its host name (`inbound` in its `machines.toml`).
    The adding machine knows the new machine under `<name>` as one it reaches (`outbound`), and does not let it in.

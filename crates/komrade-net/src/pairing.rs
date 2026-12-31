@@ -3,11 +3,36 @@ use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use komrade_protocol::{PairAnswer, PairRefused, PairRequest, ProtocolError};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
+
+/// A moment by both clocks of the machine.
+///
+/// The steady one stands still on some systems while the machine sleeps, and the one on the wall can be set.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Moment {
+    steady: Instant,
+    wall: SystemTime,
+}
+
+impl Moment {
+    pub fn now() -> Self {
+        Self {
+            steady: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+
+    /// Whether `lasting` is over since `earlier`, as either clock says. A wall clock that was set back says nothing.
+    fn is_past(self, earlier: Self, lasting: Duration) -> bool {
+        let steady = self.steady.saturating_duration_since(earlier.steady);
+        let wall = self.wall.duration_since(earlier.wall).unwrap_or_default();
+        steady.max(wall) >= lasting
+    }
+}
 
 struct Invite {
     secret: [u8; 32],
-    expires: Instant,
+    opened: Moment,
 }
 
 /// A ticket that was used up.
@@ -27,24 +52,24 @@ impl Invites {
         }
     }
 
-    /// Hand out a new secret; the one handed out before no longer pairs.
-    pub fn open(&self) -> [u8; 32] {
+    /// Hand out a new secret at `now`; the one handed out before no longer pairs.
+    pub fn open(&self, now: Moment) -> [u8; 32] {
         let secret: [u8; 32] = rand::random();
         *self.lock() = Some(Invite {
             secret,
-            expires: Instant::now() + self.lasting,
+            opened: now,
         });
         secret
     }
 
     /// Use up the open ticket, if `secret` is its secret. What comes back
     /// can be [`reopen`](Self::reopen)ed.
-    pub fn redeem(&self, secret: &[u8; 32]) -> Result<Redeemed, PairRefused> {
+    pub fn redeem(&self, secret: &[u8; 32], now: Moment) -> Result<Redeemed, PairRefused> {
         let mut open = self.lock();
         let Some(invite) = open.as_ref() else {
             return Err(PairRefused::NotPairing);
         };
-        if Instant::now() >= invite.expires {
+        if now.is_past(invite.opened, self.lasting) {
             *open = None;
             return Err(PairRefused::Expired);
         }
@@ -101,7 +126,7 @@ impl PairHandler {
         asking: MachineId,
         request: PairRequest,
     ) -> Result<(), PairRefused> {
-        let redeemed = match invites.redeem(&request.secret) {
+        let redeemed = match invites.redeem(&request.secret, Moment::now()) {
             Ok(redeemed) => Some(redeemed),
             Err(_) if machines.allows(asking) => None,
             Err(refused) => return Err(refused),
@@ -170,11 +195,11 @@ mod tests {
     #[test]
     fn a_ticket_pairs_once() {
         let invites = Invites::new(Duration::from_secs(60));
-        let secret = invites.open();
+        let secret = invites.open(Moment::now());
 
-        assert_eq!(invites.redeem(&secret).map(drop), Ok(()));
+        assert_eq!(invites.redeem(&secret, Moment::now()).map(drop), Ok(()));
         assert_eq!(
-            invites.redeem(&secret).map(drop),
+            invites.redeem(&secret, Moment::now()).map(drop),
             Err(PairRefused::NotPairing)
         );
     }
@@ -184,7 +209,7 @@ mod tests {
         let invites = Invites::new(Duration::from_secs(60));
 
         assert_eq!(
-            invites.redeem(&[0; 32]).map(drop),
+            invites.redeem(&[0; 32], Moment::now()).map(drop),
             Err(PairRefused::NotPairing)
         );
     }
@@ -192,60 +217,130 @@ mod tests {
     #[test]
     fn a_wrong_secret_leaves_the_ticket_open() {
         let invites = Invites::new(Duration::from_secs(60));
-        let secret = invites.open();
+        let secret = invites.open(Moment::now());
 
         assert_eq!(
-            invites.redeem(&[0; 32]).map(drop),
+            invites.redeem(&[0; 32], Moment::now()).map(drop),
             Err(PairRefused::WrongSecret)
         );
-        assert_eq!(invites.redeem(&secret).map(drop), Ok(()));
+        assert_eq!(invites.redeem(&secret, Moment::now()).map(drop), Ok(()));
     }
 
     #[test]
     fn an_expired_ticket_does_not_pair() {
         let invites = Invites::new(Duration::ZERO);
-        let secret = invites.open();
+        let secret = invites.open(Moment::now());
 
-        assert_eq!(invites.redeem(&secret).map(drop), Err(PairRefused::Expired));
+        assert_eq!(
+            invites.redeem(&secret, Moment::now()).map(drop),
+            Err(PairRefused::Expired)
+        );
+    }
+
+    /// The moment that is `steady` after `earlier` by the one clock, and `wall` by the other.
+    fn later(earlier: Moment, steady: Duration, wall: Duration) -> Moment {
+        Moment {
+            steady: earlier.steady + steady,
+            wall: earlier.wall + wall,
+        }
+    }
+
+    #[test]
+    fn a_ticket_lasts_as_long_as_it_says_also_when_the_machine_sleeps() {
+        let lasting = Duration::from_secs(600);
+        let (short, almost) = (Duration::from_secs(5), Duration::from_secs(599));
+        let opened = Moment::now();
+        let set_back = Moment {
+            wall: opened.wall - Duration::from_secs(3600),
+            ..opened
+        };
+        for (what, now, is_over) in [
+            ("awake", later(opened, almost, almost), false),
+            ("it is over", later(opened, lasting, lasting), true),
+            (
+                "it slept, and a clock stood",
+                later(opened, short, lasting),
+                true,
+            ),
+            (
+                "the wall clock was set back",
+                later(set_back, almost, almost),
+                false,
+            ),
+            (
+                "the same, and it is over",
+                later(set_back, lasting, lasting),
+                true,
+            ),
+        ] {
+            let invites = Invites::new(lasting);
+            let secret = invites.open(opened);
+
+            let paired = invites.redeem(&secret, now).map(drop);
+
+            let expected = if is_over {
+                Err(PairRefused::Expired)
+            } else {
+                Ok(())
+            };
+            assert_eq!(paired, expected, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_reopened_ticket_lasts_no_longer_than_before() {
+        let lasting = Duration::from_secs(600);
+        let invites = Invites::new(lasting);
+        let opened = Moment::now();
+        let secret = invites.open(opened);
+        let almost = Duration::from_secs(599);
+        let redeemed = invites
+            .redeem(&secret, later(opened, almost, almost))
+            .unwrap();
+
+        invites.reopen(redeemed);
+
+        let over = invites.redeem(&secret, later(opened, lasting, lasting));
+        assert_eq!(over.map(drop), Err(PairRefused::Expired));
     }
 
     #[test]
     fn a_reopened_ticket_pairs_after_all() {
         let invites = Invites::new(Duration::from_secs(60));
-        let secret = invites.open();
-        let redeemed = invites.redeem(&secret).unwrap();
+        let secret = invites.open(Moment::now());
+        let redeemed = invites.redeem(&secret, Moment::now()).unwrap();
 
         invites.reopen(redeemed);
 
-        assert_eq!(invites.redeem(&secret).map(drop), Ok(()));
+        assert_eq!(invites.redeem(&secret, Moment::now()).map(drop), Ok(()));
     }
 
     #[test]
     fn a_reopened_ticket_does_not_replace_a_newer_one() {
         let invites = Invites::new(Duration::from_secs(60));
-        let first = invites.open();
-        let redeemed = invites.redeem(&first).unwrap();
-        let second = invites.open();
+        let first = invites.open(Moment::now());
+        let redeemed = invites.redeem(&first, Moment::now()).unwrap();
+        let second = invites.open(Moment::now());
 
         invites.reopen(redeemed);
 
         assert_eq!(
-            invites.redeem(&first).map(drop),
+            invites.redeem(&first, Moment::now()).map(drop),
             Err(PairRefused::WrongSecret)
         );
-        assert_eq!(invites.redeem(&second).map(drop), Ok(()));
+        assert_eq!(invites.redeem(&second, Moment::now()).map(drop), Ok(()));
     }
 
     #[test]
     fn a_new_ticket_replaces_the_one_before() {
         let invites = Invites::new(Duration::from_secs(60));
-        let first = invites.open();
-        let second = invites.open();
+        let first = invites.open(Moment::now());
+        let second = invites.open(Moment::now());
 
         assert_eq!(
-            invites.redeem(&first).map(drop),
+            invites.redeem(&first, Moment::now()).map(drop),
             Err(PairRefused::WrongSecret)
         );
-        assert_eq!(invites.redeem(&second).map(drop), Ok(()));
+        assert_eq!(invites.redeem(&second, Moment::now()).map(drop), Ok(()));
     }
 }
