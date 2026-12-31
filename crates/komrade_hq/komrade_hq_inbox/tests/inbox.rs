@@ -5355,6 +5355,31 @@ fn that_nobody_knows_whether_a_workspace_ended_is_over_once_the_list_has_it_no_m
 }
 
 #[test]
+fn the_question_whether_a_workspace_ends_closes_once_that_is_gone_but_not_while_it_ends() {
+    for (is_answered, closes) in [(false, true), (true, false)] {
+        let mut inbox = holding_links_with_a_session();
+        ask_to(&mut inbox, WorkspaceEnd::Archive);
+        if is_answered {
+            press(&mut inbox, "right");
+            press(&mut inbox, "enter");
+        }
+
+        let without = group_changed(
+            SECOND_REVISION,
+            group("project:platform", "platform", vec![]),
+        );
+        let events = inbox.handle(InboxInput::Review(without), morning());
+        assert!(!events.contains(&InboxEvent::QuestionClosed));
+        assert!(inbox.question().is_some(), "it may only be on its way");
+        let later = morning() + chrono::TimeDelta::seconds(1);
+        let events = inbox.handle(InboxInput::TimePassed, later);
+        assert_eq!(events.contains(&InboxEvent::QuestionClosed), closes);
+        assert_eq!(inbox.question().is_none(), closes);
+        assert_eq!(inbox.wakes_at(), None);
+    }
+}
+
+#[test]
 fn a_row_that_is_no_workspace_is_not_offered_to_end() {
     let is_offered = |inbox: &InboxState| {
         let offers = inbox.commands();

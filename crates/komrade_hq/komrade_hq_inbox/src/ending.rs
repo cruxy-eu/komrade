@@ -382,6 +382,8 @@ struct Question {
     end: WorkspaceEnd,
     stage: Stage,
     at: Answer,
+    /// Since when the inbox has no row for the workspace, while it has none and nothing ends it.
+    missing_since: Option<Timestamp>,
 }
 
 impl Question {
@@ -392,6 +394,7 @@ impl Question {
             end,
             stage,
             at: Answer::Close,
+            missing_since: None,
         }
     }
 
@@ -593,25 +596,45 @@ impl Endings {
         events
     }
 
-    /// Lets go of what `inbox` settles, and returns the toasts that are over: a workspace that is gone did end.
+    /// Lets go of what `inbox` settles: a workspace that is gone did end. So a toast that nobody knows is over, and so is
+    /// the question whether it ends.
     pub(crate) fn settle(
         &mut self,
         inbox: &Inbox,
         settling: &Settling,
         now: Timestamp,
-    ) -> Vec<ToastSubject> {
+    ) -> Vec<InboxEvent> {
         let has_a_row = |it: &WorkspaceAddress| adding::row_of(inbox, it).is_some();
-        let over = self.not_known.follow(has_a_row, settling, now).into_iter();
-        let over = over.map(|workspace| {
+        let mut events = Vec::new();
+        for workspace in self.not_known.follow(has_a_row, settling, now) {
             self.said.remove(&workspace);
-            subject(&workspace)
-        });
-        over.collect()
+            events.push(InboxEvent::Unsay(subject(&workspace)));
+        }
+        if let Some(question) = &mut self.question {
+            question.missing_since = match question.stage {
+                Stage::Asks | Stage::Holds(_) if !has_a_row(&question.workspace) => {
+                    question.missing_since.or(Some(now))
+                }
+                // What comes of the end closes it.
+                Stage::Asks | Stage::Holds(_) | Stage::Runs => None,
+            };
+            let missing = question.missing_since;
+            if missing.is_some_and(|since| settling.is_gone(since, now)) {
+                events.extend(self.close());
+            }
+        }
+        events
     }
 
     /// When the first of those that the inbox has no more is gone.
     pub(crate) fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
-        self.not_known.wakes_at(settling)
+        let missing = self.question.as_ref().and_then(|it| it.missing_since);
+        let question = missing.and_then(|since| settling.gone_at(since));
+        self.not_known
+            .wakes_at(settling)
+            .into_iter()
+            .chain(question)
+            .min()
     }
 
     /// Whether the question is open and waits for what comes of ending `workspace`.

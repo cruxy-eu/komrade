@@ -483,6 +483,7 @@ What each does is in [the life of a workspace](workspaces.md#the-life-of-a-works
   When I close it before that, the end goes on, and a [toast](#toasts) says when the workspace ended.
   After the first yes I agreed to lose nothing: when it holds work, or an agent works, nothing goes, and a toast says so.
   After the second yes what I agreed to lose goes, and nothing does when more came since.
+- **When the workspace is gone before I answer, the question closes**: another window or an agent ended it, and nothing is left to ask.
 - **`⌘Q` right after the second yes leaves the workspace**: HQ looks again first, and is gone before it asks for the end.
 - **The tabs of a workspace that ended go as those of any other that [leaves the list](#terminal-panes)**: HQ lets go of its terminals, and the keys go to the list.
 - **A toast says why a workspace did not end**, or that it is not known, and what stays of one that ended.
