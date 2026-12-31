@@ -62,6 +62,6 @@ pub use pairing::MeshPairing;
 pub use project_dirs::MachineProjectDirs;
 pub use repo_codes::RepoCodesFile;
 pub use serve::{Listeners, ServeOpts, serve, serve_on};
-pub use service::{Service, ServiceError, ServiceKind, ServiceManager};
+pub use service::{Lingering, Service, ServiceError, ServiceKind, ServiceManager};
 pub use sessions::MachineSessions;
 pub use token_key::token_key;

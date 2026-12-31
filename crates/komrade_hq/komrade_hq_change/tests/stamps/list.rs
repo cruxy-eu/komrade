@@ -6,7 +6,9 @@ use komrade_hq_change::{
 };
 use komrade_hq_shell::SessionName;
 use komrade_kernel::SessionId;
-use komrade_review_api::{Changed, FileAtHead, FileText, ResolvedBy, Sending, SendingEnded};
+use komrade_review_api::{
+    Changed, FileAtHead, FileText, ResolvedBy, Sending, SendingEnded, WrittenLines,
+};
 
 use super::*;
 
@@ -379,6 +381,54 @@ fn a_file_that_cannot_be_read_is_shown_in_the_list_when_i_press_the_button_that_
         panic!("it goes");
     };
     assert_eq!(delete.comment, 2);
+}
+
+#[test]
+fn what_i_wrote_can_be_read_taken_off_and_sent_while_the_diff_is_too_large_to_show() {
+    let not_placed = |number, line| {
+        let mut it = not_sent(number, StampKind::Bad, line);
+        it.thread.written.new = Some(WrittenLines {
+            span: lines(line, 1),
+            text: CodeLines(vec!["    goodbye()".to_owned()]),
+            before: CodeLines(Vec::new()),
+            after: CodeLines(Vec::new()),
+            clues: Vec::new(),
+            before_stood: 0,
+            after_stood: 0,
+            file: String::new(),
+        });
+        it.sits = Sits::NotKnown;
+        it
+    };
+    let mut desktop = with(&[
+        not_sent(1, StampKind::Bad, 5),
+        not_sent(2, StampKind::Bad, 6),
+    ]);
+    let mut grown = message(GREETING, &[not_placed(1, 5), not_placed(2, 6)]);
+    if let StreamMessage::Snapshot(snapshot) = &mut grown {
+        let head = "2".repeat(40);
+        snapshot.state.files = ChangeFiles::TooLarge { head };
+    }
+    desktop.arrives(grown);
+    assert_eq!(*desktop.change.view(), ChangeView::TooLarge);
+    assert_eq!(desktop.change.stamps().not_sent, 2);
+
+    let offered = |change: &ChangeState, command: ChangeCommand| {
+        let mut named = komrade_hq_change::COMMANDS.iter();
+        named.any(|it| it.command == command && (it.when)(change))
+    };
+    let toggle = ChangeCommand::InTheList(ListCommand::Toggle);
+    assert!(offered(&desktop.change, toggle), "the palette opens it too");
+    assert!(offered(&desktop.change, ChangeCommand::Send));
+
+    in_the_list(&mut desktop, ListCommand::Toggle);
+    assert_eq!(numbers(&desktop), [1, 2]);
+    assert_eq!(here(&desktop).code, "goodbye()");
+    let events = key(&mut desktop, "backspace");
+    assert!(matches!(asked(&events)[..], [Write::Delete(_)]));
+    desktop.answered(events);
+    let events = key(&mut desktop, "shift-t");
+    assert!(matches!(asked(&events)[..], [Write::Take(_)]), "{events:?}");
 }
 
 #[test]

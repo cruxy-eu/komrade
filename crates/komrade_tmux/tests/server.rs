@@ -16,8 +16,11 @@ use komrade_session::{
     Question, QuestionAnswer, Seat as _, SeatError, SeatName, Show, Sits, TerminalName,
 };
 use komrade_session_conformance::{SeatUnderTest, check_seat};
-use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
+use komrade_tmux::client::{
+    Args, Backend, Client, CmdBuilder, Execute, Hangs, Operations, RawBackend,
+};
 use komrade_tmux::{Context, TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream};
+use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
 
 const SIZE: PtySize = PtySize {
@@ -28,7 +31,7 @@ const SIZE: PtySize = PtySize {
 /// How long anything may take until a test fails.
 const PATIENCE: Duration = Duration::from_secs(20);
 
-struct WithoutEnvironment(RawBackend);
+struct WithoutEnvironment(RawBackend, Duration);
 
 impl Backend for WithoutEnvironment {
     fn command<A: Args>(&self, args: &A) -> Command {
@@ -41,6 +44,14 @@ impl Backend for WithoutEnvironment {
         command.env("SHELL", "/bin/sh");
         command
     }
+
+    fn answers_within(&self) -> Duration {
+        self.1
+    }
+
+    fn hangs(&self) -> &Hangs {
+        self.0.hangs()
+    }
 }
 
 struct Tmux {
@@ -49,8 +60,12 @@ struct Tmux {
 
 impl Tmux {
     fn on(socket: &Path) -> Arc<Self> {
+        Self::that_answers_within(PATIENCE, socket)
+    }
+
+    fn that_answers_within(within: Duration, socket: &Path) -> Arc<Self> {
         Arc::new(Self {
-            backend: WithoutEnvironment(RawBackend::on_socket(socket)),
+            backend: WithoutEnvironment(RawBackend::on_socket(socket), within),
         })
     }
 }
@@ -701,6 +716,35 @@ fn a_status_line_that_a_session_has_of_its_own_stays() {
     assert_eq!(server.status_of("fix"), ["status off"]);
     session.let_keys_in().unwrap();
     assert_eq!(server.status_of("fix"), ["status off"]);
+}
+
+fn signal(process: u32, signal: Signal) {
+    let process = Pid::from_raw(process.try_into().unwrap()).unwrap();
+    kill_process(process, signal).unwrap();
+}
+
+#[test]
+fn a_server_that_hangs_is_waited_for_and_one_that_died_so_is_replaced() {
+    let server = Server::with(&["fix"]);
+    let process = server.says("fix", "#{pid}").trim().parse().unwrap();
+    let within = Duration::from_millis(500);
+    let tmux = Tmux::that_answers_within(within, &server.dir.path().join("tmux"));
+    let sessions = TmuxPtyBackend::new(tmux);
+    let names = || sessions.alive().map(|all| all.len());
+    let start = |name: &str| sessions.spawn("cat", &PtyName::new(name), server.dir.path());
+
+    signal(process, Signal::STOP);
+    assert!(names().is_err(), "it is not known which there are");
+    assert!(start("late").is_err());
+    signal(process, Signal::CONT);
+    until("the server answers again", || matches!(names(), Ok(1)));
+
+    signal(process, Signal::STOP);
+    assert!(names().is_err());
+    signal(process, Signal::KILL);
+    until("no server is there any more", || matches!(names(), Ok(0)));
+    start("after").unwrap();
+    until("the new one has the session", || matches!(names(), Ok(1)));
 }
 
 #[test]

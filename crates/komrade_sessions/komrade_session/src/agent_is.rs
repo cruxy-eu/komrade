@@ -29,6 +29,25 @@ impl AgentIs {
     }
 }
 
+/// What became of an agent of which nothing is known any more: after a power cut nothing is left of what its hooks said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnheardAgent {
+    /// It went with its terminal.
+    Gone,
+    NotKnown,
+}
+
+impl UnheardAgent {
+    /// What became of the agent of a session whose terminal is in `state`.
+    pub fn of(state: TerminalState) -> Self {
+        match state {
+            TerminalState::Down | TerminalState::Unreachable => Self::Gone,
+            // A directory that is gone says nothing of the terminal.
+            TerminalState::Live | TerminalState::Unknown | TerminalState::Gone => Self::NotKnown,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::DateTime;
@@ -59,6 +78,19 @@ mod tests {
     fn own(state: AgentState) -> AgentEvent {
         let who = Speaker::Agent;
         AgentEvent::Became { state, who }
+    }
+
+    #[test]
+    fn an_agent_of_which_nothing_is_known_is_gone_only_when_its_terminal_is_known_to_be() {
+        for (state, became) in [
+            (TerminalState::Down, UnheardAgent::Gone),
+            (TerminalState::Unreachable, UnheardAgent::Gone),
+            (TerminalState::Live, UnheardAgent::NotKnown),
+            (TerminalState::Unknown, UnheardAgent::NotKnown),
+            (TerminalState::Gone, UnheardAgent::NotKnown),
+        ] {
+            assert_eq!(UnheardAgent::of(state), became, "{state:?}");
+        }
     }
 
     #[test]

@@ -1,14 +1,15 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use super::Backend;
 use super::cmd::{Args, CmdBuilder, CommandBuilder};
+use super::{Backend, Hangs};
 
 pub struct RawBackend {
     bin: String,
     /// The socket of a server of its own. The default server without one.
     socket: Option<PathBuf>,
     dropped: &'static [&'static str],
+    hangs: Hangs,
 }
 
 impl RawBackend {
@@ -18,6 +19,7 @@ impl RawBackend {
             bin: "tmux".to_string(),
             socket: None,
             dropped,
+            hangs: Hangs::default(),
         }
     }
 
@@ -44,6 +46,10 @@ impl Backend for RawBackend {
         }
         builder.with(args);
         builder.build()
+    }
+
+    fn hangs(&self) -> &Hangs {
+        &self.hangs
     }
 }
 

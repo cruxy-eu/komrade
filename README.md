@@ -66,7 +66,9 @@ komrade session read claude@login-bug --lines 20
 komrade session end claude@login-bug
 
 # Run the daemon as a service that starts at login (launchd on macOS, a
-# systemd user unit on Linux). The picker, HQ and most commands need it
+# systemd user unit on Linux). The picker, HQ and most commands need it.
+# On Linux it ends after your last logout, with the terminals that it opened,
+# unless lingering is on: loginctl enable-linger
 komrade daemon install
 
 # Stop the service and remove it

@@ -6,10 +6,10 @@ use chrono::TimeDelta;
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
     Caller, ChangeHead, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange,
-    DiffState, EndError, FileHash, FinishError, Given, NamedThread, NewComment, OldLines,
-    OnThePlace, PlacedAt, Places, Reply, ReplyBy, ResolvedBy, ReviewId, ReviewLog, ReviewLogError,
-    ReviewLogParts, ReviewedDiff, Says, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion,
-    TakeError, Thread, ThreadId, Timestamp, ToSend, Verdict, Words,
+    DiffAtHead, DiffState, EndError, FileHash, FinishError, Given, NamedThread, NewComment,
+    OldLines, OnThePlace, PlacedAt, Places, Reply, ReplyBy, ResolvedBy, ReviewId, ReviewLog,
+    ReviewLogError, ReviewLogParts, ReviewedDiff, Says, SendingEnded, Sits, Stamp, StampKind,
+    Stands, Suggestion, TakeError, Thread, ThreadId, Timestamp, ToSend, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -209,6 +209,7 @@ impl Draft {
             to: "komrade/fix-inbox".parse().unwrap(),
             title: "komrade#104".to_owned(),
             head: commit('3'),
+            diff: DiffAtHead::Read,
             placed_at: PlacedAt::Head(self.at),
             most: 64 * 1024,
         }

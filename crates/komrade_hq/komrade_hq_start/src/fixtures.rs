@@ -5,6 +5,7 @@ use komrade_kernel::{
     WorkspaceAddress, WorkspaceName,
 };
 use komrade_review_api::{ItemText, ReadItemText};
+use komrade_start_api::Runs;
 use komrade_workspaces_api::{
     AskForge, BranchIn, BranchesToStartFrom, ForgeItem, IssueState, ItemKind, ListBranches,
     Proposal, Proposals, ProposeWorkspace, PullRequestState, RepositoryBranches, Standing,
@@ -12,7 +13,6 @@ use komrade_workspaces_api::{
 };
 
 use crate::places::{Places, ProjectPlace};
-use crate::preferences::SessionRuns;
 use crate::state::{NoAnswer, Outcome};
 
 /// What comes of creating a workspace without a daemon.
@@ -39,7 +39,7 @@ impl Creating {
     }
 
     /// What is answered, or none while nothing is.
-    pub fn outcome(self, start: &StartWorkspace, session: Option<&SessionRuns>) -> Option<Outcome> {
+    pub fn outcome(self, start: &StartWorkspace, session: Option<&Runs>) -> Option<Outcome> {
         let nothing = Outcome::NotMade {
             reason: "these are fixtures: no daemon is followed, and nothing is made".to_owned(),
         };
@@ -57,7 +57,7 @@ impl Creating {
                     reason: "the session did not start: tmux is not installed".to_owned(),
                 })
             }
-            (Self::AgentNotStarted, Some(SessionRuns::Agent { .. }), Some(workspace)) => {
+            (Self::AgentNotStarted, Some(Runs::Agent { .. }), Some(workspace)) => {
                 Some(Outcome::AgentNotStarted {
                     workspace,
                     session: SessionId::from("a1b2c3d4"),

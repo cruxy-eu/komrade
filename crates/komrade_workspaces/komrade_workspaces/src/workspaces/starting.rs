@@ -1090,18 +1090,10 @@ impl Workspaces {
 
         let mut branches: BTreeSet<&BranchName> = taken.branches.values().flatten().collect();
         // One that is not made yet has its branches too. One that was archived has let go of them: git says which are there.
-        branches.extend(
-            workspaces
-                .values()
-                .filter(|workspace| workspace.may_have_worktrees())
-                .flat_map(|workspace| &workspace.parts().repositories)
-                .filter(|held| {
-                    checkouts
-                        .iter()
-                        .any(|it| it.repository() == &held.repository)
-                })
-                .flat_map(|held| &held.branches),
-        );
+        branches.extend(workspaces.values().flat_map(|workspace| {
+            let touched = checkouts.iter().map(|it| it.repository());
+            touched.flat_map(|repository| workspace.branches_held(repository))
+        }));
         let address = |name: WorkspaceName| WorkspaceAddress {
             project: asked.project.clone(),
             folders: asked.folders.clone(),

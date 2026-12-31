@@ -43,6 +43,7 @@ impl<B: Backend> Args for AttachSession<'_, B> {
 
 impl<B: Backend> Cmd for AttachSession<'_, B> {
     type Output = ();
+    const WAITS_FOR: WaitsFor = WaitsFor::Me;
 
     fn handle(mut process: CmdProcess) -> Result<(), TmuxError> {
         if let Some(mut child) = process.child {

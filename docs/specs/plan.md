@@ -220,7 +220,8 @@ Built so: the directory holds this machine by its name, kept in the document of 
 Declaring a factory makes its directory, keeps the change, and only then answers: a change that cannot be kept is refused, and nothing changed.
 A directory is kept as the path that every symbolic link in it leads to, so two factories never share one under two names.
 The repositories of the clones in the directory of a project are live state, which nothing keeps: the workspaces [find them](domains/workspaces.md#how-a-worktree-is-found), and the daemon hands all of them on each time.
-A clone that is gone takes its repository with it, and a directory that cannot be searched, as while its disk is away, loses none.
+A clone that is gone takes its repository with it, unless the directory of the project is wholly empty then: that is how it looks while its disk is away.
+A directory that cannot be searched, and a clone that git cannot read for once, lose none.
 The workspaces search the projects whose hub is this machine alone, so the clones of the others wait for [F4](#f4-hubs-elsewhere).
 The picker and `komrade session` still read `[projects]` as before, until steps A4 to A6 replace them, and so do the rows of review for what is in no factory.
 A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), and who works a board for [E3](#e3-who-works-the-board).
@@ -382,7 +383,7 @@ Built so far, of the old HTTP API:
 
 Built so far, of the CLI of workspaces and sessions:
 
-- [`komrade workspace start`](cli.md#workspaces), and `komrade start` for short, over `propose-workspace` and `start-workspace`.
+- [`komrade workspace start`](cli.md#workspaces), and `komrade start` for short, over `propose-workspace` and `start-workspace-with-session`.
   It starts the best of what was proposed, and nothing when that is no new workspace.
   Its first session is a terminal: `--agent` and `--model` come with [step B1](#b1-hooks-and-status), and `--label` with labels on machines.
 - `komrade start` made an issue of the old factory, with a `--description`, and no command does that any more.
@@ -505,7 +506,7 @@ It delivers:
 - "Runs on" is drawn once there is a second machine, with [F3](#f3-machines-report-and-reconcile).
 
 In the daemon, `start-workspace` takes a branch that I name myself or one that exists, `propose-workspace` says what my words would make, and `list-branches` says what a workspace can start from.
-Of [`start-workspace-with-session`](architecture/control-plane.md#starting-a-workspace-with-its-session), which does both steps of the dialog and of `komrade workspace start`, the daemon serves it, and neither of them sends it yet.
+Of [`start-workspace-with-session`](architecture/control-plane.md#starting-a-workspace-with-its-session), which does both steps of the dialog and of `komrade workspace start`, the daemon serves it, and both send it.
 
 `start-session` takes the command that the shell runs first.
 
@@ -751,7 +752,8 @@ komrade's skills came with [B2](#b2-mail), which was the first to need it.
 Delivers:
 
 - `komrade_agents`: Claude Code as data, used by `komrade_agent_status`, `komrade_machine`, the daemon and the CLI.
-- A first session with an agent, a model and a brief, chosen in [the dialog](domains/hq.md#the-first-session) and in the "+" after the tabs of HQ, which is started also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
+- A first session with an agent, a model and a brief, chosen in [the dialog](domains/hq.md#the-first-session) and in the "+" after the tabs of HQ.
+  An agent is never started once more by itself.
   The list in the dialog is the one of the mockup: the agents at its left, and what the one I am at is started with at its right.
 - `komrade agent <cli>` and `komrade hook`, which says what the agent does with the operation `report-agent`: an agent started by komrade has its hooks, and the address of its session when it has one, for that session alone.
 - The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the signs on HQ's cards and in the picker, `komrade workspace list --needs-me`, the default order by what needs me, and [`Inbox`](domains/hq.md#the-inbox-is-a-filter) with the sessions that wait for me.

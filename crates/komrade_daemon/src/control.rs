@@ -2062,6 +2062,7 @@ pub(crate) mod tests {
         workspaces: komrade_workspaces_client::WorkspacesClient,
         stores: Stores,
         mounted: Arc<Mounted>,
+        mail: komrade_walkie_talkie::MemoryMailStore,
         _streams: ControlStreams,
     }
 
@@ -2118,6 +2119,7 @@ pub(crate) mod tests {
                 kind,
             };
             let stores = Stores::default();
+            let mail = komrade_walkie_talkie::MemoryMailStore::new();
             let in_memory = InMemory {
                 stores: stores.clone(),
                 checkouts: komrade_workspaces::MemoryCheckouts::holding([
@@ -2157,7 +2159,7 @@ pub(crate) mod tests {
                 .with_workspaces(in_memory, bus.clone())
                 .await
                 .unwrap()
-                .with_walkie_talkie(MailInMemory::default(), bus)
+                .with_walkie_talkie(MailInMemory(mail.clone()), bus)
                 .unwrap();
             let mounted = Arc::clone(&control.mounted);
             let (router, streams) = control.into_router();
@@ -2190,6 +2192,7 @@ pub(crate) mod tests {
                 workspaces: komrade_workspaces_client::WorkspacesClient::new(client),
                 stores,
                 mounted,
+                mail,
                 _streams: streams,
             };
             served.until_ready().await;
@@ -2391,6 +2394,16 @@ pub(crate) mod tests {
             in_time.expect("the list looks again at once");
         };
         looks_until(1).await;
+
+        let askers = AskersHere {
+            mounted: Arc::clone(&served.mounted),
+        };
+        served.mail.stand_still();
+        let while_the_disk_stands_still = komrade_questions::Askers::in_terminals(&askers).await;
+        served.mail.go_on();
+        let seen = while_the_disk_stands_still.unwrap();
+        assert_eq!(seen.all, []);
+        assert_eq!(seen.mail_not_known, [id.clone()].into());
 
         let take = TakeDelivery {
             agent: AgentProcess {
