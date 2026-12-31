@@ -69,6 +69,9 @@ pub enum TypeError {
 pub enum RenameError {
     #[error("failed to rename the session to '{0}'")]
     Failed(PtyName),
+    /// It may have the new name.
+    #[error("whether the session was renamed to '{to}' is not known: {reason}")]
+    NotKnown { to: PtyName, reason: String },
 }
 
 #[derive(Error, Debug)]

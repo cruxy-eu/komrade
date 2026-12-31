@@ -1,6 +1,5 @@
 use super::literal::literal;
 use super::*;
-use std::io::{BufRead, BufReader, Read};
 
 /// new-window [-adkPS] [-c start-directory] [-e environment] [-F format]
 ///            [-n window-name] [-t target-window] [shell-command]
@@ -120,24 +119,8 @@ impl<B: Backend> Args for NewWindow<'_, B> {
 impl<B: Backend> Cmd for NewWindow<'_, B> {
     type Output = NewWindowOutput;
 
-    fn handle(mut process: CmdProcess) -> Result<NewWindowOutput, TmuxError> {
-        let reader = BufReader::new(&mut process.stdout);
-        let line = reader
-            .lines()
-            .next()
-            .and_then(|l| l.ok())
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty());
-
-        if let Some(mut child) = process.child {
-            let status = child.wait()?;
-            if !status.success() {
-                let mut err = String::new();
-                process.stderr.read_to_string(&mut err)?;
-                return Err(TmuxError::CommandError(err));
-            }
-        }
-
+    fn handle(process: CmdProcess) -> Result<NewWindowOutput, TmuxError> {
+        let line = printed_line(process)?;
         Ok(NewWindowOutput { line })
     }
 }

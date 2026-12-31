@@ -345,6 +345,7 @@ HQ asks for the rest in [one input](hq.md#the-smart-input).
   So a worktree stays with any file in it that git did not check out, also one that git ignores, as `.env`.
   A branch goes only when this start made it, it is at the same commit still, and no worktree has it checked out.
   While a session is in the workspace, or when it is not known whether one is, none of its worktrees goes, and the refusal names them.
+  The directory of the workspace stays too when a session is in it, or something that komrade did not make, and the refusal names it with the reason, also when no worktree is left: the next workspace cannot have its name.
 - **A number is looked up by [review](changes.md)**, on the forge of each repository of the project, and nothing of the answer is kept.
   The number of a repository that I name, `gizmos#1234` or its code, is looked up there alone.
 - **Words of a title are looked for by review too**, in the open pull requests that it knows, and on the forges when the client asks for that.
@@ -409,6 +410,7 @@ A machine searches the directories of its projects for worktrees, and tells the 
 - **Without a project only [what is in none](#the-worktrees-in-no-project) is searched for**, and nothing in a project without a directory on this machine.
 - **The tree says how far it is**: that it was not all searched yet since the daemon started, or that it is searched again because somebody began to look.
   So a client shows what is known at once, and takes nothing for gone before the first search ended.
+  A first search that failed is over, and did not find everything: the inbox takes nothing for gone until one did not fail.
 - **Each directory is searched by itself**, and never twice at once.
   One that is slow, or on a disk that is gone, holds up only the projects in it.
   The directory of a project below that of another is searched with the outer one.

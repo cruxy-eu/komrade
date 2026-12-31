@@ -944,7 +944,17 @@ where
             RenameSessionError::Refused {
                 error: RenameRefusal::NameTaken { name, .. },
             } => api::RenameSessionError::NameTaken { name },
-            other => not_renamed(other.to_string()),
+            RenameSessionError::Refused {
+                error: RenameRefusal::RenameUnclear { reason, .. },
+            } => api::RenameSessionError::NotKnown { reason },
+            other @ (RenameSessionError::Refused {
+                error:
+                    RenameRefusal::TerminalsNotListed { .. }
+                    | RenameRefusal::TerminalNotRenamed { .. }
+                    | RenameRefusal::NotSaved { .. },
+            }
+            | RenameSessionError::NotLoaded { .. }
+            | RenameSessionError::NotAnswered { .. }) => not_renamed(other.to_string()),
         })
     }
 
@@ -3600,6 +3610,91 @@ pub(crate) mod tests {
         };
         assert_eq!(id, *whose);
         address.map(|address| address.to_string())
+    }
+
+    #[tokio::test]
+    async fn a_session_that_tmux_renamed_without_saying_so_is_still_there_under_its_old_name() {
+        use komrade_pty::{Pty as _, PtyBackend as _};
+
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let sessions = sessions.with_token_key(Some(KEY));
+        let place = api::Place::Workspace {
+            workspace: "komrade/one".parse().unwrap(),
+        };
+        let start = api::StartSession {
+            directory: dir.path().join("one"),
+            place: Some(place),
+            name: Some(name("claude")),
+            prompt: None,
+            command: None,
+        };
+        let id = sessions.start(AskedBy::Me, start).await.unwrap().id;
+        let pty = sessions.client.pty().unwrap();
+        let running = pty.connect(&"komrade/one/claude".into()).unwrap();
+
+        running
+            .rename(&"komrade/one/login".into(), id.as_str())
+            .unwrap();
+
+        let list = sessions.list().await.unwrap().sessions;
+        let there = list.iter().find(|session| session.id == id).unwrap();
+        assert_eq!(there.state, api::TerminalState::Live);
+        assert_eq!(there.terminal, "komrade/one/login");
+        let opened = sessions.open(by_id(id.as_str())).await;
+        assert_eq!(opened, Ok(Opened::Shown), "no second terminal starts");
+        let (_, address) = proven(&sessions, &id).await;
+        assert_eq!(address.as_deref(), Some("claude@komrade/one"));
+
+        let again = api::RenameSession {
+            id: id.clone(),
+            name: name("login"),
+        };
+        sessions.rename(again).await.unwrap();
+        let (_, address) = proven(&sessions, &id).await;
+        assert_eq!(address.as_deref(), Some("login@komrade/one"));
+        let ended = sessions.end(AskedBy::Me, ending(id, None)).await;
+        assert!(ended.is_ok(), "{ended:?}");
+        assert!(
+            !pty.alive()
+                .unwrap()
+                .iter()
+                .any(|it| it.name == "komrade/one/login".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rename_that_tmux_did_not_answer_is_not_known_and_can_be_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let start = api::StartSession {
+            directory: dir.path().join("one"),
+            place: None,
+            name: Some(name("claude")),
+            prompt: None,
+            command: None,
+        };
+        let id = sessions.start(AskedBy::Me, start).await.unwrap().id;
+        let login = || api::RenameSession {
+            id: id.clone(),
+            name: name("login"),
+        };
+        let pty = sessions.client.pty().unwrap();
+        pty.next_rename_is_not_known("tmux hangs");
+
+        let limit = std::time::Duration::from_secs(10);
+        let renames = async {
+            (
+                sessions.rename(login()).await,
+                sessions.rename(login()).await,
+            )
+        };
+        let renames = tokio::time::timeout(limit, renames).await;
+        let (first, again) = renames.expect("a rename is answered in time");
+
+        let reason = "tmux hangs".to_owned();
+        assert_eq!(first, Err(api::RenameSessionError::NotKnown { reason }));
+        assert_eq!(again.unwrap().name, "login");
     }
 
     #[tokio::test]

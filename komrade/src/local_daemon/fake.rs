@@ -17,11 +17,11 @@ use komrade_review_api::{
 };
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
-    RenameSession, ReportAgent, Reported, Screen, Session, SessionId, SessionList,
-    SessionListChange, SessionRole, SessionToken, Sessions, SessionsOperation, SetMainSession,
-    StartSession, StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartTerminal,
-    StartedTerminal, TakeAgentStart, TakeAgentStartError, TakeSessionToken, TerminalOf,
-    TerminalOutcome, TerminalState, Timestamp, WhoAmI, WorkToLose,
+    RenameSession, RenameSessionError, ReportAgent, Reported, Screen, Session, SessionId,
+    SessionList, SessionListChange, SessionRole, SessionToken, Sessions, SessionsOperation,
+    SetMainSession, StartSession, StartSessionError, StartSessionInWorktree, StartSessionWithAgent,
+    StartTerminal, StartedTerminal, TakeAgentStart, TakeAgentStartError, TakeSessionToken,
+    TerminalOf, TerminalOutcome, TerminalState, Timestamp, WhoAmI, WorkToLose,
 };
 use komrade_start_api::{
     Start, StartOperation, StartWithSessionError, StartWorkspaceWithSession, StartedWithSession,
@@ -111,6 +111,8 @@ pub struct Answers {
     pub session: Session,
     /// The sessions next to that one.
     pub others: Vec<Session>,
+    /// Why no session is renamed. None when each one is.
+    pub not_renamed: Option<RenameSessionError>,
     /// None when the daemon does not say its projects.
     pub fleet: Option<Directory>,
     pub tree: Tree,
@@ -169,6 +171,7 @@ impl Default for Answers {
         Self {
             session: session_in(Place::Free),
             others: Vec::new(),
+            not_renamed: None,
             fleet: Some(empty_fleet()),
             tree: Tree::default(),
             reads_for: 0,
@@ -296,10 +299,12 @@ impl FeatureServer for FakeSessions {
             SessionsOperation::RenameSession(rename) => {
                 self.0
                     .ask(format!("rename `{}` to `{}`", rename.id, rename.name));
-                Reply::of::<RenameSession>(Ok(Session {
+                let renamed = Session {
                     name: rename.name.to_string(),
                     ..of(&rename.id)
-                }))
+                };
+                let refused = self.0.answers.not_renamed.clone();
+                Reply::of::<RenameSession>(refused.map_or(Ok(renamed), Err))
             }
             SessionsOperation::SetMainSession(set) => {
                 self.0.ask(format!("name `{}` the main session", set.id));

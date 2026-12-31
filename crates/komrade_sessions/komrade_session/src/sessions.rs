@@ -563,6 +563,12 @@ pub enum RenameSessionError {
         terminal: TerminalName,
         reason: String,
     },
+    /// It may have its new name. The session keeps the old one, and still has its terminal: it can be renamed again.
+    #[error("whether the terminal `{terminal}` was renamed is not known: {reason}")]
+    RenameUnclear {
+        terminal: TerminalName,
+        reason: String,
+    },
     #[error("the session `{id}` could not be kept under its new name: {reason}")]
     NotSaved { id: SessionId, reason: String },
 }
@@ -849,7 +855,14 @@ impl Sessions {
                 self.carried(ticket, Done::Shown, result.map_err(|e| e.to_string()))
             }
             Input::Renamed { ticket, result } => {
-                self.carried(ticket, Done::Renamed, result.map_err(|e| e.reason))
+                let result = result.map_err(|error| match error {
+                    RenameTerminalError::NotRenamed { reason, .. } => NotCarried::failed(reason),
+                    RenameTerminalError::Unclear { reason, .. } => NotCarried {
+                        how: HowFar::Unclear,
+                        reason,
+                    },
+                });
+                self.went(ticket, Done::Renamed, result)
             }
             Input::Ended { ticket, result } => {
                 self.carried(ticket, Done::Ended, result.map_err(|e| e.reason))
@@ -1965,7 +1978,7 @@ struct NotCarried {
 enum HowFar {
     /// It is not done.
     Failed,
-    /// It may be done. Only the start of a terminal says so.
+    /// It may be done. Only the start and the renaming of a terminal say so.
     Unclear,
 }
 
@@ -2228,12 +2241,12 @@ impl About {
                 })))]
             }
             (About::Rename { from, .. }, _) => {
-                vec![answer(Answer::Renamed(Err(
-                    RenameSessionError::TerminalNotRenamed {
-                        terminal: from,
-                        reason,
-                    },
-                )))]
+                let terminal = from;
+                let error = match how {
+                    HowFar::Failed => RenameSessionError::TerminalNotRenamed { terminal, reason },
+                    HowFar::Unclear => RenameSessionError::RenameUnclear { terminal, reason },
+                };
+                vec![answer(Answer::Renamed(Err(error)))]
             }
             // Its terminal keeps the new name, which the record does not have: it is listed as one started by hand.
             (About::RenameUndone { id, reason }, _) => {

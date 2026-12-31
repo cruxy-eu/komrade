@@ -233,9 +233,7 @@ impl GitHubClient {
             .await
             .map_err(|error| {
                 let says = match error.kind() {
-                    std::io::ErrorKind::NotFound => AskError::Unreachable {
-                        reason: "`gh` was not found on the `PATH` of the daemon".into(),
-                    },
+                    std::io::ErrorKind::NotFound => AskError::NoGh,
                     _ => AskError::NotSignedIn,
                 };
                 Exn::new(error).raise(says)
@@ -399,7 +397,9 @@ impl GitHubMerges for GitHubClient {
         let response = answered.map_err(|error| MergeError::NotKnown {
             reason: match &*error {
                 AskError::Unreachable { reason } => reason.clone(),
-                error @ (AskError::NotSignedIn | AskError::AskedToWait { .. }) => error.to_string(),
+                error @ (AskError::NotSignedIn | AskError::NoGh | AskError::AskedToWait { .. }) => {
+                    error.to_string()
+                }
             },
         })?;
         let merged = response.merged(chrono::Utc::now(), self.config.wait_when_unsaid);
@@ -1106,11 +1106,8 @@ mod tests {
         let (mut client, github) = GitHub::serve(Some(one_point()), json!([])).await;
         *client.token.lock().await = None;
 
-        let missing = AskError::Unreachable {
-            reason: "`gh` was not found on the `PATH` of the daemon".into(),
-        };
         for (gh, says, why) in [
-            ("/nowhere/gh", missing, "No such file"),
+            ("/nowhere/gh", AskError::NoGh, "No such file"),
             ("false", AskError::NotSignedIn, "exit status: 1"),
         ] {
             client.gh = gh;

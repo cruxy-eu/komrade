@@ -35,7 +35,7 @@ pub use komrade_review_api::{
     FailedChecks, FetchFailure, FileAtHead, FileMarks, FileSince, FileStatus, FileText,
     FilesAtHead, FilesMarked, FinishReview, FinishedReview, ForgeError, ForgeVerdict, Given, Group,
     Happened, HeadAt, HeadChecks, Heads, HeadsNow, Inbox, InboxChange, InboxName, ItemText,
-    LastSaid, LastVerdict, LineRange, LongText, MarkError, MarkMoves, MarkRead, MarkSeen,
+    LastSaid, LastVerdict, LineRange, LongText, Looked, MarkError, MarkMoves, MarkRead, MarkSeen,
     MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, Merge, MergeError,
     MergeMethod, MergeStands, Mergeable, MergedDetails, NamedThread, OnThePlace, Opened, Place,
     PullRequest, PullRequestContent, Pushed, ReadContent, ReadFile, ReadFileError, ReadItemText,

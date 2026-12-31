@@ -35,6 +35,7 @@ pub(super) enum Outside {
         was_searched: bool,
         /// Whether a search of them ended.
         is_known: bool,
+        found_all: FoundAll,
         /// Whether they are searched for somebody who began to look.
         is_renewed: bool,
         /// Those that a project got around it, which list as in none until that one says what is in it.
@@ -49,16 +50,25 @@ impl Outside {
             search: None,
             was_searched: false,
             is_known: false,
+            found_all: FoundAll::NotYet,
             is_renewed: false,
             held: BTreeSet::new(),
         }
     }
 
-    /// Whether every one that there is may be expected among the [found](Self::found).
+    /// Whether a search of them ended, also when it failed.
     pub(super) fn is_known(&self) -> bool {
         match self {
             Self::NotLookedFor => true,
             Self::LookedFor { is_known, .. } => *is_known,
+        }
+    }
+
+    /// Whether every one that there is may be expected among the [found](Self::found).
+    pub(super) fn found_all(&self) -> FoundAll {
+        match self {
+            Self::NotLookedFor => FoundAll::Once,
+            Self::LookedFor { found_all, .. } => *found_all,
         }
     }
 
@@ -101,6 +111,14 @@ impl Outside {
     }
 }
 
+/// Whether a search found everything that is in a place. What it found stays known when a later one fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FoundAll {
+    /// None did, or each one failed.
+    NotYet,
+    Once,
+}
+
 /// Whether the directory of a project was searched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Searched {
@@ -138,8 +156,21 @@ impl LookedFor {
 }
 
 impl Project {
+    /// Its directory is `searched` now.
+    pub(super) fn take_searched(&mut self, searched: Searched) {
+        match &searched {
+            Searched::NotYet => self.found_all = FoundAll::NotYet,
+            Searched::Whole => self.found_all = FoundAll::Once,
+            Searched::Empty | Searched::Emptied | Searched::Unreadable { .. } => {}
+        }
+        self.searched = searched;
+    }
+
     /// Whether something is, or was, in its directory on `this_machine`, as far as is known: `found` is what the last
     /// search that saw something there found. What komrade removed itself does not count.
+    ///
+    /// A retired name alone counts. A clone that is no workspace is in no record, so after a restart a project whose
+    /// workspaces all ended, and whose disk with such clones is away, looks just like one that I emptied by hand.
     pub(super) fn had_something(&self, this_machine: &MachineName, found: &FoundCheckouts) -> bool {
         let Kept::Loaded {
             workspaces,
@@ -278,6 +309,7 @@ impl Workspaces {
             found,
             search,
             is_known,
+            found_all,
             is_renewed,
             ..
         } = &mut self.outside
@@ -292,6 +324,7 @@ impl Workspaces {
         // What could not be looked for stays as it was known.
         if let Ok(now) = now {
             *found = now;
+            *found_all = FoundAll::Once;
         }
         let searched = self.searched();
         let is_searched = |path: &Path| searched.iter().any(|it| path.starts_with(it));
@@ -315,11 +348,11 @@ impl Workspaces {
                 continue;
             }
             let had_something = project.had_something(&self.this_machine, &self.found);
-            project.searched = if had_something {
+            project.take_searched(if had_something {
                 Searched::Emptied
             } else {
                 Searched::Whole
-            };
+            });
         }
     }
 
@@ -341,7 +374,7 @@ impl Workspaces {
             if !own.starts_with(directory) {
                 continue;
             }
-            project.searched = match self.found.unreadable_at(own) {
+            let searched = match self.found.unreadable_at(own) {
                 Some((path, reason)) => Searched::Unreadable {
                     path: path.into(),
                     reason: reason.into(),
@@ -352,6 +385,7 @@ impl Workspaces {
                     Searched::Whole
                 }
             };
+            project.take_searched(searched);
         }
         self.settle_empty();
         let (there, waits): (Vec<_>, Vec<_>) = mem::take(&mut self.looked_for)

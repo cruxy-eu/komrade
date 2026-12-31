@@ -100,6 +100,8 @@ struct Inner {
     not_typed: Option<String>,
     /// Why it is not known whether anything was typed in a session, when it is not.
     typing_not_known: Option<String>,
+    /// Why it is not known whether a session was renamed, when it is not.
+    rename_not_known: Option<String>,
     /// How often a shell is still starting when something is to be typed in it.
     not_ready: usize,
     /// The streams that were opened, by the number of each.
@@ -205,6 +207,11 @@ impl MockPtyBackend {
     /// Have nobody know whether something was typed in any session, because of `reason`.
     pub fn typing_is_not_known(&self, reason: &str) {
         self.inner.lock().unwrap().typing_not_known = Some(reason.to_owned());
+    }
+
+    /// Have the next session be renamed without anybody knowing it, because of `reason`.
+    pub fn next_rename_is_not_known(&self, reason: &str) {
+        self.inner.lock().unwrap().rename_not_known = Some(reason.to_owned());
     }
 
     /// Have the shell of a session not read yet, the next `times` that something is to be typed in it.
@@ -616,7 +623,13 @@ impl Pty for MockPty {
         for stream in inner.streams.iter_mut().filter(|s| s.of == self.name) {
             stream.of = to.clone();
         }
-        Ok(())
+        match inner.rename_not_known.take() {
+            Some(reason) => bail!(RenameError::NotKnown {
+                to: to.clone(),
+                reason
+            }),
+            None => Ok(()),
+        }
     }
 
     fn is_alive(&self) -> Result<bool, AliveError> {

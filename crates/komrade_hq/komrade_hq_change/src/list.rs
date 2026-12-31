@@ -390,8 +390,11 @@ pub(crate) fn rows(changes: &[OnChange<'_>], sessions: &[SessionName], fold: Fol
     if !resolved.is_empty() {
         let count = resolved.len();
         rows.push(ListRow::Resolved { count, fold });
-        if fold == Fold::Expanded {
-            rows.extend(resolved.into_iter().map(|it| ListRow::Stamp(Box::new(it))));
+        match fold {
+            Fold::Expanded => {
+                rows.extend(resolved.into_iter().map(|it| ListRow::Stamp(Box::new(it))));
+            }
+            Fold::Collapsed => {}
         }
     }
     rows

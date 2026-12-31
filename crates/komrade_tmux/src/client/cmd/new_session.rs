@@ -111,15 +111,9 @@ impl<B: Backend> Cmd for NewSession<'_, B> {
     type Output = NewSessionOutput;
     const WAITS_FOR: WaitsFor = WaitsFor::TmuxThatStarts;
 
-    fn handle(mut process: CmdProcess) -> Result<NewSessionOutput, TmuxError> {
-        let mut printed = String::new();
-        let read = process.stdout.read_to_string(&mut printed);
-        read.map_err(|error| not_read(error.to_string()))?;
-        succeeded(process)?;
-        let line = printed.lines().next().map(str::trim);
-        Ok(NewSessionOutput {
-            line: line.filter(|line| !line.is_empty()).map(str::to_string),
-        })
+    fn handle(process: CmdProcess) -> Result<NewSessionOutput, TmuxError> {
+        let line = printed_line(process)?;
+        Ok(NewSessionOutput { line })
     }
 }
 

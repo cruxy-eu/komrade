@@ -1,5 +1,6 @@
 //! A source that review learns of changes from, as whoever shows it lists it, and how current it is.
 
+use crate::checkout::Looked;
 use crate::contracts::FeedError;
 use crate::vocabulary::{SourceId, Timestamp};
 
@@ -18,8 +19,8 @@ pub struct Source {
 /// What a source knows of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
-    /// It states the branches that checkouts have.
-    Checkouts,
+    /// It states the branches that checkouts have. While it did not look everywhere, one that is missing may be there.
+    Checkouts { looked: Looked },
     /// It delivers the pull requests of a host.
     Forge,
 }

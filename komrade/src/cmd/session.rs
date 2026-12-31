@@ -14,8 +14,8 @@ use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_session::Seat;
 use komrade_sessions_client::{
-    EndSession, ReadTerminal, ReadTerminalError, RenameSession, SessionName, SetMainSession,
-    TerminalName,
+    EndSession, ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, SessionName,
+    SetMainSession, TerminalName,
 };
 
 use crate::caller::Caller;
@@ -178,7 +178,14 @@ async fn rename(
             address(&renamed),
             renamed.terminal
         ),
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+        Err(RenameSessionError::NotKnown { reason }) => bail!(CmdError::failed(format!(
+            "Whether the session was renamed is not known: {reason}. You can safely rename it again."
+        ))),
+        Err(
+            refused @ (RenameSessionError::UnknownSession
+            | RenameSessionError::NameTaken { .. }
+            | RenameSessionError::NotRenamed { .. }),
+        ) => bail!(CmdError::failed(refused.to_string())),
     }
     Ok(())
 }
@@ -428,6 +435,37 @@ mod tests {
         assert!(before.is_empty(), "{before:?}");
         assert!(question.borrow().contains("login@kp/login"), "{question:?}");
         assert_eq!(daemon.asked().len(), 1, "{:?}", daemon.asked());
+    }
+
+    #[tokio::test]
+    async fn a_rename_that_is_not_known_says_that_it_can_be_tried_again() {
+        let reason = || "tmux hangs".to_owned();
+        let not_known = RenameSessionError::NotKnown { reason: reason() };
+        let not_renamed = RenameSessionError::NotRenamed { reason: reason() };
+        for (refused, says) in [
+            (
+                not_known,
+                "Whether the session was renamed is not known: tmux hangs. You can safely rename it again.",
+            ),
+            (not_renamed, "the session was not renamed: tmux hangs"),
+        ] {
+            let daemon = FakeDaemon::with(Answers {
+                not_renamed: Some(refused),
+                ..Answers::default()
+            });
+
+            let name = "claude".parse().unwrap();
+            let done = soon(rename(
+                &daemon.plane,
+                "a1b2c3d4",
+                name,
+                Path::new("/"),
+                None,
+            ))
+            .await;
+
+            assert_eq!(done.unwrap_err().to_string(), says);
+        }
     }
 
     #[tokio::test]

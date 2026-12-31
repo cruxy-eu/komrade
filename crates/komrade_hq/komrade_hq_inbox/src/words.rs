@@ -46,6 +46,10 @@ pub fn source(source: &Source, now: Timestamp, zone: Zone) -> String {
                     format!("{title} · not signed in since {since}: `gh auth login` does it")
                 }
                 ForgeError::NotSignedIn => format!("{title} · not signed in since {since}"),
+                ForgeError::ProgramMissing { program } => format!(
+                    "{title} · the daemon has not found `{program}` on its `PATH` since {since}: install it, and sign in \
+                     with it"
+                ),
                 ForgeError::SwitchedOff => format!("{title} · switched off, as of {since}"),
                 ForgeError::AskedToWait { until } => {
                     format!("{title} · asked to wait until {}", at(until))
@@ -296,18 +300,20 @@ pub(crate) fn asks(workspace: &WorkspaceAddress, stage: &Stage, end: WorkspaceEn
 pub(crate) fn becomes(stage: &Stage, end: WorkspaceEnd, sessions: SessionsAreSaid) -> Vec<String> {
     let mut says = match (stage, end) {
         (Stage::Runs, _) => return vec!["It goes on when you close this.".to_owned()],
-        (Stage::Holds(holding), _) if holding.because() == Because::ItChanged => vec![
-            "Something changed since you agreed, so it did not end. Its sessions and some of its worktrees may be \
-             gone already.",
-            "What you did not agree to is marked as new, and all of this would go with it.",
-        ],
-        (Stage::Holds(holding), _) if holding.because() == Because::MoreCame => vec![
-            "More came since you agreed, so it did not end. What is new is marked, and all of this would go with it.",
-        ],
-        (Stage::Holds(holding), _) if holding.loses_work() => {
-            vec!["It did not end yet. This would go with it."]
-        }
-        (Stage::Holds(_), _) => vec!["It did not end yet."],
+        (Stage::Holds(holding), _) => match holding.because() {
+            Because::ItChanged => vec![
+                "Something changed since you agreed, so it did not end. Its sessions and some of its worktrees may be \
+                 gone already.",
+                "What you did not agree to is marked as new, and all of this would go with it.",
+            ],
+            Because::MoreCame => vec![
+                "More came since you agreed, so it did not end. What is new is marked, and all of this would go with it.",
+            ],
+            Because::ItHolds if holding.loses_work() => {
+                vec!["It did not end yet. This would go with it."]
+            }
+            Because::ItHolds => vec!["It did not end yet."],
+        },
         (Stage::Asks, WorkspaceEnd::Archive) => vec![
             "Its worktrees go, with the files that git ignores. Its branches stay, and komrade keeps its record.",
             "When work would be lost, or an agent works, you are asked about that before anything goes.",
@@ -400,25 +406,23 @@ pub(crate) fn answer(answer: Answer, stage: &Stage, end: WorkspaceEnd, holds: us
 
 /// At how many paths of `holds` something would be lost.
 pub(crate) fn lost(holds: &[Held]) -> usize {
-    holds.iter().filter(|it| it.goes == Goes::Lost).count()
-}
-
-/// Whether anything but the work of agents would be lost with `to_give_up`. What is only forgotten is not.
-pub(crate) fn loses_work(to_give_up: &ToGiveUp) -> bool {
-    lost(&held(to_give_up, Came::Before)) > 0
+    holds.iter().filter(|it| it.goes.is_lost()).count()
 }
 
 /// What the question says over `holds`: how many there are, and how many of them are new.
 pub(crate) fn loses(holds: &[Held]) -> Option<String> {
     let paths = count(holds.len(), "path", "paths");
-    let new = holds.iter().filter(|it| it.came == Came::Since).count();
-    let is_any = |goes| holds.iter().any(|it| it.goes == goes);
+    let new = holds.iter().filter(|it| it.came.is_new()).count();
+    let (mut lost, mut stays, mut forgotten) = (false, false, false);
+    for it in holds {
+        match it.goes {
+            Goes::Lost => lost = true,
+            Goes::Stays => stays = true,
+            Goes::Forgotten => forgotten = true,
+        }
+    }
     // What stays is forgotten too.
-    let what = match (
-        is_any(Goes::Lost),
-        is_any(Goes::Stays),
-        is_any(Goes::Forgotten),
-    ) {
+    let what = match (lost, stays, forgotten) {
         (true, false, false) => "What would be lost",
         (true, true, false) => "What would be lost, and what stays",
         (true, _, true) => "What would be lost, and what Komrade forgets",
@@ -557,7 +561,7 @@ pub(crate) fn holds_back(
     to_give_up: &ToGiveUp,
     unfinished: Option<WorkspaceEnd>,
 ) -> Toast {
-    let holds = match (loses_work(to_give_up), to_give_up.working.is_empty()) {
+    let holds = match (to_give_up.loses_work(), to_give_up.working.is_empty()) {
         (true, true) => "It holds work that would be lost",
         (true, false) => "It holds work that would be lost, and an agent works in it",
         (false, false) => "An agent works in it",
@@ -731,7 +735,7 @@ pub fn left_out(left_out: LeftOut) -> String {
 
 #[cfg(test)]
 mod tests {
-    use komrade_review_api::SourceKind;
+    use komrade_review_api::{Looked, SourceKind};
 
     use super::*;
 
@@ -756,7 +760,9 @@ mod tests {
         Source {
             id: "sessions".to_owned(),
             title: "Sessions".to_owned(),
-            kind: SourceKind::Rows,
+            kind: SourceKind::Rows {
+                looked: Looked::Everywhere,
+            },
             status,
         }
     }
@@ -837,6 +843,15 @@ mod tests {
                 },
             }),
             "A forge · unreachable since 09:00: timed out"
+        );
+        assert_eq!(
+            line(SourceStatus::Old {
+                since: nine,
+                error: ForgeError::ProgramMissing {
+                    program: "gh".to_owned(),
+                },
+            }),
+            "A forge · the daemon has not found `gh` on its `PATH` since 09:00: install it, and sign in with it"
         );
         assert_eq!(
             line(SourceStatus::Old {

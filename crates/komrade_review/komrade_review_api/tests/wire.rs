@@ -13,8 +13,8 @@ use komrade_review_api::{
     Changed, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
     CheckoutAt, Checks, ChecksAtMerge, Concern, CountedInbox, DeleteComment, DraftError,
     EndSending, FailedChecks, FileAtHead, FileText, FinishReview, FinishedReview, ForgeError,
-    Group, Inbox, InboxChange, InboxName, ItemText, LastVerdict, MarkError, MarkMoves, MarkRead,
-    MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, Merge,
+    Group, Inbox, InboxChange, InboxName, ItemText, LastVerdict, Looked, MarkError, MarkMoves,
+    MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, Merge,
     MergeError, MergeMethod, MergeStands, Mergeable, MergedDetails, PullRequest, ReadFile,
     ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread,
     ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewAsText,
@@ -101,7 +101,9 @@ fn sources() -> Vec<Source> {
         Source {
             id: "sessions".into(),
             title: "Sessions".into(),
-            kind: SourceKind::Rows,
+            kind: SourceKind::Rows {
+                looked: Looked::Everywhere,
+            },
             status: SourceStatus::Current { at: nine_o_clock() },
         },
         Source {
@@ -119,6 +121,7 @@ fn sources_json() -> Value {
             "id": "sessions",
             "title": "Sessions",
             "kind": "rows",
+            "looked": "everywhere",
             "status": { "status": "current", "at": NINE_O_CLOCK },
         },
         {
@@ -128,6 +131,26 @@ fn sources_json() -> Value {
             "status": { "status": "waiting" },
         },
     ])
+}
+
+#[test]
+fn a_source_of_rows_says_that_it_did_not_look_everywhere_yet() {
+    let source = Source {
+        kind: SourceKind::Rows {
+            looked: Looked::NotEverywhere,
+        },
+        ..sources().remove(0)
+    };
+    assert_eq!(
+        round_trip(&source),
+        json!({
+            "id": "sessions",
+            "title": "Sessions",
+            "kind": "rows",
+            "looked": "not-everywhere",
+            "status": { "status": "current", "at": NINE_O_CLOCK },
+        })
+    );
 }
 
 #[test]
@@ -1338,6 +1361,9 @@ fn a_check_names_its_branches_and_answers_how_the_pull_request_of_each_stands() 
     let no_answer = ForgeError::Unreachable {
         reason: "timed out".into(),
     };
+    let no_program = ForgeError::ProgramMissing {
+        program: "gh".into(),
+    };
     for (pull_request, json) in [
         (
             CheckedPullRequest::Merged { number: 7 },
@@ -1357,6 +1383,13 @@ fn a_check_names_its_branches_and_answers_how_the_pull_request_of_each_stands() 
             json!({
                 "state": "not-answered",
                 "error": { "error": "unreachable", "reason": "timed out" },
+            }),
+        ),
+        (
+            CheckedPullRequest::NotAnswered { error: no_program },
+            json!({
+                "state": "not-answered",
+                "error": { "error": "program-missing", "program": "gh" },
             }),
         ),
         (CheckedPullRequest::NoForge, json!({ "state": "no-forge" })),

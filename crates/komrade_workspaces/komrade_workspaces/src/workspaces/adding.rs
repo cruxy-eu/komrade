@@ -403,7 +403,11 @@ impl Workspaces {
             AddRepositoryError::NotMade {
                 workspace: workspace.into_parts().address,
                 repository: Box::new(repository),
-                error: Box::new(WorktreesNotMade { error, left }),
+                error: Box::new(WorktreesNotMade {
+                    error,
+                    left,
+                    directory: None,
+                }),
             }
         };
         not_added(id, error)
@@ -503,9 +507,11 @@ fn of_adding(
     match error {
         StartWorkspaceError::PathTaken { path } => AddRepositoryError::PathTaken { path },
         StartWorkspaceError::NotKept { error } => AddRepositoryError::NotKept { repository, error },
-        StartWorkspaceError::TakenBack { error } => {
-            AddRepositoryError::TakenBack { repository, error }
-        }
+        // The directory of the workspace was not to go.
+        StartWorkspaceError::TakenBack {
+            error,
+            directory: _,
+        } => AddRepositoryError::TakenBack { repository, error },
         StartWorkspaceError::NotMade { error, .. } => AddRepositoryError::NotMade {
             workspace,
             repository,

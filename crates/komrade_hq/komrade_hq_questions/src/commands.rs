@@ -2,7 +2,6 @@
 
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Symbol, command_for, offered};
 
-use crate::question;
 use crate::state::{Another, Filter, QuestionsCommand, QuestionsState, RowView, Shown};
 use crate::writing::Saying;
 
@@ -31,8 +30,10 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::ToggleBriefing,
-        |it: &QuestionsState| {
-            it.shown() == Shown::Briefing || it.view().filter == Filter::Open && has_rows(it)
+        |it: &QuestionsState| match (it.shown(), it.view().filter) {
+            (Shown::Briefing, _) => true,
+            (Shown::List | Shown::BehindAnotherPlace | Shown::Away, Filter::Open) => has_rows(it),
+            (Shown::List | Shown::BehindAnotherPlace | Shown::Away, Filter::Decided) => false,
         },
     )
     .with_keys("B", &["b"]),
@@ -49,7 +50,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::Say(Saying::YouDecide),
-        |it: &QuestionsState| has_one_part(it) && !is_final(it),
+        |it: &QuestionsState| can_say(it, Saying::YouDecide),
     )
     .with_keys("D", &["d"]),
     Named::new(
@@ -57,7 +58,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::Say(Saying::Explain),
-        has_one_part,
+        |it: &QuestionsState| can_say(it, Saying::Explain),
     )
     .with_keys("P", &["p"]),
     Named::new(
@@ -73,7 +74,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::Say(Saying::NoneOfThese),
-        has_one_part,
+        |it: &QuestionsState| can_say(it, Saying::NoneOfThese),
     )
     .with_keys("0", &["0"]),
     Named::new(
@@ -114,14 +115,9 @@ fn takes_an_answer(state: &QuestionsState) -> bool {
     state.shows_the_question() && state.selected().is_some_and(RowView::takes_an_answer)
 }
 
-fn has_one_part(state: &QuestionsState) -> bool {
+fn can_say(state: &QuestionsState, saying: Saying) -> bool {
     let selected = state.selected().filter(|_| takes_an_answer(state));
-    selected.is_some_and(|it| it.question.parts().len() == 1)
-}
-
-fn is_final(state: &QuestionsState) -> bool {
-    let selected = state.selected();
-    selected.is_some_and(|it| it.question.kind() == question::Kind::Final)
+    selected.is_some_and(|it| it.question.takes(saying))
 }
 
 /// The number that `key` answers with.

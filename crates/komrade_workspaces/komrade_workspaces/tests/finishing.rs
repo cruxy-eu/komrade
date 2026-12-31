@@ -2075,6 +2075,7 @@ fn what_was_cut_off_is_listed_once_its_directory_was_searched_and_until_it_was_t
     let error = WorktreesNotMade {
         error,
         left: vec![],
+        directory: None,
     };
     let made = Err(error.clone());
     let failed = hears(&mut hub, Input::WorktreesMade { id: ID, made });
@@ -2102,7 +2103,11 @@ fn hub_that_did_not_finish(error: MakeWorktreeError) -> Workspaces {
     finish(&mut hub, "kp/fix-links");
     hears(&mut hub, taken(&["main"], &["main"]));
     let left = vec![];
-    let made = Err(WorktreesNotMade { error, left });
+    let made = Err(WorktreesNotMade {
+        error,
+        left,
+        directory: None,
+    });
     hears(&mut hub, Input::WorktreesMade { id: ID, made });
     hub
 }

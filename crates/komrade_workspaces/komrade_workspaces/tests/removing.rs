@@ -11,9 +11,9 @@ use komrade_workspaces::{
     FoundCheckouts, FoundWorktree, HeadAt, HeldBack, HubProject, IfWorkIsLost, InConfiguredProject,
     Input, KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output, OutsideWorktree,
     Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
-    Removed, Request, RequestId, TreeSearch, UnreadableWorkspace, WhatToRemove, WorkAt, WorkToLose,
-    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToRemove,
+    Removed, Request, RequestId, TreeKnown, TreeSearch, UnreadableWorkspace, WhatToRemove, WorkAt,
+    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 use komrade_workspaces_conformance::a_workspace;
 
@@ -1418,6 +1418,30 @@ fn a_tree_says_that_it_is_not_whole_until_the_first_search_of_everything_ended()
     assert_eq!(hub.tree().search, TreeSearch::Done);
     hears(&mut hub, stated_with_notes());
     assert_eq!(hub.tree().search, TreeSearch::First, "nobody saw `notes`");
+}
+
+#[test]
+fn what_is_in_no_project_is_not_known_until_a_search_of_it_did_not_fail() {
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default()).looking_outside();
+    let searched = |hub: &mut Workspaces, found| {
+        hears(hub, Input::OutsideDue);
+        hears(hub, Input::OutsideFound { found });
+        let tree = hub.tree();
+        (tree.search, tree.known)
+    };
+    let failed = || {
+        Err(FindOutsideError {
+            reason: "the sessions could not be listed".into(),
+        })
+    };
+
+    let first = searched(&mut hub, failed());
+    let second = searched(&mut hub, Ok(vec![outside()]));
+    let third = searched(&mut hub, failed());
+
+    assert_eq!(first, (TreeSearch::Done, TreeKnown::NotAll));
+    assert_eq!(second, (TreeSearch::Done, TreeKnown::All));
+    assert_eq!(third, (TreeSearch::Done, TreeKnown::All), "as known");
 }
 
 #[test]
