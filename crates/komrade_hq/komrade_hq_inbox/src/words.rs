@@ -199,18 +199,35 @@ pub(crate) fn not_adopted_because(about: ToastSubject, worktree: &str, reason: &
     }
 }
 
-/// What is said when `repository` was not added to `workspace`, for this `reason`.
-pub(crate) fn not_added_because(
+/// What is said when nobody knows whether `worktree` was adopted, for this `reason`.
+pub(crate) fn may_be_adopted(about: ToastSubject, worktree: &str, reason: &str) -> Toast {
+    Toast {
+        title: format!("It is not known whether {worktree} was adopted"),
+        ..not_adopted_because(about, worktree, reason)
+    }
+}
+
+/// What is said when `repository` was not added to `workspace`, or when nobody knows whether it was.
+pub(crate) fn was_not_added(
     about: ToastSubject,
     repository: &str,
-    workspace: &str,
-    reason: &str,
+    workspace: &WorkspaceAddress,
+    failure: Failure,
 ) -> Toast {
+    let (title, reason) = match failure {
+        Failure::NotDone { reason } => {
+            (format!("{repository} was not added to {workspace}"), reason)
+        }
+        Failure::NotKnown { reason } => (
+            format!("It is not known whether {repository} was added to {workspace}"),
+            reason,
+        ),
+    };
     Toast {
         about,
         tone: ToastTone::Failed,
-        title: format!("{repository} was not added to {workspace}"),
-        reason: reason.to_owned(),
+        title,
+        reason,
         button: None,
     }
 }

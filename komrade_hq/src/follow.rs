@@ -812,8 +812,9 @@ async fn serve(
                     let outcome = match workspaces.adopt_worktree(adopt).await {
                         Ok(Ok(_)) => AdoptionOutcome::Adopted,
                         Ok(Err(refused)) => adoption_outcome(&refused),
-                        Err(error) => AdoptionOutcome::Refused {
-                            reason: not_answered(&error, &socket, "adopt a worktree"),
+                        Err(error) => match failure(&error, &socket, "adopt a worktree") {
+                            Failure::NotDone { reason } => AdoptionOutcome::Refused { reason },
+                            Failure::NotKnown { reason } => AdoptionOutcome::NotKnown { reason },
                         },
                     };
                     if outcome != AdoptionOutcome::Adopted {
@@ -836,18 +837,19 @@ async fn serve(
                         workspace: workspace.clone(),
                         repository: repository.clone(),
                     };
-                    let refusal = match workspaces.add_repository(add).await {
-                        Ok(Ok(_)) => None,
-                        Ok(Err(refused)) => Some(refused.to_string()),
-                        Err(error) => Some(not_answered(&error, &socket, "add a repository")),
+                    let outcome = match workspaces.add_repository(add).await {
+                        Ok(Ok(_)) => AdditionOutcome::Added,
+                        Ok(Err(refused)) => AdditionOutcome::Refused {
+                            reason: refused.to_string(),
+                        },
+                        Err(error) => match failure(&error, &socket, "add a repository") {
+                            Failure::NotDone { reason } => AdditionOutcome::Refused { reason },
+                            Failure::NotKnown { reason } => AdditionOutcome::NotKnown { reason },
+                        },
                     };
-                    if let Some(reason) = &refusal {
-                        tracing::warn!(%workspace, %repository, "adding a repository: {reason}");
+                    if outcome != AdditionOutcome::Added {
+                        tracing::warn!(%workspace, %repository, "adding a repository: {outcome:?}");
                     }
-                    let outcome = match refusal {
-                        None => AdditionOutcome::Added,
-                        Some(reason) => AdditionOutcome::Refused { reason },
-                    };
                     let addition = Input::Addition {
                         workspace,
                         repository,

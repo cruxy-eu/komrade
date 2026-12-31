@@ -69,11 +69,11 @@ use komrade_walkie_talkie_client::{
 };
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
-    CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FileListChange, FilesIn, ForgeItem,
-    IssueState, ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId, PaneTab,
-    PaneTree, Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
-    StartWorkspaceError, Tree, TreeChange, Workspace, WorkspaceLayout, WorkspaceLayouts,
-    Workspaces, WorkspacesOperation, WorktreeFiles,
+    CloseTab, Consent, EndWorkspaceError, EveryWorkspace, FileList, FileListChange, FilesIn,
+    ForgeItem, IssueState, ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId,
+    PaneTab, PaneTree, Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace,
+    StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace, WorkspaceLayout,
+    WorkspaceLayouts, Workspaces, WorkspacesOperation, WorktreeFiles,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -1890,6 +1890,76 @@ async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_se
             "the daemon proposes the name"
         );
     }
+}
+
+/// Workspaces whose answers the app cannot read, so it does not know what came of what it asked.
+struct Unreadable {
+    changes: Publisher<TreeChange>,
+}
+
+impl FeatureServer for Unreadable {
+    type Feature = Workspaces;
+
+    async fn carry_out(&self, _: Actor, _: WorkspacesOperation) -> Reply {
+        let remove = RemoveWorkspace {
+            workspace: "platform/login".parse().unwrap(),
+            consent: Consent::default(),
+            caller: None,
+        };
+        Reply::of::<RemoveWorkspace>(Err(is_clone(&remove)))
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<Tree> {
+        panic!("the app follows no workspaces: the inbox brings what it shows");
+    }
+
+    fn publisher(&self) -> &Publisher<TreeChange> {
+        &self.changes
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+fn plane_that_nobody_can_read() -> ControlPlane {
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let changes = Publisher::new();
+    plane.mount(Unreadable { changes }).unwrap();
+    plane
+}
+
+#[tokio::test]
+async fn when_the_answer_is_lost_nobody_knows_whether_a_worktree_was_adopted() {
+    let adopting = said_of_an_adoption(plane_that_nobody_can_read()).await;
+    assert_eq!(
+        adopting.title,
+        "It is not known whether fix_retry was adopted"
+    );
+}
+
+#[tokio::test]
+async fn when_the_answer_is_lost_nobody_knows_whether_a_repository_was_added() {
+    let command = InboxCommand::AddRepository {
+        workspace: "platform/login".parse().unwrap(),
+        repository: widgets(),
+    };
+    let login = StatedRow {
+        full_title: Some("platform/login".to_owned()),
+        can_join: vec![widgets()],
+        ..row("login")
+    };
+    let lists_it = |view: &View| view.inbox.groups.iter().any(|it| it.tiles().count() > 0);
+    let adding = said_over(plane_that_nobody_can_read(), login, lists_it, |app| {
+        app.take(Input::Command(Command::Inbox(command)), nine());
+    })
+    .await;
+    assert_eq!(
+        adding.title,
+        "It is not known whether widgets was added to platform/login"
+    );
 }
 
 #[tokio::test]
