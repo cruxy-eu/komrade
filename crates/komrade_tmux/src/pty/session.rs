@@ -530,7 +530,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .kill_window()
             .target(id)
             .execute()
-            .map_err(|_| WindowError::Failed)?;
+            .map_err(not_changed)?;
         Ok(())
     }
 
@@ -540,7 +540,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .rename_window(to)
             .target(id)
             .execute()
-            .map_err(|_| WindowError::Failed)?;
+            .map_err(not_changed)?;
         Ok(())
     }
 }
@@ -1001,6 +1001,36 @@ mod tests {
         // The command was not asked for yet.
         let before_it = run(MockBackend::new().with_no_answer_to(&["set-option"]));
         for said in [refused, before_it] {
+            assert!(matches!(*said, WindowError::Failed), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_window_that_tmux_did_not_answer_for_may_be_closed_or_have_its_new_name() {
+        let listed = "@7\ttesting\t0\t\n";
+        let pty = |tmux: MockBackend| {
+            let ctx = Arc::new(MockContext::new(tmux.with_responses(vec![listed, ""])));
+            TmuxPty::called(PtyName::new("fix-login"), ctx)
+        };
+        let kill = |tmux| pty(tmux).kill_window("testing").unwrap_err();
+        let rename = |tmux| {
+            let renamed = pty(tmux).rename_window("testing", "testing-1");
+            renamed.unwrap_err()
+        };
+
+        for said in [
+            kill(MockBackend::new().with_no_answer_to(&["kill-window"])),
+            kill(MockBackend::new().with_unread_answer_to(&["kill-window"])),
+            rename(MockBackend::new().with_no_answer_to(&["rename-window"])),
+            rename(MockBackend::new().with_unread_answer_to(&["rename-window"])),
+        ] {
+            assert!(matches!(*said, WindowError::NotKnown { .. }), "{said}");
+        }
+        // Which window it is was not read, so nothing was asked of it.
+        for said in [
+            kill(MockBackend::new().with_no_answer_to(&["list-windows"])),
+            rename(MockBackend::new().with_no_answer_to(&["list-windows"])),
+        ] {
             assert!(matches!(*said, WindowError::Failed), "{said}");
         }
     }

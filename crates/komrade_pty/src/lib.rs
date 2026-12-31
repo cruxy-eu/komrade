@@ -97,7 +97,7 @@ pub enum WindowError {
     NotFound(String),
     #[error("window operation failed")]
     Failed,
-    /// A window that was asked for may be open, and its command may run.
+    /// A window that was asked for may be open and run its command, and one that was to go or to be renamed may have been.
     #[error("whether the window operation was done is not known: {reason}")]
     NotKnown { reason: String },
 }
