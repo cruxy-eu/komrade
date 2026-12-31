@@ -201,18 +201,15 @@ async fn what_is_damaged_for_good_is_said_to_be_so() {
         ..note("2", API, "It is 7001")
     };
     let within = mail.send(agent(MAIN), within).await;
-    let reply = mail.reply(agent(API), replying("1", 1, "Thanks.")).await;
 
     assert!(
         matches!(&again, Err(SendError::EarlierDamaged { request, .. }) if *request == request_id("1")),
         "{again:?}"
     );
-    for refused in [within, reply] {
-        assert!(
-            matches!(refused, Err(SendError::NotRead { .. })),
-            "{refused:?}"
-        );
-    }
+    assert!(
+        matches!(within, Err(SendError::NotRead { .. })),
+        "{within:?}"
+    );
     let book = mail.store.book().await.unwrap().unwrap();
     assert_eq!(book.last.get(), 1, "nothing was sent");
 }
@@ -491,6 +488,12 @@ async fn my_mail_is_another_one_only_when_a_request_changed_something_of_it() {
     assert!(has_changed(&mail), "to me");
     mail.send(agent(API), within("3", MAIN)).await.unwrap();
     assert!(has_changed(&mail), "in a safehouse that I am in");
+    let reply = mail.reply(agent(MAIN), replying("4", 3, "I do")).await;
+    reply.unwrap();
+    assert!(has_changed(&mail), "a reply there");
+    let reply = mail.reply(agent(MAIN), replying("5", 1, "Seen")).await;
+    reply.unwrap();
+    assert!(!has_changed(&mail), "a reply between two agents");
     mail.check(Actor::Me, checking("a")).await.unwrap();
     assert!(has_changed(&mail), "I read mine");
     mail.check(Actor::Me, checking("b")).await.unwrap();

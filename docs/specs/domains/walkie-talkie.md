@@ -502,7 +502,9 @@ A message may be damaged where it is kept, or written in a way that this komrade
   A `check` names the first ten and counts the others that it came to, and each stays unread.
   Only [`mark`](#read-and-unread) has one be read.
 - **It holds up none of the messages after it.**
-- **Nothing is sent that would go by it**: a message into its safehouse, or a reply there, is refused.
+- **It keeps nobody from replying**, to another message there or to the damaged one itself: a reply reads no text.
+  Only when it cannot be read who sent or received a message, no reply to it can be sent.
+- **No other message is sent into its safehouse.**
 - **Only who has a message in its safehouse hears of it.**
   Whoever sent or received something there is told that the safehouse holds a damaged message, by its ID.
   To anybody else it is not there, as mail of others never is.
