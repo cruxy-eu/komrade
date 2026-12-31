@@ -58,6 +58,7 @@ fn project() -> HubProject {
 
 fn kp() -> Input {
     Input::ProjectsStated {
+        elsewhere: BTreeMap::new(),
         projects: vec![project()],
     }
 }
@@ -356,8 +357,20 @@ fn the_first_tree_has_every_project_that_the_daemon_starts_with() {
     };
     let projects = vec![project(), docs];
 
-    let outputs = hub().handle(Input::ProjectsStated { projects }, now());
-    let with_none = hub().handle(Input::ProjectsStated { projects: vec![] }, now());
+    let outputs = hub().handle(
+        Input::ProjectsStated {
+            projects,
+            elsewhere: BTreeMap::new(),
+        },
+        now(),
+    );
+    let with_none = hub().handle(
+        Input::ProjectsStated {
+            projects: vec![],
+            elsewhere: BTreeMap::new(),
+        },
+        now(),
+    );
 
     let (tree, _) = stated(&outputs).expect("stated");
     let names: Vec<_> = tree.projects.iter().map(|it| it.name.as_str()).collect();
@@ -802,6 +815,7 @@ fn a_project_inside_another_waits_for_a_search_that_began_after_it_was_declared(
     hub.handle(kp(), now());
 
     let both = Input::ProjectsStated {
+        elsewhere: BTreeMap::new(),
         projects: vec![project(), docs],
     };
     hub.handle(both, now());

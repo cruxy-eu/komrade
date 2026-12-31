@@ -98,7 +98,10 @@ fn stated(named: &[(&str, &str)]) -> Input {
             default_repositories: BTreeSet::new(),
         })
         .collect();
-    Input::ProjectsStated { projects }
+    Input::ProjectsStated {
+        projects,
+        elsewhere: BTreeMap::new(),
+    }
 }
 
 fn loaded(project: &str, kept: KeptWorkspaces) -> Input {

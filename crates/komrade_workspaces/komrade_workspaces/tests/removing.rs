@@ -76,6 +76,7 @@ fn keeps(workspaces: Vec<Workspace>) -> KeptWorkspaces {
 
 fn stated() -> Input {
     Input::ProjectsStated {
+        elsewhere: BTreeMap::new(),
         projects: vec![HubProject {
             codes: BTreeMap::new(),
             name: kp(),
@@ -768,7 +769,7 @@ fn a_worktree_goes_only_when_those_that_lose_their_clone_with_it_are_named_and_n
 
 /// The projects `kp`, at `/git/kp`, and `docs`, at `/work`.
 fn two_projects() -> Input {
-    let Input::ProjectsStated { mut projects } = stated() else {
+    let Input::ProjectsStated { mut projects, .. } = stated() else {
         unreachable!("it states them");
     };
     projects.push(HubProject {
@@ -777,7 +778,10 @@ fn two_projects() -> Input {
         directory: Some("/work".into()),
         ..projects[0].clone()
     });
-    Input::ProjectsStated { projects }
+    Input::ProjectsStated {
+        projects,
+        elsewhere: BTreeMap::new(),
+    }
 }
 
 fn docs() -> ProjectName {
@@ -1154,7 +1158,13 @@ fn the_clones_of_a_removed_project_are_forgotten_and_nothing_else_of_them_goes()
 
     let drops = hears(&mut hub, Input::ProjectRemoved { project: kp() });
     let left: Vec<_> = hub.discovered().map(|it| it.worktree.path).collect();
-    hears(&mut hub, Input::ProjectsStated { projects: vec![] });
+    hears(
+        &mut hub,
+        Input::ProjectsStated {
+            projects: vec![],
+            elsewhere: BTreeMap::new(),
+        },
+    );
     let declared_again = hears(&mut hub, stated());
     let loads = hears(&mut hub, Input::Dropped { project: kp() });
 
@@ -1333,7 +1343,7 @@ fn one_in_no_project_that_is_not_known_is_looked_for_once() {
 
 /// The projects of [`stated`], and `notes` around [`outside`].
 fn stated_with_notes() -> Input {
-    let Input::ProjectsStated { mut projects } = stated() else {
+    let Input::ProjectsStated { mut projects, .. } = stated() else {
         panic!("not the projects");
     };
     projects.push(HubProject {
@@ -1342,7 +1352,10 @@ fn stated_with_notes() -> Input {
         directory: Some("/git/notes".into()),
         ..projects[0].clone()
     });
-    Input::ProjectsStated { projects }
+    Input::ProjectsStated {
+        projects,
+        elsewhere: BTreeMap::new(),
+    }
 }
 
 #[test]
