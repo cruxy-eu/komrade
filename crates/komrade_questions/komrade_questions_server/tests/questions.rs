@@ -654,7 +654,9 @@ async fn a_question_that_nobody_answered_is_there_after_a_restart_and_its_hook_w
     let store = MemoryQuestionStore::new();
     let before = Served::over(store.clone()).await;
     before.session(API).ask(ask()).await.unwrap().unwrap();
-    let list = before.me().list().await.unwrap();
+    // What it refers to is found a moment after it was asked.
+    let refers = |it: &OpenQuestions| !it.questions[0].question.refs.is_empty();
+    let list = before.list_once(refers).await;
     before.questions.stop(Duration::from_secs(10)).await;
     drop(before);
 
