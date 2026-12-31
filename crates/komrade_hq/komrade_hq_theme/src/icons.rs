@@ -58,6 +58,12 @@ pub enum Icon {
     Lock,
     /// Messages.
     WalkieTalkie,
+    /// What happened, one under the other.
+    Journal,
+    /// The daemon itself.
+    Daemon,
+    /// A pull request that was merged.
+    Merged,
     /// Something that I am asked.
     Question,
     /// Something else waits for it.
@@ -97,7 +103,22 @@ pub enum Icon {
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 51] = [
+const ICONS: [(Icon, &str, &[u8]); 54] = [
+    (
+        Icon::Journal,
+        "icons/journal.svg",
+        include_bytes!("../assets/icons/journal.svg"),
+    ),
+    (
+        Icon::Daemon,
+        "icons/daemon.svg",
+        include_bytes!("../assets/icons/daemon.svg"),
+    ),
+    (
+        Icon::Merged,
+        "icons/merged.svg",
+        include_bytes!("../assets/icons/merged.svg"),
+    ),
     (
         Icon::PullRequest,
         "icons/pull-request.svg",

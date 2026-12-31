@@ -1,0 +1,271 @@
+//! What the journal lists and where I am in it, by plain calls.
+
+use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
+use komrade_hq_journal::{
+    JournalCommand, JournalEvent, JournalInput, JournalState, JournalView, Older, ReadingAt, Sight,
+    fixtures,
+};
+use komrade_hq_shell::{Focus, Timestamp};
+use komrade_journal_api::{Actor, Entry, JournalChange, Keeping, Kind, Tail};
+
+const MOST: usize = 5;
+
+fn now() -> Timestamp {
+    "2026-12-29T14:02:30Z".parse().unwrap()
+}
+
+/// A fact when `number` is even, and traffic when it is odd.
+fn entry(number: u64) -> Entry {
+    let kind = match number % 2 {
+        0 => Kind::EventsMissed { events: number },
+        _ => Kind::MessageHandedOver {
+            to: "kp/api".parse().unwrap(),
+        },
+    };
+    Entry {
+        number: number.try_into().unwrap(),
+        at: now(),
+        actor: Some(Actor::Daemon),
+        subject: None,
+        kind,
+    }
+}
+
+fn tail(numbers: impl IntoIterator<Item = u64>) -> Tail {
+    Tail {
+        journal: "7f3a9c".parse().unwrap(),
+        started: 1.try_into().unwrap(),
+        keeping: Keeping::Kept,
+        most: MOST,
+        entries: numbers.into_iter().map(entry).collect(),
+    }
+}
+
+fn snapshot(run: u64, state: Tail) -> JournalInput {
+    JournalInput::Said(StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(run),
+        revision: Revision::INITIAL,
+        state,
+    }))
+}
+
+fn changed(change: JournalChange) -> JournalInput {
+    JournalInput::Said(StreamMessage::Change(Change {
+        revision: Revision::INITIAL,
+        change,
+    }))
+}
+
+fn happens(number: u64) -> JournalInput {
+    changed(JournalChange::EntryAdded {
+        entry: Box::new(entry(number)),
+    })
+}
+
+/// The place in front, over a journal with these entries.
+fn over(numbers: impl IntoIterator<Item = u64>) -> JournalState {
+    let mut journal = JournalState::new();
+    journal.handle(JournalInput::InSight(Sight::InFront));
+    journal.handle(snapshot(1, tail(numbers)));
+    journal
+}
+
+fn does(journal: &mut JournalState, command: JournalCommand) -> Vec<JournalEvent> {
+    journal.handle(JournalInput::Command(command))
+}
+
+fn listed(view: &JournalView) -> Vec<u64> {
+    let entries = view
+        .entries
+        .as_ref()
+        .expect("the daemon said what there is");
+    entries.iter().map(|it| it.number.get()).collect()
+}
+
+fn selected(view: &JournalView) -> Option<u64> {
+    view.selected.map(|at| listed(view)[at])
+}
+
+fn open(view: &JournalView) -> Option<u64> {
+    view.open.as_ref().map(|it| it.entry.number.get())
+}
+
+#[test]
+fn the_facts_are_listed_with_the_newest_first_and_come_in_live() {
+    let mut journal = JournalState::new();
+    journal.handle(JournalInput::InSight(Sight::InFront));
+    assert_eq!(journal.view().entries, None, "nothing was said yet");
+
+    journal.handle(snapshot(1, tail(1..=4)));
+    assert_eq!(listed(journal.view()), [4, 2]);
+    assert_eq!(journal.view().older, Older::None);
+
+    journal.handle(happens(5));
+    assert_eq!(listed(journal.view()), [4, 2], "it is traffic");
+    journal.handle(happens(6));
+    assert_eq!(listed(journal.view()), [6, 4, 2]);
+    assert_eq!(journal.view().came, 0);
+    assert_eq!(journal.view().older, Older::NotListed, "the first one went");
+}
+
+#[test]
+fn an_entry_opens_and_closes_by_a_press_and_by_the_keys() {
+    let mut journal = over(1..=5);
+    let press = JournalCommand::Press(2.try_into().unwrap());
+    does(&mut journal, press);
+    assert_eq!(open(journal.view()), Some(2));
+    let id = journal.view().open.as_ref().unwrap().id.clone();
+    assert_eq!(id.unwrap().to_string(), "entry-7f3a9c-2");
+    does(&mut journal, press);
+    assert_eq!(
+        (open(journal.view()), selected(journal.view())),
+        (None, Some(2))
+    );
+
+    does(&mut journal, JournalCommand::OpenOrClose);
+    does(&mut journal, JournalCommand::Previous);
+    assert_eq!(
+        open(journal.view()),
+        Some(4),
+        "the one that I am at is open"
+    );
+    does(&mut journal, JournalCommand::Previous);
+    assert_eq!(open(journal.view()), Some(4), "there is none above it");
+
+    let key = |journal: &JournalState| journal.command_for("escape", Focus::Tab);
+    assert_eq!(key(&journal), Some(JournalCommand::Leave));
+    does(&mut journal, JournalCommand::Leave);
+    assert_eq!(
+        (open(journal.view()), selected(journal.view())),
+        (None, Some(4))
+    );
+    does(&mut journal, JournalCommand::Leave);
+    assert_eq!(selected(journal.view()), None);
+    assert_eq!(key(&journal), None, "it leaves the place now");
+    assert_eq!(journal.command_for("enter", Focus::Tab), None);
+}
+
+#[test]
+fn nothing_moves_while_i_am_at_an_entry_and_what_came_is_listed_after_that() {
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::Next);
+    assert_eq!(selected(journal.view()), Some(4));
+    journal.handle(happens(5));
+    journal.handle(happens(6));
+    assert_eq!(listed(journal.view()), [4, 2]);
+    assert_eq!(journal.view().came, 1, "traffic is not counted");
+
+    does(&mut journal, JournalCommand::Leave);
+    assert_eq!(listed(journal.view()), [6, 4, 2]);
+    assert_eq!(journal.view().came, 0);
+}
+
+#[test]
+fn nothing_moves_while_i_read_further_down_until_i_go_to_the_newest() {
+    let mut journal = over(1..=4);
+    let further_down = JournalCommand::Scrolled(ReadingAt::FurtherDown);
+    does(&mut journal, further_down);
+    journal.handle(happens(6));
+    assert_eq!(listed(journal.view()), [4, 2]);
+    let went = journal.view().went_to_the_newest;
+
+    does(&mut journal, JournalCommand::GoToTheNewest);
+    assert_eq!(listed(journal.view()), [6, 4, 2]);
+    assert_ne!(journal.view().went_to_the_newest, went);
+
+    does(&mut journal, further_down);
+    journal.handle(happens(8));
+    assert_eq!(journal.view().came, 1);
+    does(&mut journal, JournalCommand::Scrolled(ReadingAt::TheNewest));
+    assert_eq!(listed(journal.view()), [8, 6, 4, 2]);
+}
+
+#[test]
+fn an_entry_that_the_daemon_let_go_of_is_not_selected_and_the_newest_are_listed() {
+    let mut journal = over(1..=2);
+    does(&mut journal, JournalCommand::Next);
+    does(&mut journal, JournalCommand::OpenOrClose);
+    for number in 3..=8 {
+        journal.handle(happens(number));
+    }
+    assert_eq!(
+        (open(journal.view()), selected(journal.view())),
+        (None, None)
+    );
+    assert_eq!(listed(journal.view()), [8, 6, 4]);
+}
+
+#[test]
+fn a_number_that_is_given_again_does_not_select_another_entry() {
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::Next);
+    let again = Tail {
+        started: 3.try_into().unwrap(),
+        ..tail(1..=6)
+    };
+    journal.handle(snapshot(2, again));
+    assert_eq!(selected(journal.view()), None);
+
+    // What was kept is the same entry in every run.
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::Next);
+    let goes_on = Tail {
+        started: 5.try_into().unwrap(),
+        ..tail(2..=6)
+    };
+    journal.handle(snapshot(2, goes_on));
+    assert_eq!(selected(journal.view()), Some(4));
+    assert_eq!(journal.view().came, 1);
+}
+
+#[test]
+fn another_journal_begins_at_its_newest_entry() {
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::Next);
+    let another = Tail {
+        journal: "2b81e0".parse().unwrap(),
+        ..tail(1..=4)
+    };
+    journal.handle(snapshot(1, another));
+    assert_eq!(selected(journal.view()), None);
+    assert_eq!(listed(journal.view()), [4, 2]);
+}
+
+#[test]
+fn an_entry_has_no_id_while_the_journal_is_not_kept() {
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::Press(4.try_into().unwrap()));
+    let keeping = Keeping::NotKept {
+        reason: "the disk is full".to_owned(),
+    };
+    journal.handle(changed(JournalChange::KeepingChanged {
+        keeping: keeping.clone(),
+    }));
+    assert_eq!(journal.view().keeping, keeping);
+    assert_eq!(journal.view().open.as_ref().unwrap().id, None);
+}
+
+#[test]
+fn the_place_holds_nothing_once_i_left_it() {
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::Next);
+    journal.handle(JournalInput::InSight(Sight::Away));
+    assert_eq!(journal.view().entries, None);
+    journal.handle(snapshot(1, tail(1..=4)));
+    assert_eq!(journal.view().entries, None, "it was on its way");
+    assert!(journal.commands().is_empty());
+}
+
+#[test]
+fn an_entry_leads_to_the_workspace_that_it_is_about() {
+    let mut journal = JournalState::new();
+    journal.handle(JournalInput::InSight(Sight::InFront));
+    journal.handle(JournalInput::Said(fixtures::journal_at(now())));
+    assert_eq!(journal.command_for("g w", Focus::Tab), None, "I am at none");
+
+    does(&mut journal, JournalCommand::Next);
+    let goes = journal.command_for("g w", Focus::Tab).unwrap();
+    let workspace = "platform/0.19/fail-fetch".parse().unwrap();
+    let asked = [JournalEvent::WorkspaceAsked(workspace)];
+    assert_eq!(does(&mut journal, goes), asked);
+}

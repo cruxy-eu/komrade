@@ -1,0 +1,510 @@
+//! The view of the journal, drawn with gpui: a line for each entry, and the one that is open next to them.
+//!
+//! It draws what [`JournalView`] shows and decides nothing: a click runs a command of the journal, through the [`Run`]
+//! that the app hands in, and so does how far the list is scrolled.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, App, Div, FontWeight, Hsla, ScrollStrategy, SharedString, Stateful,
+    UniformListScrollHandle, Window, div, prelude::*, px, relative, uniform_list,
+};
+use komrade_hq_shell::{Clock, Connection, Timestamp};
+use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button, nothing, once};
+use komrade_hq_theme::{Icon, Theme};
+use komrade_journal_api::Entry;
+
+use crate::lines::{Line, lines};
+use crate::state::{JournalCommand, JournalView, OpenView, ReadingAt};
+use crate::words::{self, Sign, Text, Who};
+
+/// What a click of the view does: it runs a command of the journal.
+pub type Run = Rc<dyn Fn(JournalCommand, &mut Window, &mut App)>;
+
+/// Every line has one height, a day too, so that only those on the screen are drawn.
+const LINE: f32 = 34.;
+const MARGIN: f32 = 20.;
+const GAP: f32 = 12.;
+const TIME_WIDTH: f32 = 64.;
+const WHO_WIDTH: f32 = 120.;
+const ICON_WIDTH: f32 = 18.;
+const PULL_REQUEST_WIDTH: f32 = 60.;
+
+/// The width of the entry that is open. In a small window it has half of the room at most.
+const OPEN_WIDTH: f32 = 380.;
+const LABEL_WIDTH: f32 = 96.;
+
+/// What the view is told that the journal does not hold.
+#[derive(Debug, Clone, Copy)]
+pub struct Around {
+    /// How the stream of the journal stands, and when it was last known to be live.
+    pub connection: Connection,
+    pub as_of: Option<Timestamp>,
+    pub clock: Clock,
+}
+
+/// What the list was last scrolled for: the entry that is selected, and how often it went to the newest.
+type ScrolledFor = (Option<u64>, u64);
+
+/// What the view of the journal holds between two frames: how far its list is scrolled.
+#[derive(Default)]
+pub struct JournalPane {
+    rows: UniformListScrollHandle,
+    scrolled_for: Cell<ScrolledFor>,
+    /// The selected entry is brought in sight as the list is drawn next, which knows its line.
+    brings: Rc<Cell<Option<Brings>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Brings {
+    TheNewest,
+    TheSelected,
+}
+
+/// How much room the columns have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Room {
+    Whole,
+    /// An entry is open next to them.
+    BesideAnEntry,
+}
+
+impl JournalPane {
+    /// Remembers what has to come in sight, when `view` has another entry selected or went to the newest.
+    pub fn show(&self, view: &JournalView) {
+        let entries = view.entries.as_ref();
+        let selected = view.selected.and_then(|at| entries?.get(at));
+        let selected = selected.map(|it| it.number.get());
+        let (selected_before, went_before) = self
+            .scrolled_for
+            .replace((selected, view.went_to_the_newest));
+        if went_before != view.went_to_the_newest {
+            self.brings.set(Some(Brings::TheNewest));
+        } else if selected.is_some() && selected != selected_before {
+            self.brings.set(Some(Brings::TheSelected));
+        }
+    }
+
+    /// The place, with `before` at the left of its head, and `says` at the right of it: what the app says wherever I am.
+    pub fn place(
+        &self,
+        before: Option<AnyElement>,
+        says: Option<Div>,
+        view: &JournalView,
+        around: Around,
+        theme: &Theme,
+        run: &Run,
+    ) -> impl IntoElement + use<> {
+        let as_of = around.as_of.map(|at| around.clock.moment(at));
+        let notice = words::notice(around.connection, as_of.as_deref());
+        // Without an entry the middle of the place says it.
+        let notice = notice.filter(|_| view.entries.is_some());
+        let faults = notice.into_iter().chain(words::not_kept(&view.keeping));
+        let faults = faults.map(|says| {
+            div()
+                .flex_none()
+                .px(px(MARGIN))
+                .pb(px(6.))
+                .text_size(theme.small_size)
+                .text_color(theme.orange)
+                .child(says)
+        });
+        let room = match view.open {
+            Some(_) => Room::BesideAnEntry,
+            None => Room::Whole,
+        };
+        let list = match view.entries.as_ref().filter(|it| !it.is_empty()) {
+            Some(entries) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(names(room, theme))
+                .child(self.entries(entries, view, room, around.clock, theme, run)),
+            None => {
+                let (line, under) = words::no_entry(around.connection);
+                nothing(line, under, theme).size_full()
+            }
+        };
+        let came = (view.came > 0).then(|| came(view.came, theme, run));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(head(before, says, theme))
+            .children(faults)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .border_t_1()
+                    .border_color(theme.line)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(list)
+                            .children(came),
+                    )
+                    .children(
+                        view.open
+                            .as_ref()
+                            .map(|it| open(it, around.clock, theme, run)),
+                    ),
+            )
+    }
+
+    fn entries(
+        &self,
+        entries: &Arc<Vec<Entry>>,
+        view: &JournalView,
+        room: Room,
+        clock: Clock,
+        theme: &Theme,
+        run: &Run,
+    ) -> impl IntoElement + use<> {
+        let lines = lines(entries, clock.now, clock.zone);
+        let older = words::older(view.older);
+        let count = lines.len() + usize::from(older.is_some());
+        match self.brings.take() {
+            Some(Brings::TheNewest) => self.rows.scroll_to_item(0, ScrollStrategy::Top),
+            Some(Brings::TheSelected) => {
+                let selected = view.selected.map(Line::Entry);
+                let place = lines.iter().position(|it| Some(it) == selected.as_ref());
+                if let Some(place) = place {
+                    // The day over the first entry comes in sight with it.
+                    let place = if place == 1 { 0 } else { place };
+                    self.rows.scroll_to_item(place, ScrollStrategy::Nearest);
+                }
+            }
+            None => {}
+        }
+        let (entries, theme, run) = (Arc::clone(entries), theme.clone(), Rc::clone(run));
+        let (selected, reading_at) = (view.selected, view.reading_at);
+        uniform_list("entries", count, move |range, window, cx| {
+            let is_at = match range.start {
+                0 => ReadingAt::TheNewest,
+                _ => ReadingAt::FurtherDown,
+            };
+            // The list is also asked for its first line alone, to measure it.
+            let is_drawn = range.len() > 1;
+            if is_drawn && is_at != reading_at {
+                let run = Rc::clone(&run);
+                window.defer(cx, move |window, cx| {
+                    run(JournalCommand::Scrolled(is_at), window, cx);
+                });
+            }
+            range
+                .map(|at| match lines.get(at) {
+                    Some(Line::Day { day, date }) => {
+                        self::day(day, date.as_deref(), &theme).into_any_element()
+                    }
+                    Some(Line::Entry(at)) => {
+                        let is_selected = selected == Some(*at);
+                        row(&entries[*at], is_selected, room, clock, &theme, &run)
+                            .into_any_element()
+                    }
+                    None => last(older.unwrap_or_default(), &theme).into_any_element(),
+                })
+                .collect::<Vec<AnyElement>>()
+        })
+        .track_scroll(&self.rows)
+        .flex_1()
+        .min_h_0()
+    }
+}
+
+fn head(before: Option<AnyElement>, says: Option<Div>, theme: &Theme) -> Div {
+    div()
+        .h(px(HEAD_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .pl(px(if before.is_some() { 0. } else { MARGIN }))
+        .pr(px(MARGIN))
+        .children(before)
+        .child(div().font_weight(FontWeight::SEMIBOLD).child("Journal"))
+        .child(
+            div()
+                .text_size(theme.small_size)
+                .text_color(theme.muted)
+                .child("Facts"),
+        )
+        .child(div().flex_1())
+        .children(says)
+}
+
+/// Puts what a line has in its columns: the time, who, the icon, what, the pull request and where.
+fn cells<E: Styled + ParentElement>(line: E, cells: [Div; 6], room: Room) -> E {
+    let [time, who, icon, what, pull_request, place] = cells;
+    let fixed = |cell: Div, width: f32| cell.w(px(width)).flex_none().min_w_0().overflow_hidden();
+    let (pull_request, place) = match room {
+        Room::Whole => {
+            let pull_request = fixed(pull_request, PULL_REQUEST_WIDTH);
+            (Some(pull_request), place.w(relative(0.24)))
+        }
+        Room::BesideAnEntry => (None, place.w(relative(0.2))),
+    };
+    line.h(px(LINE))
+        .w_full()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(GAP))
+        .px(px(MARGIN))
+        .border_b_1()
+        .whitespace_nowrap()
+        .child(fixed(time, TIME_WIDTH))
+        .child(fixed(who, WHO_WIDTH).truncate())
+        .child(fixed(icon, ICON_WIDTH))
+        .child(what.flex_1().min_w_0())
+        .children(pull_request)
+        .child(place.flex_none().min_w_0().truncate())
+}
+
+/// The line that says what each column has.
+fn names(room: Room, theme: &Theme) -> Div {
+    let named = |name: &'static str| div().child(name);
+    let columns = [
+        named("Time"),
+        named("Who"),
+        div(),
+        named("What"),
+        div(),
+        named("Where"),
+    ];
+    cells(div(), columns, room)
+        .border_color(theme.line)
+        .text_size(theme.small_size)
+        .text_color(theme.faint)
+}
+
+fn day(day: &str, date: Option<&str>, theme: &Theme) -> Div {
+    div()
+        .h(px(LINE))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(MARGIN))
+        .border_b_1()
+        .border_color(theme.line)
+        .bg(theme.panel)
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text)
+                .child(day.to_owned()),
+        )
+        .children(date.map(|it| div().text_color(theme.muted).child(it.to_owned())))
+}
+
+fn last(says: &'static str, theme: &Theme) -> Div {
+    div()
+        .h(px(LINE))
+        .w_full()
+        .flex()
+        .items_center()
+        .px(px(MARGIN))
+        .text_size(theme.small_size)
+        .text_color(theme.faint)
+        .child(says)
+}
+
+fn row(
+    entry: &Entry,
+    is_selected: bool,
+    room: Room,
+    clock: Clock,
+    theme: &Theme,
+    run: &Run,
+) -> Stateful<Div> {
+    let says = words::says(entry, clock);
+    let who = words::who(entry.actor.as_ref());
+    let who_colour = match who {
+        Who::Me => theme.accent_text,
+        Who::Named(_) => theme.text_2,
+        Who::NotSaid => theme.faint,
+    };
+    let place = words::place(entry).map(|place| {
+        let within = match room {
+            Room::Whole => Some(
+                div()
+                    .flex_none()
+                    .text_color(theme.muted)
+                    .child(place.within),
+            ),
+            Room::BesideAnEntry => None,
+        };
+        let name = div().min_w_0().truncate().child(place.name);
+        div().flex().children(within).child(name)
+    });
+    let cells_of_it = [
+        div()
+            .text_color(theme.muted)
+            .child(words::time(entry.at, clock.zone)),
+        div()
+            .text_color(who_colour)
+            .child(words::who_in_a_row(&who).to_owned()),
+        div().child(icon(says.sign, theme)),
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(div().flex_none().text_color(theme.text).child(says.what))
+            .children(says.branch.map(|branch| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.muted)
+                    .child(branch)
+            })),
+        div()
+            .flex()
+            .children(says.pull_request.map(|it| pill(it, theme))),
+        div().text_color(theme.text_2).children(place),
+    ];
+    let number = entry.number;
+    let (run, hover) = (Rc::clone(run), theme.hover);
+    let line = div()
+        .id(SharedString::from(format!("entry:{number}")))
+        .debug_selector(|| format!("entry:{number}"))
+        .border_color(theme.line)
+        .cursor_pointer()
+        .on_click(once(move |window, cx| {
+            run(JournalCommand::Press(number), window, cx);
+        }))
+        .map(|it| match is_selected {
+            true => it.bg(theme.select),
+            false => it.hover(move |style| style.bg(hover)),
+        });
+    cells(line, cells_of_it, room)
+}
+
+fn pill(says: String, theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .px(px(7.))
+        .rounded_full()
+        .border_1()
+        .border_color(theme.line_2)
+        .text_size(px(12.))
+        .text_color(theme.text_2)
+        .child(says)
+}
+
+fn icon(sign: Sign, theme: &Theme) -> gpui::Svg {
+    let (icon, colour): (Icon, Hsla) = match sign {
+        Sign::Done => (Icon::Tick, theme.green),
+        Sign::Failed => (Icon::Cross, theme.red),
+        Sign::Waits => (Icon::StandsStill, theme.blue),
+        Sign::Blocked => (Icon::StandsStill, theme.orange),
+        Sign::Session => (Icon::Session, theme.muted),
+        Sign::Message => (Icon::Comment, theme.muted),
+        Sign::Workspace => (Icon::Stack, theme.muted),
+        Sign::Branch => (Icon::Branch, theme.muted),
+        Sign::PullRequest => (Icon::PullRequest, theme.muted),
+        Sign::Merged => (Icon::Merged, theme.muted),
+        Sign::Review => (Icon::Check, theme.muted),
+        Sign::Forge => (Icon::LeadsOut, theme.muted),
+        Sign::Daemon => (Icon::Daemon, theme.muted),
+        Sign::Unknown => (Icon::Question, theme.muted),
+    };
+    icon.in_colour(colour)
+}
+
+/// What came while I read, over the top of the list.
+fn came(count: usize, theme: &Theme, run: &Run) -> Div {
+    let run = Rc::clone(run);
+    let button = div()
+        .id("came")
+        .debug_selector(|| "came".to_owned())
+        .occlude()
+        .px(px(12.))
+        .py(px(4.))
+        .rounded_full()
+        .border_1()
+        .border_color(theme.line_2)
+        .bg(theme.overlay)
+        .shadow_lg()
+        .cursor_pointer()
+        .text_size(theme.small_size)
+        .text_color(theme.accent_text)
+        .on_click(once(move |window, cx| {
+            run(JournalCommand::GoToTheNewest, window, cx);
+        }))
+        .child(words::came(count));
+    div()
+        .absolute()
+        .top(px(LINE + 8.))
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(button)
+}
+
+fn open(open: &OpenView, clock: Clock, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let run = Rc::clone(run);
+    let sign = words::says(&open.entry, clock).sign;
+    let fields = words::fields(open, clock).into_iter().map(|field| {
+        let says = div().flex_1().min_w_0().text_color(theme.text_2);
+        let says = match field.is {
+            Text::Words => says,
+            Text::Name => says
+                .font_family(theme.mono.clone())
+                .text_size(theme.code_size),
+        };
+        div()
+            .flex()
+            .gap(px(GAP))
+            .child(
+                div()
+                    .w(px(LABEL_WIDTH))
+                    .flex_none()
+                    .text_color(theme.muted)
+                    .child(field.label),
+            )
+            .child(says.child(field.says))
+    });
+    div()
+        .id("open-entry")
+        .debug_selector(|| "open-entry".to_owned())
+        .w(px(OPEN_WIDTH))
+        .max_w(relative(0.5))
+        .h_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .overflow_y_scroll()
+        .p(px(MARGIN))
+        .border_l_1()
+        .border_color(theme.line)
+        .bg(theme.panel)
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .pb(px(8.))
+                .child(div().pt(px(3.)).child(icon(sign, theme)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(words::title(&open.entry, clock)),
+                )
+                .child(
+                    icon_button("close-the-entry", Icon::Cross, "Close  esc", theme)
+                        .on_click(move |_, window, cx| run(JournalCommand::Leave, window, cx)),
+                ),
+        )
+        .children(fields)
+}

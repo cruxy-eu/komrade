@@ -28,11 +28,13 @@ komrade_control_client.workspace = true
 komrade_fleet_client.workspace = true
 komrade_hq_change.workspace = true
 komrade_hq_inbox.workspace = true
+komrade_hq_journal.workspace = true
 komrade_hq_mail.workspace = true
 komrade_hq_questions.workspace = true
 komrade_hq_shell.workspace = true
 komrade_hq_start.workspace = true
 komrade_hq_terminal.workspace = true
+komrade_journal_client.workspace = true
 komrade_kernel.workspace = true
 komrade_questions_client.workspace = true
 komrade_review_client.workspace = true
@@ -73,6 +75,7 @@ gpui_platform.workspace = true
 komrade_hq_change = { workspace = true, features = ["ui"] }
 komrade_hq_questions = { workspace = true, features = ["ui"] }
 komrade_hq_inbox = { workspace = true, features = ["ui"] }
+komrade_hq_journal = { workspace = true, features = ["ui"] }
 komrade_hq_mail = { workspace = true, features = ["ui"] }
 komrade_hq_start = { workspace = true, features = ["ui"] }
 komrade_hq_terminal = { workspace = true, features = ["ui"] }

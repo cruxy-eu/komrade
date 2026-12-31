@@ -34,6 +34,7 @@ use komrade_hq_questions::{AnswerOutcome, LogSaid, LookedUp, QuestionsInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
+use komrade_journal_client::JournalClient;
 use komrade_questions_client::{
     Answer, LogPage, OneQuestion, QuestionsClient, ReadLogError, ReadQuestionError,
 };
@@ -217,6 +218,7 @@ struct Clients {
     workspaces: WorkspacesClient,
     mail: WalkieTalkieClient,
     questions: QuestionsClient,
+    journal: JournalClient,
     starting: Starting,
 }
 
@@ -237,6 +239,7 @@ fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlC
     Ok(Clients {
         mail: WalkieTalkieClient::new(control.clone()),
         questions: QuestionsClient::new(control.clone()),
+        journal: JournalClient::new(control.clone()),
         starting: Starting {
             fleet: FleetClient::new(control.clone()),
             sessions: sessions.clone(),
@@ -260,6 +263,7 @@ async fn serve(
         workspaces,
         mail,
         questions,
+        journal,
         starting,
     }: Clients,
     configuration: FollowConfiguration,
@@ -280,6 +284,7 @@ async fn serve(
     let mut following_fleet: Option<JoinHandle<()>> = None;
     let mut following_mail: Option<JoinHandle<()>> = None;
     let mut following_questions: Option<JoinHandle<()>> = None;
+    let mut following_journal: Option<JoinHandle<()>> = None;
     let mut following_layouts: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
     let mut listing: HashMap<String, JoinHandle<()>> = HashMap::new();
@@ -527,6 +532,30 @@ async fn serve(
                     configuration.clone(),
                     arrived.clone(),
                 )));
+            }
+            Effect::FollowJournal => {
+                if let Some(stream) = following_journal.take() {
+                    stream.abort();
+                }
+                let journal = journal.clone();
+                following_journal = Some(tokio::spawn(follow_state(
+                    move || {
+                        let journal = journal.clone();
+                        async move { Ok(journal.follow().await?) }
+                    },
+                    Says {
+                        message: Input::Journal,
+                        refused: |error| Input::JournalRefused(refusal_of_what_waits(error)),
+                        ended: Input::JournalEnded,
+                    },
+                    configuration.clone(),
+                    arrived.clone(),
+                )));
+            }
+            Effect::LetGoOfTheJournal => {
+                if let Some(stream) = following_journal.take() {
+                    stream.abort();
+                }
             }
             Effect::FollowMail => {
                 if let Some(stream) = following_mail.take() {
@@ -961,6 +990,8 @@ async fn serve(
         following_sessions,
         following_fleet,
         following_mail,
+        following_questions,
+        following_journal,
         following_layouts,
     ];
     let one_each = one_each.into_iter().flatten();

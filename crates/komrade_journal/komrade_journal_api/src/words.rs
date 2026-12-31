@@ -308,7 +308,7 @@ fn counted(count: usize, one: &str, more: &str) -> String {
 }
 
 /// The beginning of a hash, as git shortens it.
-fn short(commit: &CommitId) -> &str {
+pub fn short(commit: &CommitId) -> &str {
     &commit.as_str()[..7]
 }
 
@@ -316,7 +316,7 @@ fn short(commit: &CommitId) -> &str {
 const LONGEST_NAME: usize = 80;
 
 /// A name that somebody else chose. What would turn the text around or is not seen is written as its escape.
-fn name(name: impl Display) -> String {
+pub fn name(name: impl Display) -> String {
     let mut written = String::new();
     let mut length = 0;
     // Where to cut a name that turns out to be too long, so that the `…` fits and no escape is cut in two.

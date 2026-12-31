@@ -63,6 +63,8 @@ pub enum Symbol {
     WalkieTalkie,
     /// What waits for my answer.
     Hotline,
+    /// What happened.
+    Journal,
     Search,
     /// List fewer things.
     Filter,

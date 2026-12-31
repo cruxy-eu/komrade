@@ -939,9 +939,15 @@ Depends on: C1.
 
 Delivers:
 
-- `Following`, which decides what is printed of a journal that is followed, in `komrade_journal_client`, as a sans-IO module, so that HQ does not have it a second time.
+- `Following`, which decides what is printed of a journal that is followed, in `komrade_journal_client`, as a sans-IO module, for whoever cannot take back what it showed.
   Built: it moved there from the CLI.
-- `komrade_hq_journal`: the tail, the filter, the budget of each forge.
+  HQ does not need it, because each stream begins with the whole tail.
+- `komrade_hq_journal`, in four parts:
+  1. The place, with the [facts of the tail](domains/journal.md#what-is-built-of-it) as a list, live, and an entry that opens.
+     Built.
+  2. The filter.
+  3. The budget of each forge, which the live state of the journal says then.
+  4. The conversation: which message an entry replies to is kept, and drawn as a thread.
 
 Depends on: C1.
 
