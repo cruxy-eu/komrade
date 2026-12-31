@@ -57,7 +57,7 @@ impl TmuxSession {
     }
 
     /// `dir` without links in it, so one directory is not taken for two.
-    fn resolved(dir: &Path) -> PathBuf {
+    pub(super) fn resolved(dir: &Path) -> PathBuf {
         dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())
     }
 

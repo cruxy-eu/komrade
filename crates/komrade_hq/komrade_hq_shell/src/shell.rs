@@ -365,6 +365,7 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         |shell: &Shell| {
             shell.connection(&Stream::Inbox) == Connection::Live
                 || shell.said_too_much().next().is_some()
+                || shell.changes_said_too_much()
         },
     )
     .with_symbol(Symbol::Refresh)
@@ -782,6 +783,10 @@ impl LookedAt {
     /// Whether the daemon said last that it does not know it, and is not asked again.
     fn stays_not_known(&self) -> bool {
         self.stream.connection == Connection::NotKnown && self.asking == Asking::Answered
+    }
+
+    fn said_too_much(&self) -> bool {
+        self.stream.connection == Connection::TooLarge
     }
 }
 
@@ -1232,6 +1237,15 @@ impl Shell {
                         followed.ended(now);
                     }
                     asked.push(ShellEffect::Follow(stream));
+                }
+                if self.changes_said_too_much() {
+                    for looked_at in &mut self.looking {
+                        if looked_at.said_too_much() {
+                            looked_at.stream.ended(now);
+                            looked_at.asking = Asking::Out;
+                        }
+                    }
+                    asked.push(self.look());
                 }
                 asked
             }
@@ -1692,8 +1706,8 @@ impl Shell {
         });
     }
 
-    /// The streams that said more at once than the app takes, but those of the changes, which are asked for when the
-    /// window looks at them anew.
+    /// The streams that said more at once than the app takes, but [those of the changes](Self::changes_said_too_much),
+    /// which are asked for together.
     fn said_too_much(&self) -> impl Iterator<Item = Stream> {
         let streams = [
             Stream::Inbox,
@@ -1705,6 +1719,11 @@ impl Shell {
         ];
         let is_too_large = |it: &Stream| self.connection(it) == Connection::TooLarge;
         streams.into_iter().filter(is_too_large)
+    }
+
+    /// Whether a change that the window looks at said more at once than the app takes.
+    fn changes_said_too_much(&self) -> bool {
+        self.looking.iter().any(LookedAt::said_too_much)
     }
 
     /// Asks review to refresh while the inbox is live.

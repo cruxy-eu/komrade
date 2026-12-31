@@ -172,6 +172,7 @@ impl Workspaces {
     pub(super) fn projects_stated(&mut self, projects: Vec<HubProject>) -> Vec<Output> {
         let listed: BTreeSet<_> = self.outside().map(|it| it.worktree.path).collect();
         let names: BTreeSet<_> = projects.iter().map(|it| it.name.clone()).collect();
+        let waited_for = self.not_searched_yet();
         self.projects.retain(|name, _| names.contains(name));
         let mut outputs: Vec<_> = projects
             .into_iter()
@@ -187,11 +188,13 @@ impl Workspaces {
         self.renewed
             .retain(|directory| searched.contains(directory));
         for directory in &searched {
-            let is_new = self
-                .projects
-                .values()
-                .any(|project| project.searched == Searched::NotYet && project.is_in(directory));
-            if is_new {
+            let waits = self.not_searched_yet();
+            let mut waits = waits.iter().filter(|it| it.starts_with(directory));
+            // A search that runs does not know a directory that is new, and would not say that its disk is away.
+            if waits.clone().any(|it| !waited_for.contains(it)) {
+                self.outdate(directory);
+            }
+            if waits.next().is_some() {
                 outputs.extend(self.search(directory.clone()));
             }
         }
@@ -213,6 +216,15 @@ impl Workspaces {
         self.waiting
             .extend(asked_anew.into_iter().map(LookedFor::asked));
         outputs
+    }
+
+    /// The directories of the projects that no search has said anything of yet.
+    fn not_searched_yet(&self) -> BTreeSet<PathBuf> {
+        let projects = self.projects.values();
+        projects
+            .filter(|project| project.searched == Searched::NotYet)
+            .filter_map(|project| project.stated.directory.clone())
+            .collect()
     }
 
     /// Searches every directory of a project that is not being searched, and reads again what was kept of a project

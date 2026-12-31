@@ -183,12 +183,9 @@ async fn start_from(
         Err(StartWithSessionError::NotMade { error }) => {
             bail!(CmdError::failed(refusal(&error)))
         }
-        Err(StartWithSessionError::NoDirectory { workspace }) => {
-            println!("Started {}", line(&workspace));
-            bail!(CmdError::failed(format!(
-                "The workspace `{}` is there, without a terminal: the daemon did not say in which directory it is.",
-                workspace.address
-            )))
+        Err(ref error @ StartWithSessionError::NoDirectory { ref workspace }) => {
+            println!("Started {}", line(workspace));
+            bail!(CmdError::failed(error.to_string()))
         }
         Err(StartWithSessionError::SessionNotStarted { workspace, error }) => {
             println!("Started {}", line(&workspace));
@@ -207,7 +204,14 @@ fn without_session(address: &WorkspaceAddress, error: &StartSessionError) -> Str
             let CmdError::Failed(why) = not_started(error);
             format!("The workspace `{address}` is there, with a terminal: {why}")
         }
-        _ => format!("The workspace `{address}` is there, without a terminal: {error}"),
+        StartSessionError::CommandNotStarted { .. } => {
+            format!("The workspace `{address}` is there, with a terminal: {error}")
+        }
+        StartSessionError::DirectoryUnusable { .. }
+        | StartSessionError::WorktreeNotMade { .. }
+        | StartSessionError::NotStarted { .. } => {
+            format!("The workspace `{address}` is there, without a terminal: {error}")
+        }
     }
 }
 
@@ -218,6 +222,10 @@ fn no_answer(daemon: &ControlPlane, error: &SendError) -> CmdError {
         SendError::Unavailable { .. } => CmdError::failed(
             "The daemon does not say whether the workspace was made: its workspaces or its sessions do not run, or \
              they broke off. Its log says why. Look with `komrade workspace list` before you ask again.",
+        ),
+        SendError::Unreadable => CmdError::failed(
+            "The daemon answered what this command cannot read, so it is not known whether the workspace was made. \
+             Look with `komrade workspace list` before you ask again.",
         ),
         error => daemon.unsent(error),
     }
@@ -948,6 +956,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_answer_that_cannot_be_read_does_not_say_that_nothing_was_made() {
+        let socket = SocketArgs {
+            socket: Some("/run/k.sock".into()),
+        };
+        let daemon = ControlPlane::at(socket).unwrap();
+
+        let said = no_answer(&daemon, &SendError::Unreadable).to_string();
+
+        assert!(
+            said.contains("not known whether the workspace was made"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_session_whose_command_did_not_start_is_there_as_a_terminal() {
+        let error = StartSessionError::CommandNotStarted {
+            id: "a1b2c3d4".into(),
+            reason: "no tmux".to_owned(),
+        };
+
+        let said = without_session(&"kp/metrics".parse().unwrap(), &error);
+
+        assert!(said.contains("is there, with a terminal: "), "{said}");
+    }
+
     #[tokio::test]
     async fn a_workspace_without_a_directory_is_there_without_a_terminal() {
         let daemon = FakeDaemon::with(Answers {
@@ -968,7 +1003,7 @@ mod tests {
 
         assert_eq!(
             done.unwrap_err().to_string(),
-            "The workspace `kp/metrics` is there, without a terminal: the daemon did not say in which directory it is."
+            "the workspace `kp/metrics` is there, without a session: it has no directory on this machine"
         );
     }
 

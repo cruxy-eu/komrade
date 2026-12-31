@@ -14,7 +14,7 @@ Three kinds of user type them: me, a script, and an agent in a session.
 |---|---|---|
 | A factory | Its name or an alias. No address names one. | `acme` |
 | A project | Its name or an alias. | `komrade`, `platform` |
-| A workspace | Its project, its folders and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them, and a branch with a slash where [no project is called so](architecture/addresses.md#the-four-forms). | `komrade/fix-inbox`, `platform/0.19/main`, `.`, `inbox selection`, `fix/offset` |
+| A workspace | Its project, its folders and its name. Inside a workspace: `.`. Loosely: words of its address, its title, its branch or its prompt, and a branch with a slash where [no project is called so](architecture/addresses.md#the-four-forms). | `komrade/fix-inbox`, `platform/0.19/main`, `.`, `inbox selection`, `fix/offset` |
 | A session | Its name in its workspace. The project may be left out when it is the one I am in, or when one project alone has that workspace. A free session: its name on this machine. Any: its ID, or the 8 characters of it that komrade prints. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.`, `notes` |
 | A Komrade | Its name. | `yuri` |
 | Me | My name. | `tom` |
@@ -23,8 +23,10 @@ Three kinds of user type them: me, a script, and an agent in a session.
 An [address](domains/workspaces.md#address) is a workspace, a session, a Komrade or me, but a [free session](domains/sessions.md#the-free-session), which has none.
 No command needs a machine to find a workspace, a session or a Komrade.
 
-Every command takes `--json`, which prints what the operation answered.
+Every command takes `-o json`, which prints what the operation answered.
+*Built* for `komrade whoami`, `komrade session list`, `komrade radio`, `komrade questions` and `komrade journal`.
 A command that changes something takes `--request <id>`: sent twice with the same id, it happens once.
+*Built* for `komrade radio` alone.
 A command whose lines nobody reads any more, as in `komrade workspace list | head -1`, leaves them out and does the rest of its work.
 
 ## Inside a session
@@ -67,7 +69,7 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
   It fails when the token does not hold, and in an agent that komrade did not start.
 - **The one agent CLI is `claude`.**
 - *Not built yet*: `--brief-file`, `komrade agent list`, and the dispatch in `komrade whoami`.
-  Next to the two variables above, an agent has `KOMRADE_SESSION`, the ID of its session, and `KOMRADE_AGENT_RUN`, that of its start, for its hooks.
+  Next to the two variables above, an agent has `KOMRADE_SESSION`, the ID of its session, `KOMRADE_AGENT_RUN`, that of its start, `KOMRADE_BIN`, the komrade that its hooks run, and `KOMRADE_SOCKET`, the socket of the daemon.
 
 ## Factories
 
@@ -80,6 +82,8 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
 | `komrade factory move <factory> --hub <machine>` | Moves its state to another machine, with that of all its projects. |
 | `komrade factory rm <factory>` | Removes a factory with no project and no Komrade left. It names those that are left. |
 
+*Not built yet*: `komrade factory move`, and `--board` of `komrade factory set`.
+
 ## Projects
 
 | Command | Does |
@@ -89,6 +93,8 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
 | `komrade project add <name> --factory <factory> [--dir <path>] [--repo <url>]... [--default <repo>]... [--code <code>=<repo>]... [--alias <a>]...` | Declares a project of a factory, with its directory on this machine, which is made when it is not there. With no `--dir` it is below `[daemon] workspaces_root`. Its repositories are those of the clones in its directory, and those that `--repo` names, by the URL of a remote, which a machine with no clone [clones from](domains/workspaces.md#cloning-one), or as `github.com/owner/name`. `--default` names, in the same way, those that a new workspace takes when I name none, and each of them is the project's too. `--code w=github.com/owner/name` gives a repository its [code](domains/workspaces.md#a-code-for-a-repository). *Assumed*: `--factory` may be left out when there is one factory; with several the refusal names them. |
 | `komrade project set <project> [--factory <factory>] [--dir <path>] [--repo <url>]... [--default <repo>]... [--no-default] [--code <code>=<repo>]... [--no-code <repo>]... [--alias <a>]... [--no-aliases]` | Changes its factory, its directory on this machine, its repositories, its [default set](domains/workspaces.md#the-default-set), the codes of its repositories, or its aliases. *Assumed*: it goes to another factory only when both have the same hub. What it names replaces what the project had; `--no-aliases` takes every alias away, and with `--no-default` a new workspace takes every repository again. `--repo` leaves the default set alone. `--code` changes the [code](domains/workspaces.md#a-code-for-a-repository) of the repository it names and `--no-code` takes it away, and every other repository keeps its own. |
 | `komrade project rm <project>` | Removes a project that has [no workspace left](domains/workspaces.md#removing-a-project) but clones, which stay on their disk. It names those that are left. |
+
+*Not built yet*: `komrade project show`.
 
 ## Workspaces
 
@@ -266,7 +272,7 @@ All are built.
 - **`komrade answer` waits five seconds for the agent to take it.**
   When it does not, the answer is there all the same, the command says that it was not taken yet, and its exit code is 3.
   One that came too late, because the question ended with something else, is a failure, and says how it ended.
-- **While what is decided is not [kept](domains/questions.md#what-is-kept), each of them says so**, with why.
+- **While what is decided is not [kept](domains/questions.md#what-is-kept), `komrade answer` and the list of `komrade questions` say so**, with why.
 - **What an agent wrote stands behind `>`**, so none of it looks like a line of komrade.
 
 ## Stamps
@@ -301,6 +307,8 @@ A stamp that was sent to another workspace is refused, and so is one that was no
 | `komrade gate list [<factory>]`, `komrade gate resolve <gate> <resolution>...` | Lists the gates that wait, and settles one. |
 | `komrade board <factory> [--mission <m>]` | Prints the board: the tasks in their columns. |
 
+*Not built yet*: none of these commands.
+
 ## Komrades
 
 | Command | Does |
@@ -315,6 +323,8 @@ A stamp that was sent to another workspace is refused, and so is one that was no
 | `komrade roster rm <komrade> [--keep-home]` | Removes it. Its home directory is kept when asked. |
 
 `roster` is used because `komrade komrade` reads badly.
+
+*Not built yet*: none of these commands.
 
 ## The journal
 
@@ -353,6 +363,8 @@ The rest of the table comes later.
 | `komrade machine label <machine> <label>... [--capacity <sessions>]` | Sets its labels and how many sessions it takes. |
 | `komrade machine rm <machine>` | Takes it out of the fleet. It refuses while it is the hub of a factory or the home of a Komrade. |
 
+*Not built yet*: `komrade machine show` and `komrade machine label`.
+
 ## The daemon and its clients
 
 | Command | Does |
@@ -363,6 +375,8 @@ The rest of the table comes later.
 | `komrade hq` | Opens komrade HQ, the `komrade_hq` next to `komrade`, on macOS, and leaves it running: closing the terminal does not close it, and what it logs goes to `hq.log` in the data directory, which starts anew above 5 MiB, with the one before kept as `hq.log.old`. It says so when the app is not installed, and how to get it. |
 | `komrade menubar install`, `komrade menubar uninstall` | The menu bar item, on macOS. |
 | `komrade skill install [<agent-cli>]` | Puts komrade's skills where an agent CLI finds them, for agents I start by hand. |
+
+*Not built yet*: `komrade daemon status` and `komrade skill install`.
 
 ## What becomes of today's commands
 
@@ -376,4 +390,3 @@ The rest of the table comes later.
 | `komrade machine pair`, `add`, `list`, `rm` | Stay. Adding a machine brings it into the fleet, both ways. |
 | `komrade daemon`, `daemon install`, `menubar install` | Stay. `--orchestrator` goes. |
 | `komrade start` | Stays, and starts a workspace. It made an issue of the old factory before. |
-| The issue commands | Go, with the old factory. Work starts from `komrade task create` and `komrade dispatch start`. |

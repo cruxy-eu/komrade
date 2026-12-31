@@ -746,6 +746,7 @@ pub fn place_of_a_row(row: &StampRow) -> String {
         RowPlace::Outdated => "its text is another one now".to_owned(),
         RowPlace::Gone => "not there any more".to_owned(),
         RowPlace::NotKnown => "its file was not read".to_owned(),
+        RowPlace::DiffTooLarge => "the diff is too large".to_owned(),
     };
     format!("{}, {place}", row.path)
 }

@@ -2782,7 +2782,9 @@ impl ChangeState {
                     .map(|file| file.view.path_in_repository.clone())
                     .collect()
             });
-            (change.clone(), name, files)
+            let held = self.held.get(change);
+            let missing = held.and_then(|held| held.listings().err());
+            (change.clone(), name, files, missing)
         });
         let on_changes: Vec<_> = on_changes.collect();
         self.stamping.view(self.subject.row(), &on_changes)

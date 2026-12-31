@@ -155,7 +155,7 @@ I remove one with `komrade project rm`.
 What is in its directory stays.
 
 - **A project with a workspace left stays**, and the refusal names each of them: I archive or remove them first.
-  So does one whose workspaces are not known, and one in which a workspace is being made.
+  So does one whose workspaces are not known, and one in which a workspace is being started, adopted or renamed.
   A record that [cannot be read](#a-record-that-cannot-be-read) counts as a workspace.
 - **An adopted clone does not hold it back.**
   When only clones are left, the project goes, and komrade forgets them as workspaces.
@@ -294,7 +294,7 @@ Its identity is its project, its folders and its name: `komrade/fix-inbox`.
 | Rule | Why |
 |---|---|
 | It is unique in its folder of its project. | The project, the folders and the name are its identity, and its address. |
-| It is never reused, but by a clone that was [forgotten with its project](#removing-a-project), in the same directory. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. That clone is no new one: it never went, and keeps when it was placed. |
+| It is never reused, but after a start that [took everything back](#what-it-starts-from), and by a clone that was [forgotten with its project](#removing-a-project), in the same directory. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. That clone is no new one: it never went, and keeps when it was placed. |
 | It names no machine. | A workspace is found by what it is for, wherever it runs. |
 | Its hub hands it out. | A project has one writer, so two machines never hand out one name. |
 
@@ -505,7 +505,7 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 | Pinned | Whether I pinned it to the top of its project. |
 | Mission and dispatch | The [mission](orchestration.md#mission) and the [dispatch](orchestration.md#dispatch) that made it, when one did. |
 | Parent | Its parent workspace, when it has one. |
-| First session | What its first session is started with: an agent CLI, a model and a brief, or my shell alone. |
+| First session | Whether my shell is started in it once it is made. What the session of [`start-workspace-with-session`](../architecture/control-plane.md#starting-a-workspace-with-its-session) runs is not kept here. |
 | Unfinished | What its machine began and did not finish: making its worktrees, or removing them, and whether that was forced. See [what was cut off](#what-was-cut-off). |
 
 How its tabs are laid out is [kept next to it](#its-tabs-and-panes).
@@ -903,9 +903,10 @@ A session can also live in the home of a Komrade, or in no place at all.
 - **A session of a workspace starts in its directory, on its machine**, and its name is unique in the workspace.
   That machine hands the name out, because a workspace is on one machine.
 - **The hub keeps no session.**
-  It keeps what the first session of a workspace is started with, and the machine that runs a session keeps the session.
+  It keeps whether my shell is the first session of a workspace, and the machine that runs a session keeps the session.
 - **Neither feature names the other.**
-  When a workspace was made and asks for a first session, the host routes that to `sessions`, which starts it in the directory.
+  When a workspace was made and asks for my shell, the host routes that to `sessions`, which starts it in the directory.
+  For [`start-workspace-with-session`](../architecture/control-plane.md#starting-a-workspace-with-its-session) the host asks `workspaces` for the workspace, and then `sessions` for the session.
   When a worktree is adopted, `workspaces` asks for what runs there to become part of the workspace, and before the worktrees of one go, for what runs there to end, both through a contract that the host fills with `sessions`.
   Once it was archived or removed, the host routes that to `sessions` too, which ends what was started meanwhile.
 - **The inbox joins the two.**
@@ -946,7 +947,7 @@ The hub of a factory keeps its workspaces as resources, on the model of [kiberne
   tmux, git and the file system are the truth, and the machine reads them again when asked.
 - **Its machine makes the spec true.**
   It compares what is bound to it with what is there, and acts: a clone, a worktree per repository.
-  Once the worktrees are made, the first session is started by `sessions`, to which the host routes it.
+  Once the worktrees are made, `sessions` starts the first session, when there is to be one.
   See [the machine reconciles](../architecture/fleet.md#the-machine-reconciles).
 - **Found, and never kept**: worktrees, and which branch is checked out.
   What is found of a session is in [sessions](sessions.md#what-is-found-and-not-kept).
@@ -980,7 +981,7 @@ Invariants:
 | **Root** | `Workspace`, in `komrade_workspaces`. |
 | **Identifier** | Its `ProjectName`, its folders, each a `FolderName`, and its `WorkspaceName`. |
 | **Entities** | None. |
-| **Value objects** | Its title and prompt, when it was placed at its address, which tells it from the next one there, its repositories with the branches of each stack, its placement and binding, pinned, its mission and dispatch, its parent, and what its first session is started with: an agent CLI, a model and a brief, or nothing. |
+| **Value objects** | Its title and prompt, when it was placed at its address, which tells it from the next one there, its repositories with the branches of each stack, its placement and binding, pinned, its mission and dispatch, its parent, and whether my shell is its first session. |
 | **Store** | `WorkspaceStore`, at the hub of its factory, in the archive: load every root of a project, save one, remove one. |
 
 Invariants:
@@ -990,11 +991,12 @@ Invariants:
 - The directory of one with several repositories holds their worktrees, and is none itself.
 - A repository joins it only while its worktrees are all made, and it is neither archived nor being removed.
 - Each of its repositories is one of its project's.
-- Its name is unique in its folder of its project, and was never used there before.
+- Its name is unique in its folder of its project, and is [never reused](#its-name) there but in the two cases that its rules name.
 - It is bound once, and its binding never changes.
 - It is placed at its address once, and the moment of that never changes.
 - Its parent is in a project of the same factory, and it is not its parent's ancestor.
-- A branch of a repository belongs to one workspace of its project at most that is not archived.
+- A branch of a repository belongs to one workspace of its project at most.
+  One that is archived has let go of it, once its worktrees are gone.
 
 ### The layout of the panes
 

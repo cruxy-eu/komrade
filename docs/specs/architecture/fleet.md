@@ -13,7 +13,7 @@ What an agent in a session is to komrade, its hooks and its status, is in [agent
 Built:
 
 - **Sessions in tmux.**
-  Every session is a tmux session on the default server, named after its worktree.
+  Every session is a tmux session on the default server, named after its address, and a free one after its name or its directory.
   Session commands live under `komrade session`.
 - **The daemon as a per-user service.**
   `komrade daemon` runs one per machine and per user, as a launchd agent or a systemd user unit.
@@ -23,11 +23,13 @@ Built:
 - **The lobby.**
   Removing the session I am in, with `komrade session rm` or `komrade stop`, drops me in the picker instead of closing my terminal.
   See [removing a session](#removing-a-session-and-the-lobby).
+- **[The terminal of a session in HQ](#a-terminal-in-hq)**, for the sessions of this machine.
+- **[An active and an idle daemon](#active-and-idle)**, with the polling that I start and stop.
 - **Two machines pair.**
   Every daemon has a key, `komrade machine pair|add|list|rm` let one daemon reach another, and a machine that is reached can be asked whether it is there.
 
 Target: everything else in this document.
-The daemon gets its roles from the fleet directory, a workspace replaces the half of a session that was its path, a machine reconciles what a hub binds to it, HQ draws the terminal of a session, and daemons speak the control plane to each other.
+The daemon gets its roles from the fleet directory, a machine reconciles what a hub on another machine binds to it, and daemons speak the control plane to each other.
 The order is in [the plan](../plan.md), phases A and F.
 
 ## The daemon
@@ -97,7 +99,8 @@ It still reconciles, delivers mail and wakes Komrades: those are not reads, and 
 The feature `fleet` says whether it is active or idle, and whether it polls GitHub, as [the health of the daemon](control-plane.md#the-health-of-the-daemon), and following that is no read.
 The menu bar item follows the health, and its menu starts and stops the polling and switches GitHub off and on.
 The daemon carries that to review, whose rows and forges then work or rest: neither feature names the other.
-In the target it also shows what needs me.
+It also shows [how many agents wait for me](../domains/questions.md#how-i-notice).
+*Target*: it shows all that needs me, also the gates and the failed checks.
 
 #### Where that is kept
 
@@ -124,11 +127,18 @@ A session is a tmux session with my shell, in the directory of its [place](../do
   Two panes of HQ then never fight over one tmux session's current window.
   Tom decided it on 2026-12-11: see [settled](../open-questions.md#by-tom-on-2026-12-11).
 - **A tmux session that komrade starts says what it is**, in its options: its place, the project and the workspace or the Komrade, and the session's name.
-  Today it says its directory alone, and once it was renamed also the ID of its session.
+  Today it says its directory and that komrade started it, and once it was renamed also the ID of its session.
   Its name is only what it is listed as.
   This replaces `@komrade_worktree`, which named a directory.
 - **The session keeps running while I am elsewhere**, detached or disconnected, and with no daemon running.
   Killing that tmux session, or the tmux server, ends it.
+- **tmux has ten seconds to answer a command**, but for one that waits for me: a question in a popup, and a terminal that I attached to.
+  Then the command is given up, and what it was to do is not known: it may have been done.
+  So no session counts as gone because tmux was slow, and one whose end is not known stays.
+  A command that may start the server has sixty seconds, because the server reads my configuration first.
+- **A tmux that hangs is asked one thing until it answers**, and every other command waits ten seconds for that and is not sent.
+  Many commands in its queue would have macOS say that no server runs, and the next `tmux new-session` would start a second one in its place.
+  The question also ends when the server is gone, and then a start makes a new one.
 - **It is an ordinary tmux session**, so it shows up in `C-b s` next to my own, and I attach to it from any terminal.
 - **The screen lives in tmux**, so the machine reads it without attaching, and can type a line into it from outside.
   The picker's preview reads it. An agent CLI with no hooks would get its mail as [one typed line](agents.md#how-mail-reaches-an-agent), which is in no step yet.
@@ -173,9 +183,11 @@ A session on another machine is opened through the mesh, as [a terminal in HQ](#
 
 ### Removing a session, and the lobby
 
-Built today, on today's sessions, where a session is a worktree with its tmux session.
+Built.
+`komrade session rm` ends a session in a workspace alone, and the workspace stays.
+A free session that a worktree was made for takes it along.
 
-- **Removing refuses first, then removes the worktree, then ends the tmux session, and forgets the session last.**
+- **Removing a session with its worktree refuses first, then removes the worktree, then ends the tmux session, and forgets the session last.**
   It refuses when work would be lost and I did not force it.
   `komrade session rm` may run inside the very tmux session it ends: the daemon does the work, and goes on without it.
   A daemon that is killed on the way leaves the session in the list, and never a tmux session that no session has.
@@ -204,7 +216,8 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
   When uncommitted changes or unpushed commits would be, it asks in a tmux popup over my client, which needs no terminal of its own, so `! komrade stop` works from an agent: `y` stops it anyway, anything else spares it.
   A question that got no answer, as when another popup is open over my client, ends nothing, and the command says so and fails.
   `komrade stop -f` asks nothing.
-  In an adopted workspace it removes the workspace too, and the question also names the other sessions there with an agent that works: the session ends, the worktree goes, and the other komrade sessions in it end as well.
+  In a workspace it removes the workspace too, and the question also names the other sessions there with an agent that works: the session ends, the worktree goes, and the other komrade sessions in it end as well.
+  When the workspace is the clone itself, the clone stays, and the session alone ends.
 - **Both open git at the worktree of the session they remove**, not where they run, so an agent that left its worktree, or a session of another repository, is removed from its own repository.
 - **Killing a session by hand still closes its window**, `C-b x` among them: the lobby is komrade's, not a tmux setting such as `detach-on-destroy`.
 
@@ -217,12 +230,13 @@ Where I sit is a contract next to it, `Seat` of `komrade_session`, and it says w
 Its commands run without the variables that it is told to drop, and the binary `komrade` names those that make a command [one of an agent](agents.md#who-asks): the first tmux command starts the server, which hands its environment to every shell after that, so a server that komrade started from the shell of an agent would make each new shell of mine speak as that agent.
 komrade cannot do that for a server that an agent starts itself, by typing `tmux`: the shells of that one ask as the agent.
 `komrade_machine` uses them to start, end, attach to and type into a session, and the binary says that they are those of tmux.
-In the target it is `komrade_machine`, the terminal runtime behind the contract `Terminals` of `komrade_session`: the sans-IO core decides what to start, attach to, type or end, `komrade_machine` does it, and no feature names tmux.
+`komrade_machine` is the terminal runtime behind the contract `Terminals` of `komrade_session`: the sans-IO core decides what to start, attach to, type or end, `komrade_machine` does it, and no feature names tmux.
 Another runtime would be another backend and another seat behind the same contracts.
 
 ## A terminal in HQ
 
-*Target.*
+Built, for the sessions of this machine.
+*Target*: a session on another machine, in HQ and with `komrade attach`.
 
 HQ is one more tmux client.
 A tab of HQ shows one session: the session's machine runs an attach to it, and HQ draws the bytes with a terminal emulator.
@@ -272,7 +286,8 @@ sequenceDiagram
 
 ## The machine reconciles
 
-*Target.*
+Partly built: for the workspaces whose hub is this machine.
+*Target*: what a hub on another machine binds to it.
 
 The hub says what should be, and the machine makes it true.
 The model is Kubernetes', through the kibernetika crates, and none of its runtime: no containers, no cluster, no node, no scheduler process.
@@ -299,7 +314,7 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
 | A workspace that got [another repository](../domains/workspaces.md#adding-a-repository) | No worktree of that one | Makes it, next to the others, on the workspace's branch. |
 | A workspace that was made | No directory, or not every worktree | Makes nothing: I [deleted it by hand](../domains/workspaces.md#what-was-cut-off). Reports what is missing. |
 | A workspace | Its directory and worktrees | Nothing. Reports each worktree's branch and stack. |
-| A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell, and the agent and its hooks when the spec names one. |
+| A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell. |
 | Nothing | A worktree below the directory of a project | Reports it as discovered, and does nothing more. It is a workspace once I adopt it. |
 | A workspace being removed | Its worktrees | Refuses when work would be lost, or another git repository would go with one, except at the paths that the consent of the removal names. Then has `sessions` end its sessions, and only once they ended removes the worktrees, then its finalizer. |
 
@@ -446,7 +461,7 @@ A diff that a daemon sends to another one is for reading: it is shown, and never
 | My daemon → the machine of a session | The mesh, a subject stream | The terminal of the session: bytes one way, keys and size the other |
 | My daemon → every daemon | The mesh, the journal's operation | The entries after the number it holds |
 | Any daemon ↔ any daemon | The mesh, `komrade_mesh_protocol` | Pairing, and the fleet directory |
-| Daemon → GitHub | `komrade_github`, with my login | Pull requests, for review: asked when someone looks, and never at an interval. No review is sent. |
+| Daemon → GitHub | `komrade_github`, with my login | Pull requests, for review: asked when someone looks, and every five minutes after I started the polling. A merge that I ask for is sent, and no review. |
 | Daemon → Forgejo, later | Its adapter, with a token | Pull requests |
 | Daemon → the git of a forge | `git fetch`, into review's own clones and the clones of workspaces | Commits |
 | Feature → feature, in one daemon | The [event bus](events.md), routed by `komrade_daemon` | What happened: a session that stopped, a task that became ready, a verdict |
@@ -459,6 +474,7 @@ Machines talk only in these ways: never does one reach into another's tmux, file
 The order is in [the plan](../plan.md).
 
 - **Phase A** builds the model on one machine: the fleet of one with its directory, workspaces with their git adapter, the feature `sessions` over the session and machine crates that stay, `komrade_daemon`, the clients on the control plane, and the terminal in HQ.
+  All of these are there.
 - **Phase F** builds the fleet: one trust list, the control plane over the mesh, machines that report and reconcile, hubs on other machines, mail across machines, attach from anywhere, and one journal of the fleet.
 
 Nothing between them depends on a second machine: an address names no machine and every factory has a hub from the start, so phase F moves hubs and work to other machines and redoes nothing.

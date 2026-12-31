@@ -69,6 +69,7 @@ impl<B: Backend> Cmd for DisplayPopup<'_, B> {
     /// What tmux exited with, or none when a signal ended it. It says of the command in the popup only what tmux does
     /// not say by itself.
     type Output = Option<i32>;
+    const WAITS_FOR: WaitsFor = WaitsFor::Me;
 
     fn handle(process: CmdProcess) -> Result<Option<i32>, TmuxError> {
         match process.child {

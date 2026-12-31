@@ -578,10 +578,20 @@ pub struct ToSend {
     /// What the change is called: `komrade#104`, or its branch.
     pub title: String,
     pub head: CommitId,
+    pub diff: DiffAtHead,
     /// Which head of the change `head` is.
     pub placed_at: PlacedAt,
     /// How many bytes one message has at most.
     pub most: usize,
+}
+
+/// Whether comments can be placed in the diff of the head that they are sent about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffAtHead {
+    /// One that has no place is of a file that could not be read, which may be read later.
+    Read,
+    /// It is not read however long I wait, so nothing has a place, and that holds up nothing.
+    TooLarge,
 }
 
 /// Whether what is to be sent of `thread` is a Keep, which asks for nothing by itself.
@@ -1242,16 +1252,20 @@ impl ReviewLog {
         }
         let placed = threads.iter().map(|(it, comment)| {
             let comment = *comment;
-            let sits = match places.get(&it.id) {
-                Some(sits) => Cow::Borrowed(sits),
+            let as_written = || Sits {
+                path: it.anchor.parts().path.clone(),
+                placed: Placed::Outdated,
+                line: None,
+                old_lines: OldLines::Stay,
+            };
+            let sits = match (places.get(&it.id), send.diff) {
+                (Some(sits), _) => Cow::Borrowed(sits),
+                (None, DiffAtHead::TooLarge) => Cow::Owned(as_written()),
                 // I cannot take it off any more, so it would hold up the change for good.
-                None if self.review_of(comment).is_some() => Cow::Owned(Sits {
-                    path: it.anchor.parts().path.clone(),
-                    placed: Placed::Outdated,
-                    line: None,
-                    old_lines: OldLines::Stay,
-                }),
-                None => return Err(TakeError::NotPlaced { comment }),
+                (None, DiffAtHead::Read) if self.review_of(comment).is_some() => {
+                    Cow::Owned(as_written())
+                }
+                (None, DiffAtHead::Read) => return Err(TakeError::NotPlaced { comment }),
             };
             Ok((*it, sits))
         });

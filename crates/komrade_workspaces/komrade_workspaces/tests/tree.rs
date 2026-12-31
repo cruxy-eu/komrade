@@ -733,3 +733,83 @@ fn a_project_whose_records_could_not_be_read_is_read_again_with_the_next_look() 
     assert_eq!(kp.contents.folders[0].contents.workspaces.len(), 1);
     assert_eq!(loads(&hub.handle(Input::SearchDue, now())), 0);
 }
+
+/// The repositories of the clones that `hub` tells of the project `called`, by path. None when it says nothing of it.
+fn clones_told(hub: &Workspaces, called: &str) -> Option<Vec<String>> {
+    let clones = hub.tree().clones;
+    let told = clones.get(&called.parse().expect("a project name"))?;
+    let paths = told.iter().map(|it| it.path.display().to_string());
+    Some(paths.collect())
+}
+
+#[test]
+fn a_clone_that_git_cannot_read_for_once_stays_and_a_worktree_whose_clone_is_gone_does_not() {
+    let clone = FoundWorktree {
+        kind: WorktreeKind::Clone,
+        ..worktree("/git/kp/main", "main")
+    };
+    let bare = FoundBareClone {
+        path: "/git/kp/docs.git".into(),
+        origin: "git@github.com:acme/docs.git".parse().expect("a URL"),
+    };
+    let mut hub = hub();
+    hub.handle(kp(), now());
+    hub.handle(loaded(vec![]), now());
+    let mut finds = |worktrees: Vec<FoundWorktree>, bare_clones, broken: &[&str]| {
+        let broken = broken.iter().map(|path| (path.into(), "no config".into()));
+        let checkouts = FoundCheckouts {
+            worktrees,
+            bare_clones,
+            broken: broken.collect(),
+            ..FoundCheckouts::default()
+        };
+        let directory = "/git/kp".into();
+        hub.handle(
+            Input::Found {
+                directory,
+                checkouts,
+            },
+            now(),
+        );
+        clones_told(&hub, "kp").expect("it was searched")
+    };
+
+    let linked = worktree("/git/kp/fix", "fix");
+    finds(vec![clone.clone(), linked], vec![bare], &[]);
+    let all = ["/git/kp/docs.git", "/git/kp/fix", "/git/kp/main"];
+    let unread = finds(vec![], vec![], &all);
+    let read_again = finds(vec![clone], vec![], &["/git/kp/docs.git"]);
+    let gone = finds(vec![], vec![], &[]);
+
+    assert_eq!(unread, ["/git/kp/docs.git", "/git/kp/main"]);
+    assert_eq!(read_again, ["/git/kp/docs.git", "/git/kp/main"]);
+    assert_eq!(gone, Vec::<String>::new());
+}
+
+#[test]
+fn a_project_inside_another_waits_for_a_search_that_began_after_it_was_declared() {
+    let docs = HubProject {
+        name: "docs".parse().expect("a project name"),
+        aliases: BTreeSet::new(),
+        directory: Some("/git/kp/docs".into()),
+        ..project()
+    };
+    let search = Output::Search {
+        directory: "/git/kp".into(),
+        projects: vec!["/git/kp".into(), "/git/kp/docs".into()],
+    };
+    let mut hub = hub();
+    hub.handle(kp(), now());
+
+    let both = Input::ProjectsStated {
+        projects: vec![project(), docs],
+    };
+    hub.handle(both, now());
+    // This one does not know that the directory of `docs` is to be looked at, and says nothing of it.
+    let outdated = hub.handle(found(vec![]), now());
+
+    assert_eq!(clones_told(&hub, "docs"), None);
+    assert!(outdated.contains(&search), "{outdated:?}");
+    hub.handle(found(vec![]), now());
+    assert_eq!(clones_told(&hub, "docs"), Some(vec![]));
+}
