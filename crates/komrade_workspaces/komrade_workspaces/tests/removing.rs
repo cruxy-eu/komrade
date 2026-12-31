@@ -1540,6 +1540,7 @@ fn a_project_whose_directory_is_gone_says_so_and_both_ways_out_and_each_of_them_
         "`/git/kp` cannot be read: it is not there",
         "Bring its directory back",
         "`komrade project set kp --dir <path>`",
+        "searched again within five minutes",
     ] {
         assert!(said.contains(says), "{said}");
     }
