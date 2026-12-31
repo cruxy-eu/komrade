@@ -786,6 +786,20 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
         })
     );
     assert_eq!(
+        serde_json::to_value(StartWorkspaceError::NoOrigin {
+            project: "kp".parse().expect("a project"),
+            clones: vec!["/git/kp/notes".into()],
+            reason: "no `origin` names the one of `/git/kp/notes`".into(),
+        })
+        .expect("written"),
+        json!({
+            "error": "no-origin",
+            "project": "kp",
+            "clones": ["/git/kp/notes"],
+            "reason": "no `origin` names the one of `/git/kp/notes`",
+        })
+    );
+    assert_eq!(
         serde_json::to_value(StartWorkspaceError::NotFinished {
             workspace: "kp/0.19/authz".parse().expect("an address"),
             reason: "there is no branch `main`".into(),

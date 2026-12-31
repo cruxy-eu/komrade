@@ -16,6 +16,8 @@ pub struct MockBackend {
     /// The commands that tmux does not answer in time.
     hangs_at: &'static [&'static str],
     hangs: Hangs,
+    /// What tmux says to every command, which it refuses.
+    refuses: Option<&'static str>,
 }
 
 impl Default for MockBackend {
@@ -29,6 +31,7 @@ impl Default for MockBackend {
             failed_lists: Mutex::new(0),
             hangs_at: &[],
             hangs: Hangs::default(),
+            refuses: None,
         }
     }
 }
@@ -62,6 +65,12 @@ impl MockBackend {
     /// Have tmux not answer these `commands` in time.
     pub fn with_no_answer_to(mut self, commands: &'static [&'static str]) -> Self {
         self.hangs_at = commands;
+        self
+    }
+
+    /// Have tmux refuse every command, and say `why`.
+    pub fn with_refusal(mut self, why: &'static str) -> Self {
+        self.refuses = Some(why);
         self
     }
 
@@ -112,6 +121,9 @@ impl Backend for MockBackend {
         if self.hangs_at.contains(&name.as_str()) {
             let within = std::time::Duration::from_secs(1);
             return Err(TmuxError::NoAnswer { within });
+        }
+        if let Some(why) = self.refuses {
+            return Err(TmuxError::CommandError(why.to_owned()));
         }
         if name == "list-clients" {
             let mut failed_lists = self.failed_lists.lock().unwrap();

@@ -2385,16 +2385,15 @@ impl Review {
                     Ok(found) => match found.get(&repository) {
                         Some(Some(item)) => Ok(LookedUp::Item(item.clone())),
                         Some(None) => Ok(LookedUp::Nothing),
-                        None => {
-                            let reason = format!("it said nothing of {repository}");
-                            Err(FeedError::Unreachable { reason })
-                        }
+                        None => Err(LookedUp::NotShown),
                     },
-                    Err(error) => Err(error.clone()),
+                    Err(error) => Err(LookedUp::NotAnswered {
+                        error: error.clone(),
+                    }),
                 };
-                let found = said.unwrap_or_else(|error| {
+                let found = said.unwrap_or_else(|nothing| {
                     let known = self.known_item(&repository, look_up.number);
-                    known.unwrap_or(LookedUp::NotAnswered { error })
+                    known.unwrap_or(nothing)
                 });
                 look_up.found.insert(repository, found);
             }
