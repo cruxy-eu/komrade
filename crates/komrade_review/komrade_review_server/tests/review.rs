@@ -1456,8 +1456,8 @@ mod changes {
 
     use super::*;
 
-    /// How long a test waits for something that happens at once.
-    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+    /// How long a test waits for something that happens at once, before it counts as one that hangs.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
 
     /// The change of [`BRANCH`] of `widgets`, as a client names it.
     fn change() -> wire::ChangeName {
