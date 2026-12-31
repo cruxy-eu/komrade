@@ -1,7 +1,13 @@
 //! Whose child a process is.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use komrade_pty::said_by;
+
+/// How long `ps` may take. It answers within milliseconds, and waits for a disk that hangs.
+const LISTED_WITHIN: Duration = Duration::from_secs(10);
 
 /// Why it is not known whose child a process is.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -16,15 +22,22 @@ pub(crate) enum ProcessesError {
 /// `process`, its parent, the parent of that, and so on.
 pub(crate) fn with_those_above(process: u32) -> Result<BTreeSet<u32>, ProcessesError> {
     let not_listed = |reason: String| ProcessesError::NotListed { reason };
-    let listed = Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid="])
-        .output()
-        .map_err(|error| not_listed(error.to_string()))?;
-    if !listed.status.success() {
-        return Err(not_listed(listed.status.to_string()));
+    let mut ps = Command::new("ps");
+    ps.args(["-A", "-o", "pid=,ppid="]);
+    let listed = listed_by(ps, LISTED_WITHIN).map_err(not_listed)?;
+    among(&listed, process).ok_or(ProcessesError::NoSuchProcess { process })
+}
+
+/// What `ps` lists, or why it is not known.
+fn listed_by(mut ps: Command, within: Duration) -> Result<String, String> {
+    let ps = ps.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let ps = ps.map_err(|error| error.to_string())?;
+    let (mut ps, [listed, _]) = said_by(ps, within).map_err(|error| format!("`ps`: {error}"))?;
+    let ended = ps.wait().map_err(|error| error.to_string())?;
+    if !ended.success() {
+        return Err(format!("`ps`: {ended}"));
     }
-    among(&String::from_utf8_lossy(&listed.stdout), process)
-        .ok_or(ProcessesError::NoSuchProcess { process })
+    Ok(String::from_utf8_lossy(&listed).into_owned())
 }
 
 /// The same among `processes`: lines of a process and its parent. `None` when `process` is not one of them.
@@ -63,5 +76,18 @@ mod tests {
     fn this_process_is_the_child_of_its_parent() {
         let above = with_those_above(std::process::id()).unwrap();
         assert!(above.contains(&std::os::unix::process::parent_id()));
+    }
+
+    #[test]
+    fn a_list_that_does_not_come_in_time_or_whole_is_not_known_also_when_some_of_it_came() {
+        let listed = |script: &str| {
+            let mut ps = Command::new("sh");
+            ps.args(["-c", script]);
+            listed_by(ps, Duration::from_millis(300))
+        };
+        let hangs = listed("echo 40 1; exec sleep 3");
+        let late = "`ps`: it did not end within 0.3 seconds".to_owned();
+        assert_eq!(hangs, Err(late));
+        assert!(listed("echo 40 1; exit 1").is_err());
     }
 }
