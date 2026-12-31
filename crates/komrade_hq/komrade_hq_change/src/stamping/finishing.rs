@@ -1,10 +1,10 @@
 //! Finishing a review with what I wrote on the code: the strip of it, and what goes along.
 
 use komrade_hq_shell::{ChangeRef, RowId, Toast, ToastSubject, ToastTone};
-use komrade_review_api::{ReadState, StampKind, Stands, ThreadNow};
+use komrade_review_api::{ReadState, StampKind, Stands, ThreadNow, Threads};
 
 use super::{KeysAre, Stamping, named};
-use crate::drafting::{Intent, NotWritten, Wrote};
+use crate::drafting::{Heard, Intent, NotWritten, Wrote};
 use crate::finishing::{self, Along, Finish, Finishing, FinishingCommand, HeardIn};
 use crate::sending::Sends;
 use crate::state::ChangeEvent;
@@ -56,10 +56,10 @@ impl Stamping {
             return;
         };
         let to = self.goes_to_whom(Some(row));
-        let along = Sends::new(row.clone(), std::slice::from_ref(&finish.change), to);
+        let along = Sends::along(row.clone(), finish.change.clone(), to);
         self.drafting.push(Intent::Finish {
             finish: Box::new(finish),
-            along: along.map(Box::new),
+            along: Box::new(along),
         });
     }
 
@@ -80,8 +80,15 @@ impl Stamping {
 
     /// What of mine on `change`, which is one of `row`, would go along now.
     pub(crate) fn goes_along(&self, row: Option<&RowId>, change: &ChangeRef) -> Along {
-        let waits = self.threads(change).unwrap_or_default().iter();
-        let waits: Vec<&ThreadNow> = waits
+        if self.drafting.waits_before_the_review(change) {
+            return Along::NotKnownYet;
+        }
+        let threads = match self.heard.get(change).map(Heard::to_send) {
+            Some(Threads::Ready { threads }) => threads,
+            Some(Threads::Loading | Threads::NotRead) | None => return Along::NotKnownYet,
+        };
+        let waits: Vec<&ThreadNow> = threads
+            .iter()
             .filter(|it| it.thread.stands == Stands::NotSent)
             .collect();
         if !waits.iter().any(|it| asks_for_something(it)) {
@@ -98,7 +105,7 @@ impl Stamping {
     pub(super) fn was_finished(
         &mut self,
         finish: Finish,
-        along: Option<Sends>,
+        along: Sends,
         answer: &Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
     ) -> Vec<ChangeEvent> {
@@ -107,9 +114,9 @@ impl Stamping {
         let why = match answer {
             Ok(_) => {
                 self.finishing.was_kept(&change);
-                let along = along.filter(|sends| self.has_something_for(sends));
-                if let Some(along) = along {
-                    self.drafting.push(Intent::Send(Box::new(along)));
+                if self.has_something_for(&along) {
+                    // It takes all that was not sent, and what I wrote meanwhile is of the next review.
+                    self.drafting.resume(Intent::Send(Box::new(along)));
                 }
                 return vec![ChangeEvent::Unsay(about)];
             }
@@ -132,7 +139,11 @@ impl Stamping {
 
     /// Whether something goes with `sends`, or was on its way already. The strip said so before when nothing does.
     fn has_something_for(&self, sends: &Sends) -> bool {
-        let threads = self.threads(sends.change()).unwrap_or_default();
+        let threads = match self.heard.get(sends.change()).map(Heard::to_send) {
+            Some(Threads::Ready { threads }) => threads,
+            // Review knows, or says why not.
+            Some(Threads::Loading | Threads::NotRead) | None => return sends.has_somebody(),
+        };
         threads.iter().any(|it| match it.thread.stands {
             Stands::OnItsWay => true,
             Stands::NotSent => sends.has_somebody() && asks_for_something(it),

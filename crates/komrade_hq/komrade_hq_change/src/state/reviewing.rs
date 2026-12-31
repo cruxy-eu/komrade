@@ -7,13 +7,12 @@ use super::new_files::Before;
 use super::{ChangeEvent, ChangeState, Held, HeldFiles, HeldIs, Jumping, Took, names};
 use crate::drafting::Heard;
 use crate::finishing::{self, FinishingCommand, FinishingView};
+use crate::view::Missing;
 
-/// What the stream said of a change while its code stayed as it was. The places of what I wrote are those of that code.
+/// What the stream said of the files of a change while its code stayed as it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Newer {
     files: ChangeFiles,
-    /// None while it said nothing more of them.
-    threads: Option<Threads>,
 }
 
 /// What becomes of other code of a change than is on the screen.
@@ -25,6 +24,17 @@ pub(super) enum OtherCode {
 }
 
 impl Newer {
+    fn stands(&self) -> finishing::Newer {
+        let why = match &self.files {
+            ChangeFiles::Ready(_) | ChangeFiles::Fetching { .. } => return finishing::Newer::Waits,
+            ChangeFiles::NoPullRequest => Missing::NoPullRequest,
+            ChangeFiles::NoBase { .. } => Missing::NoBase,
+            ChangeFiles::TooLarge { .. } => Missing::TooLarge,
+            ChangeFiles::Unavailable { reason, .. } => Missing::Unavailable(*reason),
+        };
+        finishing::Newer::CannotBeShown { why }
+    }
+
     pub(super) fn is_marked(&mut self, marked: &FilesMarked) {
         if let ChangeFiles::Ready(at) = &mut self.files
             && (&at.head, &at.base) == (&marked.head, &marked.base)
@@ -72,15 +82,13 @@ impl Held {
         };
         match (other, is_other) {
             (OtherCode::Waits, true) => {
-                let threads = self.newer.take().and_then(|it| it.threads);
-                self.newer = Some(Newer { files, threads });
+                self.newer = Some(Newer { files });
                 Took::NothingOfItsFiles
             }
             (OtherCode::Waits | OtherCode::Shows, _) => {
-                if let ChangeFiles::Ready(_) = &files
-                    && let Some(threads) = self.newer.take().and_then(|it| it.threads)
-                {
-                    heard.hear(threads);
+                if let ChangeFiles::Ready(_) = &files {
+                    self.newer = None;
+                    heard.newer_code_shows();
                 }
                 self.take_files(files)
             }
@@ -89,8 +97,8 @@ impl Held {
 
     /// Hears what I wrote, or keeps it with the code that it is on.
     pub(super) fn hear_or_hold(&mut self, threads: Threads, heard: &mut Heard) {
-        match &mut self.newer {
-            Some(newer) => newer.threads = Some(threads),
+        match self.newer {
+            Some(_) => heard.hear_of_newer_code(threads),
             None => heard.hear(threads),
         }
     }
@@ -110,10 +118,8 @@ impl ChangeState {
         let at = changes.iter().position(|it| it == change)?;
         let repository = (changes.len() > 1).then(|| names(changes).remove(at));
         let held = self.held.get(change)?;
-        let newer = match held.newer {
-            Some(_) => finishing::Newer::Waits,
-            None => finishing::Newer::Nothing,
-        };
+        let newer = held.newer.as_ref();
+        let newer = newer.map_or(finishing::Newer::Nothing, Newer::stands);
         let along = self.stamping.goes_along(self.subject.row(), change);
         self.stamping.finishing().view(
             (repository, held.heads.last_verdict.clone()),
@@ -194,12 +200,10 @@ impl ChangeState {
         let Some(held) = self.held.get_mut(change) else {
             return;
         };
-        let Some(Newer { files, threads }) = held.newer.take() else {
+        let Some(Newer { files }) = held.newer.take() else {
             return;
         };
-        if let Some(threads) = threads {
-            self.stamping.heard(change).hear(threads);
-        }
+        self.stamping.heard(change).newer_code_shows();
         let took = held.take_files(files);
         self.took(change, took, before);
     }

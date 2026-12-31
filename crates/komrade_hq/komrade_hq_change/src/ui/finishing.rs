@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Div, Entity, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px,
+    AnyElement, Div, Entity, FontWeight, Hsla, Rems, SharedString, Stateful, div, prelude::*, px,
 };
 use gpui_component::input::{Textarea, TextareaState};
 use komrade_hq_shell::Clock;
@@ -21,6 +21,15 @@ const FROM_THE_EDGE: f32 = 24.;
 /// How far a field of `gpui_component` has its text from its edge.
 const TEXT_IN_A_FIELD: f32 = 10.;
 
+/// How far it has its text from its top and its bottom.
+const OVER_TEXT_IN_A_FIELD: f32 = 8.;
+
+/// How high a line in it is.
+const LINE_IN_A_FIELD: Rems = Rems(1.25);
+
+/// How far a verdict has its letter from its edge.
+const IN_A_PILL: f32 = 8.;
+
 /// The strip. The code keeps what is left of the height.
 pub(super) fn strip(
     review: &FinishingView,
@@ -36,7 +45,17 @@ pub(super) fn strip(
             .child(words::before(before, clock.now))
     });
     let verdicts = words::VERDICTS.map(|it| verdict(it, &review.stage, theme, run));
-    let repository = review.repository.clone();
+    let verdicts = div().flex().items_center().gap(px(8.)).children(verdicts);
+    let verdicts = match review.repository.clone() {
+        Some(repository) => div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(div().text_color(theme.muted).child(repository))
+            .child(verdicts),
+        // The letters are in line with the words, and the one that I chose sticks out.
+        None => verdicts.ml(px(-IN_A_PILL)),
+    };
     div()
         .debug_selector(|| "finishing".to_owned())
         .flex_none()
@@ -58,14 +77,7 @@ pub(super) fn strip(
                 .items_center()
                 .justify_between()
                 .gap(px(10.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .children(repository.map(|it| div().text_color(theme.muted).child(it)))
-                        .children(verdicts),
-                )
+                .child(verdicts)
                 .child(along(&review.along, theme)),
         )
         .child(
@@ -91,6 +103,9 @@ fn verdict(verdict: Verdict, stage: &FinishingStage, theme: &Theme, run: &Run) -
     let (key, name) = words::verdict(verdict);
     let run = Rc::clone(run);
     let named = format!("verdict:{key}");
+    let letter = div()
+        .debug_selector(move || format!("letter:{key}"))
+        .flex_none();
     let pill = div()
         .id(SharedString::from(named.clone()))
         .debug_selector(move || named)
@@ -98,7 +113,7 @@ fn verdict(verdict: Verdict, stage: &FinishingStage, theme: &Theme, run: &Run) -
         .flex_none()
         .items_center()
         .gap(px(8.))
-        .px(px(8.))
+        .px(px(IN_A_PILL))
         .py(px(4.))
         .rounded(px(6.))
         .cursor_pointer()
@@ -110,16 +125,18 @@ fn verdict(verdict: Verdict, stage: &FinishingStage, theme: &Theme, run: &Run) -
         true => pill
             .bg(theme.raised)
             .child(
-                kbd(key, theme)
-                    .bg(colour_of(verdict, theme))
-                    .border_color(colour_of(verdict, theme))
-                    .text_color(theme.bg)
-                    .font_weight(FontWeight::SEMIBOLD),
+                letter.child(
+                    kbd(key, theme)
+                        .bg(colour_of(verdict, theme))
+                        .border_color(colour_of(verdict, theme))
+                        .text_color(theme.bg)
+                        .font_weight(FontWeight::SEMIBOLD),
+                ),
             )
             .child(name),
         false => pill
             .text_color(theme.muted)
-            .child(kbd(key, theme))
+            .child(letter.child(kbd(key, theme)))
             .child(name),
     }
 }
@@ -127,6 +144,7 @@ fn verdict(verdict: Verdict, stage: &FinishingStage, theme: &Theme, run: &Run) -
 /// That the change moved on, with what shows it.
 fn moved_on(review: &FinishingView, theme: &Theme, run: &Run) -> Option<Div> {
     let (came, shows) = words::moved_on(review.moved_on?);
+    let on_what_i_see = words::on_what_i_see(&review.stage);
     let run = Rc::clone(run);
     Some(
         div()
@@ -137,8 +155,8 @@ fn moved_on(review: &FinishingView, theme: &Theme, run: &Run) -> Option<Div> {
             .gap(px(8.))
             .child(div().size(px(6.)).rounded_full().bg(theme.accent))
             .child(came)
-            .child(div().text_color(theme.muted).child(words::ON_WHAT_I_SEE))
-            .child(
+            .children(on_what_i_see.map(|it| div().text_color(theme.muted).child(it)))
+            .children(shows.map(|shows| {
                 div()
                     .id("show-newer")
                     .debug_selector(|| "show-newer".to_owned())
@@ -148,8 +166,8 @@ fn moved_on(review: &FinishingView, theme: &Theme, run: &Run) -> Option<Div> {
                         let command = FinishingCommand::ShowNewer;
                         run(ChangeCommand::Finishing(command), window, cx);
                     })
-                    .child(shows),
-            ),
+                    .child(shows)
+            })),
     )
 }
 
@@ -158,7 +176,7 @@ fn along(along: &Along, theme: &Theme) -> Div {
     let (what, goes) = words::along(along);
     let to = match along {
         Along::Stamps { to, .. } => Some(to.to_string()),
-        Along::Nothing | Along::Nobody { .. } => None,
+        Along::Nothing | Along::NotKnownYet | Along::Nobody { .. } => None,
     };
     div()
         .debug_selector(|| "goes-along".to_owned())
@@ -187,7 +205,8 @@ fn my_words(review: &FinishingView, field: &Entity<TextareaState>, theme: &Theme
     let still = |text: SharedString, colour: Hsla| {
         div()
             .px(px(TEXT_IN_A_FIELD))
-            .py(px(4.))
+            .py(px(OVER_TEXT_IN_A_FIELD))
+            .line_height(LINE_IN_A_FIELD)
             .text_color(colour)
             .child(text)
             .into_any_element()
@@ -198,6 +217,7 @@ fn my_words(review: &FinishingView, field: &Entity<TextareaState>, theme: &Theme
             Textarea::new(field)
                 .appearance(false)
                 .bordered(false)
+                .text_size(theme.text_size)
                 .into_any_element(),
         ),
         FinishingStage::Choosing { .. }
@@ -233,7 +253,14 @@ fn my_words(review: &FinishingView, field: &Entity<TextareaState>, theme: &Theme
                 .px(px(TEXT_IN_A_FIELD))
                 .text_size(theme.small_size)
                 .text_color(says)
-                .child(words::hint(&review.stage)),
+                .child(words::hint(review)),
+        )
+        .child(
+            div()
+                .px(px(TEXT_IN_A_FIELD))
+                .text_size(theme.small_size)
+                .text_color(theme.muted)
+                .child(words::NO_AGENT_HEARS_IT),
         )
 }
 

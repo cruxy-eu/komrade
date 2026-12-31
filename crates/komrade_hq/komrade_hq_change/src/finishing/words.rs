@@ -1,10 +1,13 @@
 //! What the strip that finishes a review says in words.
 
-use komrade_review_api::{LastVerdict, Timestamp, Verdict};
+use komrade_hq_shell::Connection;
+use komrade_review_api::{LastVerdict, Timestamp, Verdict, WrittenText};
 
-use super::{Along, FinishingStage, MovedOn};
+use super::{Along, FinishingStage, FinishingView, MovedOn};
 use crate::drafting::NotWritten;
+use crate::overview::short;
 use crate::overview::words::{ago, counted};
+use crate::words::missing;
 
 /// What opens it, in the head of Changes.
 pub const REVIEW: &str = "Review";
@@ -28,22 +31,45 @@ pub fn verdict(verdict: Verdict) -> (&'static str, &'static str) {
 }
 
 /// What the keys do now, or why there is nothing for them to do. It is under the words.
-pub fn hint(stage: &FinishingStage) -> String {
-    match stage {
-        FinishingStage::Choosing { refused: None, .. } => {
-            "Choose with A, R or C. esc closes this, and keeps your words.".to_owned()
+pub fn hint(review: &FinishingView) -> String {
+    match &review.stage {
+        FinishingStage::Choosing {
+            chosen: None,
+            refused: None,
+        } => "Choose with A, R or C. esc closes this, and keeps your words.".to_owned(),
+        FinishingStage::Choosing {
+            chosen: Some(verdict),
+            refused: None,
+        } => {
+            let finishes = finishes(*verdict, &review.words);
+            format!("{finishes}, esc closes this, and keeps your words.")
         }
         FinishingStage::Choosing {
             refused: Some(reason),
             ..
         } => format!("The review was not finished. {reason}"),
-        FinishingStage::Writing { .. } => "⏎ finishes, ⇧⏎ starts a new line, esc goes back to A, \
-                                           R and C. No agent is sent your verdict or these words."
-            .to_owned(),
-        FinishingStage::OnItsWay { .. } => "The review is on its way.".to_owned(),
-        FinishingStage::NotKnown { reason, .. } => {
-            format!("Nobody knows whether the review was kept. {reason} ⏎ asks once more.")
+        FinishingStage::Writing { verdict, .. } => {
+            let finishes = finishes(*verdict, &review.words);
+            format!("{finishes}, ⇧⏎ starts a new line, esc goes back.")
         }
+        FinishingStage::OnItsWay { .. } => "The review is on its way.".to_owned(),
+        FinishingStage::NotKnown { head, reason, .. } => format!(
+            "Nobody knows whether the review was kept. {reason} ⏎ asks once more for the one of {}.",
+            short(head)
+        ),
+    }
+}
+
+/// What stands under that, whatever the keys do. The stamps alone are mailed.
+pub const NO_AGENT_HEARS_IT: &str = "No agent is sent your verdict or your words.";
+
+/// When `⏎` finishes. Review refuses a review that says nothing, and it alone knows what I wrote since the last one.
+fn finishes(verdict: Verdict, words: &WrittenText) -> &'static str {
+    match verdict {
+        Verdict::RequestChanges | Verdict::Comment if words.as_str().trim().is_empty() => {
+            "⏎ finishes with words or a new stamp"
+        }
+        Verdict::RequestChanges | Verdict::Comment | Verdict::Approve => "⏎ finishes",
     }
 }
 
@@ -51,6 +77,7 @@ pub fn hint(stage: &FinishingStage) -> String {
 pub fn along(along: &Along) -> (String, &'static str) {
     match along {
         Along::Nothing => ("No stamps".to_owned(), "go along"),
+        Along::NotKnownYet => ("Not known yet".to_owned(), "how many stamps go along"),
         Along::Stamps { count, .. } => {
             (stamps(*count), go(*count, "goes along, to", "go along, to"))
         }
@@ -90,22 +117,33 @@ pub fn before(before: &LastVerdict, now: Timestamp) -> String {
     format!("You {did} {when}. What you finish now takes its place.")
 }
 
-/// That the change moved on, and what shows it.
-pub fn moved_on(moved_on: MovedOn) -> (String, &'static str) {
+/// That the change moved on, and what shows it, when that can be shown.
+pub fn moved_on(moved_on: MovedOn) -> (String, Option<&'static str>) {
     match moved_on {
         MovedOn::Commits { count } => (
             format!("{} came while you were here.", counted(count, "commit")),
-            go(count as usize, "Show it", "Show them"),
+            Some(go(count as usize, "Show it", "Show them")),
         ),
         MovedOn::Somehow => (
             "The change moved on while you were here.".to_owned(),
-            "Show it",
+            Some("Show it"),
         ),
+        MovedOn::CannotBeShown { why } => {
+            let (_, reason) = missing(why, Connection::Live);
+            (reason.to_owned(), None)
+        }
     }
 }
 
-/// What stands next to it.
-pub const ON_WHAT_I_SEE: &str = "You finish on what you see.";
+/// What stands next to it. A review that is asked for already is of the code that was there then.
+pub fn on_what_i_see(stage: &FinishingStage) -> Option<&'static str> {
+    match stage {
+        FinishingStage::Choosing { .. } | FinishingStage::Writing { .. } => {
+            Some("You finish on what you see.")
+        }
+        FinishingStage::OnItsWay { .. } | FinishingStage::NotKnown { .. } => None,
+    }
+}
 
 /// What a toast says when the strip is closed by then.
 pub(crate) fn not_finished(why: &NotWritten) -> &'static str {

@@ -330,10 +330,14 @@ pub(crate) fn in_the_review(key: &str, stage: &FinishingStage) -> Option<ChangeC
         "escape" => FinishingCommand::Close,
         // What it does elsewhere is not what I mean by it here.
         "enter" => match stage {
-            FinishingStage::NotKnown { .. } => FinishingCommand::Finish,
-            FinishingStage::Choosing { .. }
+            FinishingStage::Choosing {
+                chosen: Some(_), ..
+            }
             | FinishingStage::Writing { .. }
-            | FinishingStage::OnItsWay { .. } => FinishingCommand::Nothing,
+            | FinishingStage::NotKnown { .. } => FinishingCommand::Finish,
+            FinishingStage::Choosing { chosen: None, .. } | FinishingStage::OnItsWay { .. } => {
+                FinishingCommand::Nothing
+            }
         },
         _ => return None,
     };

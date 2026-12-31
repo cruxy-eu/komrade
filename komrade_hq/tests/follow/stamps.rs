@@ -433,6 +433,14 @@ async fn a_review_that_i_finish_is_kept_with_my_words_and_the_stamps_go_to_the_a
     app.presses("enter");
     app.until(|view| view.finishing.is_none() && view.stamps.not_sent == 0)
         .await;
+    app.presses("shift-r");
+    app.until(|view| {
+        view.finishing
+            .as_ref()
+            .is_some_and(|it| it.before.is_some())
+    })
+    .await;
+    app.presses("escape");
     app.does(ChangeCommand::InTheList(ListCommand::Toggle));
     app.until_they_stand(&[(1, RowStands::Sent), (2, RowStands::Sent)])
         .await;

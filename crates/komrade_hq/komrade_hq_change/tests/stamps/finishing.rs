@@ -3,10 +3,11 @@
 use komrade_control_api::{Change, Revision};
 use komrade_hq_change::finishing::words;
 use komrade_hq_change::{
-    Agents, Along, Finish, FinishingCommand, FinishingStage, FinishingView, MovedOn, OpensOn,
+    Agents, Along, Finish, FinishingCommand, FinishingStage, FinishingView, Missing, MovedOn,
+    OpensOn,
 };
 use komrade_kernel::WorkspaceAddress;
-use komrade_review_api::{ContentChange, HeadsNow, LastVerdict, ReadState, Verdict};
+use komrade_review_api::{ContentChange, FetchFailure, HeadsNow, LastVerdict, ReadState, Verdict};
 
 use super::*;
 
@@ -243,7 +244,7 @@ fn a_review_that_is_not_kept_sends_nothing() {
     };
     assert_eq!(reason, "It could not be kept, so it was not done.");
 
-    let [again] = &finishes(&does(&mut hq, FinishingCommand::Finish))[..] else {
+    let [again] = &finishes(&press(&mut hq, &["enter"]))[..] else {
         panic!("one review");
     };
     assert_eq!(again.request, 2, "nothing was made with the first one");
@@ -298,9 +299,10 @@ fn what_nobody_answered_is_asked_again_as_it_was() {
     types(&mut hq, "The name first.");
     let first = finishes(&press(&mut hq, &["enter"]));
     hq.takes(not_answered());
-    let FinishingStage::NotKnown { reason, .. } = strip(&hq).stage else {
+    let FinishingStage::NotKnown { reason, head, .. } = strip(&hq).stage else {
         panic!("nobody knows");
     };
+    assert_eq!(head, first[0].head);
     assert_eq!(reason, "The daemon went away.");
 
     // Another verdict or other words could make a second review.
@@ -308,6 +310,12 @@ fn what_nobody_answered_is_asked_again_as_it_was() {
     types(&mut hq, "Something else.");
     hq.arrives(pushed());
     press(&mut hq, &["escape", "shift-r"]);
+    let hint = words::hint(&strip(&hq));
+    let which = format!("⏎ asks once more for the one of {}.", &head[..7]);
+    assert!(
+        hint.ends_with(&which),
+        "newer code is on the screen: {hint}"
+    );
     let again = press(&mut hq, &["enter"]);
     assert_eq!(finishes(&again), first);
     hq.answered(again);
@@ -432,7 +440,7 @@ fn a_refusal_of_words_alone_leaves_them_to_be_sent_again() {
     let mut hq = with(&[]);
     let events = press(&mut hq, &["shift-r", "c", "enter"]);
     hq.answered(events);
-    let hint = words::hint(&strip(&hq).stage);
+    let hint = words::hint(&strip(&hq));
     assert_eq!(
         hint,
         "The review was not finished. Only an approval says enough without a word. Write one, or put a stamp on the code."
@@ -465,4 +473,110 @@ fn what_was_said_of_my_stamps_is_kept_when_the_change_goes_back_to_what_i_see() 
     }
     assert_eq!(strip(&hq).moved_on, None);
     assert_eq!(hq.stamps().len(), 1);
+}
+
+#[test]
+fn enter_finishes_also_from_the_verdicts_once_i_chose_one() {
+    let mut hq = with(&[]);
+    let events = press(&mut hq, &["shift-r", "a", "escape", "enter"]);
+    assert_eq!(finishes(&events).len(), 1);
+}
+
+#[test]
+fn a_stamp_that_i_set_while_the_review_is_on_its_way_waits_until_the_others_went() {
+    let mut hq = with(&[StampKind::Rename]);
+    let finish = press(&mut hq, &["shift-r", "r", "enter"]);
+    let before = strip(&hq).along;
+    hq.clicks(unified(4, 7));
+    press(&mut hq, &["b"]);
+    assert_eq!(strip(&hq).along, before, "it is of the next review");
+    let events = hq.answered(finish);
+    assert!(
+        matches!(
+            asked(&events)[..],
+            [
+                Write::Finish(_),
+                Write::Take(_),
+                Write::Mail(_),
+                Write::End(_),
+                Write::Add(_)
+            ]
+        ),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_stamp_of_another_hq_on_newer_code_goes_along_and_is_counted() {
+    let mut hq = with(&[]);
+    press(&mut hq, &["shift-r", "a"]);
+    let theirs = thread(1, StampKind::Bad, new(lines(5, 1)), Stands::NotSent);
+    let patch = GREETING.replace("goodbye", "farewell");
+    hq.arrives(message(&patch, &[theirs]));
+    let along = strip(&hq).along;
+    assert!(matches!(along, Along::Stamps { count: 1, .. }), "{along:?}");
+    let events = press(&mut hq, &["enter"]);
+    let events = hq.answered(events);
+    assert!(
+        matches!(asked(&events)[..], [Write::Finish(_), Write::Take(_), ..]),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_stamp_that_review_has_not_answered_is_not_counted_as_none() {
+    let mut hq = with(&[]);
+    hq.clicks(unified(3, 7));
+    let kind = StampKind::Bad;
+    let stamp = hq.run(ChangeCommand::Stamp { kind });
+    press(&mut hq, &["shift-r"]);
+    assert_eq!(strip(&hq).along, Along::NotKnownYet);
+    hq.answered(stamp);
+    let along = strip(&hq).along;
+    assert!(matches!(along, Along::Stamps { count: 1, .. }), "{along:?}");
+}
+
+#[test]
+fn code_that_cannot_be_read_any_more_is_not_said_to_have_moved_on() {
+    let mut hq = with(&[]);
+    press(&mut hq, &["shift-r"]);
+    let was = last_line(&hq);
+    let reason = FetchFailure::HeadNotFound;
+    let files = ChangeFiles::Unavailable {
+        head: "1".repeat(40),
+        reason,
+    };
+    hq.arrives(StreamMessage::Change(Change {
+        revision: Revision::new(100),
+        change: ContentChange::FilesChanged(files),
+    }));
+    let why = Missing::Unavailable(reason);
+    assert_eq!(strip(&hq).moved_on, Some(MovedOn::CannotBeShown { why }));
+    assert_eq!(last_line(&hq), was);
+    let (says, shows) = words::moved_on(MovedOn::CannotBeShown { why });
+    assert!(says.starts_with("Its commits cannot be fetched"), "{says}");
+    assert_eq!(shows, None, "nothing is there to show");
+}
+
+#[test]
+fn the_strip_says_when_a_verdict_needs_words_or_a_stamp() {
+    let mut hq = with(&[]);
+    press(&mut hq, &["shift-r"]);
+    for (key, starts) in [
+        ("a", "⏎ finishes, "),
+        ("r", "⏎ finishes with words or a new stamp, "),
+        ("c", "⏎ finishes with words or a new stamp, "),
+    ] {
+        press(&mut hq, &[key]);
+        for _ in ["in the words", "at the verdicts"] {
+            let hint = words::hint(&strip(&hq));
+            assert!(hint.starts_with(starts), "{hint}");
+            if let FinishingStage::Writing { .. } = strip(&hq).stage {
+                press(&mut hq, &["escape"]);
+            }
+        }
+    }
+    press(&mut hq, &["c"]);
+    types(&mut hq, "Later.");
+    assert!(words::hint(&strip(&hq)).starts_with("⏎ finishes, "));
 }

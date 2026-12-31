@@ -108,6 +108,18 @@ impl Sends {
         })
     }
 
+    /// Sends what goes along with a review of `change`. I am not told when that is nothing.
+    pub(crate) fn along(row: RowId, change: ChangeRef, to: Option<Address>) -> Self {
+        Self {
+            row,
+            change,
+            rest: VecDeque::new(),
+            to,
+            next: Next::Take,
+            so_far: SoFar::Something,
+        }
+    }
+
     pub(crate) fn change(&self) -> &ChangeRef {
         &self.change
     }

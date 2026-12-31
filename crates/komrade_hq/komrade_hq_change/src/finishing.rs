@@ -10,6 +10,7 @@ use komrade_kernel::Address;
 use komrade_review_api::{Given, LastVerdict, ReadState, Verdict, Words, WrittenText};
 
 use crate::drafting::NotWritten;
+use crate::view::Missing;
 use crate::words::not_written;
 
 pub mod words;
@@ -112,6 +113,8 @@ pub enum FinishingStage {
     /// Nobody said whether it was kept.
     NotKnown {
         verdict: Verdict,
+        /// The commit that the review is of. Newer code may be on the screen by now.
+        head: String,
         reason: String,
     },
 }
@@ -134,14 +137,20 @@ pub enum MovedOn {
     Commits {
         count: u32,
     },
-    /// It is not known by how many commits, or there is no code of it any more.
+    /// It is not known by how many commits.
     Somehow,
+    /// Its files cannot be shown now, and why. It may be at the same commit still.
+    CannotBeShown {
+        why: Missing,
+    },
 }
 
 /// What of mine goes along with the review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Along {
     Nothing,
+    /// Review did not say yet what I wrote, or did not answer the last of it.
+    NotKnownYet,
     Stamps {
         count: usize,
         to: Address,
@@ -430,6 +439,7 @@ impl Finishing {
         let draft = self.draft()?;
         let moved_on = match newer {
             Newer::Nothing => None,
+            Newer::CannotBeShown { why } => Some(MovedOn::CannotBeShown { why }),
             Newer::Waits => Some(match (open.read, state) {
                 (ReadThen::UpToHere, Some(ReadState::Unread { new: Some(count) })) => {
                     MovedOn::Commits { count }
@@ -467,6 +477,7 @@ impl Finishing {
                 },
                 Stage::NotKnown { finish, reason } => FinishingStage::NotKnown {
                     verdict: finish.verdict,
+                    head: finish.head.clone(),
                     reason: reason.clone(),
                 },
             },
@@ -479,4 +490,8 @@ impl Finishing {
 pub(crate) enum Newer {
     Nothing,
     Waits,
+    /// It has none that can be shown.
+    CannotBeShown {
+        why: Missing,
+    },
 }

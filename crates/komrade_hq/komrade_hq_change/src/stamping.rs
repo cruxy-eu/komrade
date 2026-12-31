@@ -534,7 +534,7 @@ impl Stamping {
         let does = match asked.intent {
             Intent::Send(sends) => return self.sends_on(*sends, answer, seen),
             Intent::Finish { finish, along } => {
-                return self.was_finished(*finish, along.map(|it| *it), &answer, seen);
+                return self.was_finished(*finish, *along, &answer, seen);
             }
             Intent::At { does, .. } | Intent::With { does, .. } => does,
             Intent::ForHistory {

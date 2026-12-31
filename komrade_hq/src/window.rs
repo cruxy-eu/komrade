@@ -3880,8 +3880,14 @@ mod tests {
         assert!(line.bottom() < drawn.top());
         assert!(drawn.bottom() <= px(900.));
 
+        let words = cx.debug_bounds("words-of-the-review").expect("drawn");
+        let letter = cx.debug_bounds("letter:A").expect("it is drawn");
+        assert_eq!(letter.left(), words.left(), "they are in line");
+
         cx.simulate_keystrokes("r");
         assert_eq!(focus(&mut cx), Focus::TextInPlace);
+        let while_i_write = cx.debug_bounds("finishing").expect("it is drawn");
+        assert_eq!(while_i_write, drawn, "the strip does not jump");
         cx.simulate_input("The name first");
         let written = strip(&mut cx).expect("it is open").words;
         assert_eq!(written.as_str(), "The name first");
