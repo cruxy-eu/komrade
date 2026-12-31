@@ -1543,7 +1543,10 @@ fn answer_unsent(unsent: &SendError) -> AnswerOutcome {
 
 fn looked_up(answer: Result<Result<OneQuestion, ReadQuestionError>, SendError>) -> LookedUp {
     match answer {
-        Ok(Ok(OneQuestion::Over { .. } | OneQuestion::Unreadable { .. })) => LookedUp::IsOver,
+        Ok(Ok(OneQuestion::Over { over })) => LookedUp::IsOver {
+            counts: over.counts().map(<[_]>::to_vec),
+        },
+        Ok(Ok(OneQuestion::Unreadable { .. })) => LookedUp::IsOver { counts: None },
         Ok(Ok(OneQuestion::Open { .. }) | Err(ReadQuestionError::NoSuchQuestion { .. })) => {
             LookedUp::IsNotOver
         }
