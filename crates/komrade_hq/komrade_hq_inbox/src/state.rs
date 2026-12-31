@@ -570,7 +570,11 @@ impl InboxState {
                 }
                 None => events.push(InboxEvent::Say(is_not_listed(&workspace))),
             },
-            InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
+            InboxInput::WorkspaceMade { workspace } => {
+                // It may have the name of one that ended, whose row I never saw go.
+                self.ended.remove(&workspace);
+                self.awaited = Some(workspace);
+            }
             InboxInput::GitHubWanted => {
                 let why = why_github_is_not_asked(&self.inbox.sources, now);
                 events.extend(why.map(InboxEvent::Say));
@@ -1569,9 +1573,9 @@ impl InboxState {
             inbox.now = now;
             change(inbox);
         });
-        let is_settled = self.settling.is_settled(now);
+        let settling = &self.settling;
         self.left
-            .take_if(|it| is_settled && now - it.at > COMES_BACK_WITHIN);
+            .take_if(|it| settling.is_gone(it.at, now) && now - it.at > COMES_BACK_WITHIN);
         if let Some(row) = was.filter(|row| !self.has(row)) {
             // The one that took its place may be on its way too, and I was not on that one.
             self.left.get_or_insert(Left { row, at: now });
