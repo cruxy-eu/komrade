@@ -295,6 +295,8 @@ pub enum InboxEvent {
     /// The question whether a workspace ends is open, and has the keys until it closes.
     QuestionOpened,
     QuestionClosed,
+    /// The workspace was gone before I answered, so its question closed by itself.
+    QuestionClosedByItself,
     /// I chose to end a workspace, and agreed to lose what `consent` names. What comes of it is taken in as
     /// [`InboxInput::WorkspaceEnded`].
     EndChosen {
@@ -603,7 +605,7 @@ impl InboxState {
         let added = self.additions.settle(&self.inbox, &self.settling, now);
         events.extend(added.into_iter().map(InboxEvent::Unsay));
         let ended = self.endings.settle(&self.inbox, &self.settling, now);
-        events.extend(ended.into_iter().map(InboxEvent::Unsay));
+        events.extend(ended);
         let settled = self.adoptions.settle(&self.inbox, &self.settling, now);
         events.extend(settled.unsay.into_iter().map(InboxEvent::Unsay));
         if let Some(adopted) = settled.select {

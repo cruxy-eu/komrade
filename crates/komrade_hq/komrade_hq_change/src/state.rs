@@ -1740,7 +1740,13 @@ impl ChangeState {
         let on = self.on.as_ref()?;
         Some(self.held.get(on).map_or_else(
             || Overview::default().view(&on.branch, &ChangeSummary::default()),
-            |held| held.overview.view(&on.branch, &held.summary),
+            |held| {
+                let view = held.overview.view(&on.branch, &held.summary);
+                match held.is {
+                    HeldIs::Current => view,
+                    HeldIs::FromBefore => view.while_nobody_asks(),
+                }
+            },
         ))
     }
 
