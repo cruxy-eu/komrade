@@ -300,7 +300,8 @@ mod tests {
         };
         let starts: Asks = |tmux| tmux.new_session().execute().map(drop);
         let ends: Asks = |tmux| tmux.kill_session("$3:").execute();
-        for asks in [types, starts, ends] {
+        let renames: Asks = |tmux| tmux.rename_session("login").target("$3:").execute();
+        for asks in [types, starts, ends, renames] {
             let killed = asked("kill -9 $$", SHORT, asks);
             let refused = asked("echo no pane >&2; exit 1", SHORT, asks);
 
