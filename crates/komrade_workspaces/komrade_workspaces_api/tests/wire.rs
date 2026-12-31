@@ -7,15 +7,15 @@ use komrade_workspaces_api::{
     AskForge, BranchesToStartFrom, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange,
     BuildSizes, Caller, ChangeLayoutError, CleanBuildDirectories, Cleaned, CloseTab, Consent,
     Contents, Direction, Discovered, EndWorkspaceError, Ended, EveryWorkspace, FileList,
-    FileListChange, FilesIn, FilesLeft, FirstSession, Folder, ForgetWorkspace,
-    ForgetWorkspaceError, InConfiguredProject, LaidOut, LayoutChange, LayoutList, LeftBehind,
-    Lobby, MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Pane, PaneId,
-    PaneTab, PaneTree, PlaceTab, Placement, ProjectStatus, ProjectTree, Proposals,
-    ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
-    RenameWorkspace, RenameWorkspaceError, SessionThere, ShareSplit, Split, SplitId, StartOn,
-    StartWorkspace, StartWorkspaceError, TabPlace, ToGiveUp, Tree, TreeChange, TreeSearch,
-    Unfinished, UnfinishedEnd, UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose,
-    Workspace, WorkspaceLayout, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    FileListChange, FilesIn, FilesLeft, Folder, ForgetWorkspace, ForgetWorkspaceError,
+    InConfiguredProject, LaidOut, LayoutChange, LayoutList, LeftBehind, Lobby, MergedAt,
+    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Pane, PaneId, PaneTab, PaneTree,
+    PlaceTab, Placement, ProjectStatus, ProjectTree, Proposals, ProposeWorkspace, RemoveClone,
+    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RenameWorkspace,
+    RenameWorkspaceError, SessionThere, ShareSplit, Split, SplitId, StartOn, StartWorkspace,
+    StartWorkspaceError, TabPlace, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
+    UnfinishedEnd, UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace,
+    WorkspaceLayout, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -45,7 +45,6 @@ fn authz() -> Workspace {
         machine: "laptop".parse().expect("a machine name"),
         directory: Some("/git/kp/0.19/authz".into()),
         parent: Some("kp/main".parse().expect("an address")),
-        first_session: Some(FirstSession::Shell),
         repositories: vec![WorkspaceRepository {
             repository: "github.com/cymo-eu/kp".parse().expect("a repository"),
             branches: vec!["authz".parse().expect("a branch")],
@@ -158,7 +157,6 @@ fn the_tree_is_its_projects_with_their_folders_and_what_is_outside() {
                             "machine": "laptop",
                             "directory": "/git/kp/0.19/authz",
                             "parent": "kp/main",
-                            "first_session": "shell",
                             "repositories": [{
                                 "repository": "github.com/cymo-eu/kp",
                                 "branches": ["authz"],
@@ -202,7 +200,6 @@ fn an_adopted_workspace_that_is_archived_and_unfinished_says_so() {
         placement: Placement::Machine("laptop".parse().expect("a machine name")),
         directory: None,
         parent: None,
-        first_session: None,
         repositories: vec![],
         worktrees: vec![],
         archived_at: Some("2026-12-22T09:00:00Z".parse().expect("a moment")),
@@ -411,6 +408,8 @@ fn the_operations_are_read_by_their_name() {
         "operation": "start-workspace",
         "project": "kp",
         "prompt": "Fix authz",
+        // An older client asks for its session like this, and gets the workspace alone.
+        "first_session": "shell",
     }))
     .expect("read");
     let remove: WorkspacesOperation = serde_json::from_value(json!({
@@ -442,7 +441,6 @@ fn the_operations_are_read_by_their_name() {
             base: None,
             parent: None,
             placement: Placement::Anywhere,
-            first_session: None,
         })
     );
     let both = Consent {

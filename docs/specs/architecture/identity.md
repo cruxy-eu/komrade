@@ -272,7 +272,7 @@ Every piece of state has one writer, and lives on its writer's machine.
 | A project: its factory, its repositories, its default set, its codes, its directory on each machine | Definition | The fleet directory. |
 | A Komrade: its home, its agent CLI and model, its triggers | Definition | The fleet directory, for where it lives. The rest on its home machine. |
 | Forges, review's settings, the settings of the app | Definition | The configuration of each machine. |
-| Workspaces: their names, their placement, what each should be, what their first session is started with | Kept | The archive of the hub of their factory, written by the hub alone. |
+| Workspaces: their names, their placement, what each should be | Kept | The archive of the hub of their factory, written by the hub alone. |
 | Sessions: their places, their names, what each was started with | Kept | The machine that runs them, in `SessionStore`, which its archive fills. |
 | The key that signs the tokens of the sessions | Kept, made once | The machine that runs them, in `TokenKeyStore`, which its archive fills. |
 | What I am called | Kept | The fleet directory. |

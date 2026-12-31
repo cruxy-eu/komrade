@@ -712,7 +712,6 @@ fn on_the_pull_request(hub: &mut Workspaces) -> Vec<Output> {
         base: None,
         parent: None,
         placement: Placement::Anywhere,
-        first_session: None,
     };
     let request = Request::Start(asked);
     hears(

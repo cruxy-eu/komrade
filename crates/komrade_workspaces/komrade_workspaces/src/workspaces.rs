@@ -190,7 +190,6 @@ enum Step {
     /// That they were all made is being kept.
     Settling {
         workspace: Workspace,
-        directory: PathBuf,
         /// The workspace as it was kept last, with what is finished now.
         before: Workspace,
     },
@@ -1088,13 +1087,6 @@ pub enum WorkspacesEvent {
     },
     /// Its worktrees were not made after all. Nothing of it is left, and its name is free again.
     WorkspaceWithdrawn { workspace: Workspace },
-    /// Its worktrees were made, and it is at `directory` on its machine: its first session can start.
-    WorkspaceMade {
-        workspace: Workspace,
-        directory: PathBuf,
-        /// Who asked for the workspace, and so for that session.
-        asked_by: AskedBy,
-    },
     /// Its worktrees are gone, and its record stays.
     WorkspaceArchived {
         workspace: Workspace,
@@ -1492,14 +1484,7 @@ impl Workspaces {
                 }),
                 saved,
             ) => vec![self.left_out(id, workspace, repository, error, saved)],
-            (
-                Some(Step::Settling {
-                    workspace,
-                    directory,
-                    before,
-                }),
-                Ok(()),
-            ) => {
+            (Some(Step::Settling { workspace, before }), Ok(())) => {
                 self.keep(&workspace);
                 if let Some(Unfinished::Adding { .. }) = before.parts().unfinished {
                     return vec![Output::Answer {
@@ -1507,17 +1492,10 @@ impl Workspaces {
                         answer: Answer::RepositoryAdded(Ok(workspace)),
                     }];
                 }
-                vec![
-                    Output::Emit(WorkspacesEvent::WorkspaceMade {
-                        workspace: workspace.clone(),
-                        directory,
-                        asked_by: self.who_asked(id),
-                    }),
-                    Output::Answer {
-                        id,
-                        answer: Answer::Started(Ok(workspace)),
-                    },
-                ]
+                vec![Output::Answer {
+                    id,
+                    answer: Answer::Started(Ok(workspace)),
+                }]
             }
             (Some(Step::Settling { before, .. }), Err(error)) => {
                 let error = StartWorkspaceError::MadeNotKept {

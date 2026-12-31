@@ -354,8 +354,6 @@ fn of_workspaces(event: &WorkspacesEvent) -> Option<Happened> {
             let actor = who_asked(asked_by);
             Some(about_workspace(actor, workspace, Kind::WorkspaceRemoved))
         }
-        // It was placed already, and that is said again only when it is taken back.
-        WorkspacesEvent::WorkspaceMade { .. } => None,
         // It names a path and nothing else.
         WorkspacesEvent::CheckoutRemoved { .. } => None,
         // A state, and nothing that happened.
@@ -762,12 +760,6 @@ mod tests {
         for event in of_sessions {
             assert_eq!(kind(FeatureEvent::Sessions(Box::new(event))), None);
         }
-        let made = WorkspacesEvent::WorkspaceMade {
-            workspace: workspace(),
-            directory: SECRET.into(),
-            asked_by: AskedBy::Me,
-        };
-        assert_eq!(kind(FeatureEvent::Workspaces(Box::new(made))), None);
     }
 
     #[test]

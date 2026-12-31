@@ -17,7 +17,6 @@ use komrade_start_api::{
     Runs, Start, StartOperation, StartWithSessionError, StartWorkspaceWithSession,
     StartedWithSession,
 };
-use komrade_workspaces_api::StartWorkspace;
 
 use crate::control::Mounted;
 use crate::workspaces::ServedSessions;
@@ -76,12 +75,7 @@ async fn both(
 ) -> Option<Result<StartedWithSession, StartWithSessionError>> {
     let workspaces = mounted.workspaces.get()?;
     let sessions = mounted.served_sessions.get()?;
-    // That one would start next to the session that is asked for here.
-    let workspace = StartWorkspace {
-        first_session: None,
-        ..start.workspace
-    };
-    let made = workspaces.start_workspace(asked_by.clone(), workspace);
+    let made = workspaces.start_workspace(asked_by.clone(), start.workspace);
     let workspace = match made.await? {
         Ok(workspace) => workspace,
         Err(error) => {

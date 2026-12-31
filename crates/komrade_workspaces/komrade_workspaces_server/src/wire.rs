@@ -35,7 +35,6 @@ pub(crate) fn start(start: StartWorkspace) -> Request {
         base,
         parent,
         placement,
-        first_session,
     } = start;
     Request::Start(core::StartWorkspace {
         project,
@@ -53,9 +52,6 @@ pub(crate) fn start(start: StartWorkspace) -> Request {
             api::Placement::Anywhere => core::Placement::Anywhere,
             api::Placement::Machine(machine) => core::Placement::Machine { machine },
         },
-        first_session: first_session.map(|session| match session {
-            api::FirstSession::Shell => core::FirstSession::Shell,
-        }),
     })
 }
 
@@ -250,9 +246,6 @@ pub(crate) fn workspace(listed: &core::ListedWorkspace) -> api::Workspace {
         machine: kept.parts().machine.clone(),
         directory: listed.directory.as_deref().map(readable),
         parent: kept.parts().parent.clone(),
-        first_session: kept.parts().first_session.map(|session| match session {
-            core::FirstSession::Shell => api::FirstSession::Shell,
-        }),
         repositories: kept
             .parts()
             .repositories

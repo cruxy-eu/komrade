@@ -8,12 +8,11 @@ use komrade_kernel::{
     AskedBy, BranchName, NamedRepository, ProjectName, RemoteUrl, Repository, WorkspaceAddress,
 };
 use komrade_workspaces::{
-    AddRepository, AddRepositoryError, Answer, AtPath, BranchNaming, BranchStart, FirstSession,
-    FoundCheckouts, FoundWorktree, HubProject, IfOneFails, Input, KeptWorkspaces, Layout,
-    MakeCloneError, MakeWorktreeError, Output, RemoveWorktreeError, Request, RequestId,
-    StartWorkspaceError, TakeBackError, Taken, Unfinished, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceTitle, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
-    WorktreesNotMade,
+    AddRepository, AddRepositoryError, Answer, AtPath, BranchNaming, BranchStart, FoundCheckouts,
+    FoundWorktree, HubProject, IfOneFails, Input, KeptWorkspaces, Layout, MakeCloneError,
+    MakeWorktreeError, Output, RemoveWorktreeError, Request, RequestId, StartWorkspaceError,
+    TakeBackError, Taken, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceTitle,
+    Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -68,7 +67,6 @@ fn links(repositories: Vec<WorkspaceRepository>) -> Workspace {
         it.layout = Layout::HoldsWorktrees;
         it.title = WorkspaceTitle::new("fix links").expect("a title");
         it.prompt = Some("fix links".into());
-        it.first_session = Some(FirstSession::Shell);
         it.repositories = repositories;
         it.placed_at = Some(now());
     })

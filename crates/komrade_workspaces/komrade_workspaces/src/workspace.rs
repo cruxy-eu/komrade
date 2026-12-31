@@ -47,8 +47,6 @@ pub struct WorkspaceParts {
     pub placement: Placement,
     /// The workspace it was started from, in the same project. None once that one is removed.
     pub parent: Option<WorkspaceAddress>,
-    /// What its first session is started with, when it asks for one.
-    pub first_session: Option<FirstSession>,
     /// The repositories it touches, none of them twice. None when its clone names no repository.
     pub repositories: Vec<WorkspaceRepository>,
     /// When it was archived: its worktrees go, and its branches and this record stay.
@@ -69,7 +67,6 @@ pub(crate) struct ToStart {
     pub(crate) prompt: String,
     pub(crate) placement: Placement,
     pub(crate) parent: Option<WorkspaceAddress>,
-    pub(crate) first_session: Option<FirstSession>,
     pub(crate) repositories: Vec<WorkspaceRepository>,
 }
 
@@ -145,15 +142,6 @@ pub enum Placement {
     },
 }
 
-/// What the first session of a workspace is started with.
-///
-/// Agents come with step B1 of the plan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FirstSession {
-    /// My shell alone.
-    Shell,
-}
-
 /// What holds a workspace back from being gone: its worktrees, which its machine removes.
 pub const WORKTREES: &str = "komrade.io/worktrees";
 
@@ -182,7 +170,6 @@ impl Workspace {
             prompt: Some(with.prompt),
             placement: with.placement,
             parent: with.parent,
-            first_session: with.first_session,
             repositories: with.repositories,
             archived_at: None,
             unfinished: Some(Unfinished::Making),
@@ -204,7 +191,6 @@ impl Workspace {
                 machine: worktree.machine,
             },
             parent: None,
-            first_session: None,
             repositories: worktree.repository.into_iter().collect(),
             archived_at: None,
             unfinished: None,
@@ -545,7 +531,6 @@ mod tests {
             prompt: "fix links".into(),
             placement: Placement::Anywhere,
             parent: None,
-            first_session: None,
             repositories: repositories.iter().copied().map(on).collect(),
         })
     }
