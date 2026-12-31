@@ -959,6 +959,7 @@ In each group who stands still longest is first, and who works on comes after, t
 Both screens are two views of one state: an answer on one is there on the other.
 
 - **What I typed and did not send stays with its question**, on both screens and when I leave.
+  When the question ended meanwhile, it is on its row, in `Decided` too: I can copy it there, and nothing sends it.
 - **A question that is told again is no new one.**
 - **Coming back is to the same question.**
   One line says what came and what went since I left.
@@ -974,6 +975,8 @@ Both screens are two views of one state: an answer on one is there on the other.
   One that is missing from its list, as after it started again, keeps my answer until it is there again.
   The daemon tells for ten minutes what ended, so of one that is missing HQ also [asks for it by its ID](questions.md).
   When that says that it is over, my answer was never sent, and a [toast](#toasts) says so with what I said.
+  An answer that may have been sent is asked for in the same way: it counts as sent when the question has that answer, and a toast says so when it has another one.
+  When nobody can say which answer it has, HQ goes on saying that it may have been sent.
 
 ### Taking an answer back
 
@@ -1006,6 +1009,7 @@ Both screens are two views of one state: an answer on one is there on the other.
   The answer that its agent has is marked among the others meanwhile.
   It is held for 8 seconds as the first was, and "Undo" brings back what I wrote.
   `esc` leaves the first as it was, and the same answer again sends nothing, unless it did not reach its agent.
+  What I had typed before the question ended is there again then.
   A question that ended so long ago that the daemon does not have it any more is refused, which a [toast](#toasts) says.
   A question of several parts is answered anew as a whole.
 - **`Decided` shows the answer that counts**, and at the question the first one below it, with a word when its agent was not told of the new one, or when no agent ran in its session to read it.

@@ -828,6 +828,13 @@ pub enum StartWorkspaceError {
     InCheckout { path: PathBuf },
     #[error("the project `{project}` has no repository yet")]
     NoRepository { project: ProjectName },
+    /// It has `clones`, and no `origin` says of which repository they are. `reason` has them in words.
+    #[error("{reason}")]
+    NoOrigin {
+        project: ProjectName,
+        clones: Vec<PathBuf>,
+        reason: String,
+    },
     #[error("`{repository}` is no repository of the project `{project}`")]
     NotOfProject {
         repository: Repository,

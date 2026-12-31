@@ -9,6 +9,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use tempfile::NamedTempFile;
+
 /// Run a git command at a specific path and return the output.
 pub fn run_git_at(path: &Path, args: &[&str]) -> Result<String, GitError> {
     let output = Command::new("git")
@@ -84,14 +86,146 @@ pub fn ignored(worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, 
         .collect())
 }
 
-/// Check if a worktree has uncommitted changes, also in a submodule that git is configured to ignore: they go with the
-/// worktree all the same. So does a [rebase](changes_in_rebase).
+/// Check if a worktree has uncommitted changes, as [`uncommitted_changes`] counts them.
 pub fn has_uncommitted_changes(worktree_path: &Path) -> Result<bool, GitError> {
-    let output = run_git_at(
-        worktree_path,
-        &["status", "--porcelain", "--ignore-submodules=none"],
-    )?;
-    Ok(!output.is_empty() || changes_in_rebase(worktree_path)? > 0)
+    Ok(uncommitted_changes(worktree_path)? > 0)
+}
+
+/// The files in the checkout at `path` that are changed or new, and not committed. Everything that asks whether work
+/// would be lost asks this, so that a kind of change that git does not show is counted in each of them.
+///
+/// These count too, though `git status` can be silent about them:
+/// - what is in a submodule, as one file, or file by file when git does not name the submodule
+/// - a [rebase](changes_in_rebase)
+/// - what somebody told git not to look at, with `git update-index --skip-worktree` or `--assume-unchanged`
+pub fn uncommitted_changes(path: &Path) -> Result<usize, GitError> {
+    // The user may have git say nothing of new files, or of a submodule.
+    let status = [
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    ];
+    let status = match index_without_marks(path)? {
+        Some(index) => output_over(path, index.path(), &status, &[])?,
+        None => output_in(
+            path,
+            &[&["-c", "core.fsmonitor=false"], &status[..]].concat(),
+        )?,
+    };
+    let changed = changed_in(&status)?;
+    let mut changes = changed.len() + changes_in_rebase(path)?;
+    let named: BTreeSet<PathBuf> = changed.iter().map(|file| path.join(file)).collect();
+    // Git reads the configuration of a submodule there, and it says nothing of a rebase.
+    let submodules = checked_out_in(path)?.into_iter();
+    for submodule in submodules.filter(|it| !named.contains(it)) {
+        changes += uncommitted_changes(&submodule)?;
+    }
+    Ok(changes)
+}
+
+/// The files that `status` names, which git wrote with `--porcelain -z`.
+fn changed_in(status: &[u8]) -> Result<Vec<&OsStr>, GitError> {
+    let mut changed = Vec::new();
+    let mut entries = status
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty());
+    while let Some(entry) = entries.next() {
+        let [index, worktree, b' ', file @ ..] = entry else {
+            return Err(not_understood("status"));
+        };
+        changed.push(OsStr::from_bytes(file));
+        if [index, worktree].iter().any(|it| matches!(it, b'R' | b'C')) {
+            // What it was called before.
+            entries.next();
+        }
+    }
+    Ok(changed)
+}
+
+/// That `git` with `command` wrote an entry that is none. Nobody may take that for nothing to say.
+fn not_understood(command: &str) -> GitError {
+    GitError::CommandError(format!(
+        "`git {command}` wrote something that komrade does not understand"
+    ))
+}
+
+/// A copy of the index of the checkout at `path` in which git looks at every file that is there, when somebody told it
+/// not to look at one of them. The marks in the index itself stay.
+///
+/// A sparse checkout marks each file that it leaves out in the same way. One that is not there keeps its mark.
+fn index_without_marks(path: &Path) -> Result<Option<NamedTempFile>, GitError> {
+    let listed = output_in(path, &["ls-files", "-v", "--stage", "-z"])?;
+    let mut marked = Vec::new();
+    let entries = listed.split(|byte| *byte == 0);
+    for entry in entries.filter(|entry| !entry.is_empty()) {
+        // Its tag is `S` for the one mark, and in lower case for the other.
+        let [tag, b' ', staged @ ..] = entry else {
+            return Err(not_understood("ls-files"));
+        };
+        let file = staged.iter().position(|byte| *byte == b'\t');
+        let file = file.and_then(|tab| staged.get(tab + 1..));
+        let file = path.join(OsStr::from_bytes(
+            file.ok_or_else(|| not_understood("ls-files"))?,
+        ));
+        let is_marked = *tag == b'S' || tag.is_ascii_lowercase();
+        if is_marked && file.symlink_metadata().is_ok() {
+            marked.extend_from_slice(staged);
+            marked.push(0);
+        }
+    }
+    if marked.is_empty() {
+        return Ok(None);
+    }
+    let copied = || -> std::io::Result<NamedTempFile> {
+        let index = git_directory_of(path)
+            .map_err(std::io::Error::other)?
+            .join("index");
+        let copy = NamedTempFile::new()?;
+        std::fs::copy(&index, copy.path())?;
+        // Git reads a file again that is no older than the index: it may have changed without its time saying so.
+        copy.as_file().set_modified(index.metadata()?.modified()?)?;
+        Ok(copy)
+    };
+    let copy = copied().map_err(|error| GitError::CommandError(error.to_string()))?;
+    // A new entry has no mark, and no time and size either, so git reads the file itself.
+    let enter_anew = ["update-index", "-z", "--index-info"];
+    output_over(path, copy.path(), &enter_anew, &marked)?;
+    Ok(Some(copy))
+}
+
+/// What git writes for `args` in the checkout at `path`, with `index` in place of its own and `input` on its stdin.
+fn output_over(
+    path: &Path,
+    index: &Path,
+    args: &[&str],
+    input: &[u8],
+) -> Result<Vec<u8>, GitError> {
+    let failed = |error: std::io::Error| GitError::CommandError(error.to_string());
+    let mut child = Command::new("git")
+        .env("GIT_CEILING_DIRECTORIES", path.parent().unwrap_or(path))
+        .env("GIT_INDEX_FILE", index)
+        .arg("-C")
+        .arg(path)
+        // With `core.ignoreStat`, git marks each entry that it writes as one not to look at.
+        .args(["-c", "core.fsmonitor=false", "-c", "core.ignoreStat=false"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let mut stdin = child.stdin.take();
+    let written = stdin.as_mut().map_or(Ok(()), |it| it.write_all(input));
+    drop(stdin);
+    let output = child.wait_with_output().map_err(failed)?;
+    if !output.status.success() {
+        let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(GitError::CommandError(reason));
+    }
+    written.map_err(failed)?;
+    Ok(output.stdout)
 }
 
 /// Where git keeps a rebase in the git directory of its worktree, by the way it goes. `git am` keeps its patches in the
@@ -127,7 +261,7 @@ fn has_commit(path: &Path, commit: &str) -> Result<bool, GitError> {
 /// The changes that go with the worktree at `path` because a rebase is under way in it, and that `git status` does not
 /// name: the files that `--autostash` put aside, and at least one, for the rebase itself, also when git does not have what
 /// was put aside any more. Zero without a rebase.
-pub fn changes_in_rebase(path: &Path) -> Result<usize, GitError> {
+fn changes_in_rebase(path: &Path) -> Result<usize, GitError> {
     let Some(rebase) = rebase_in(path)? else {
         return Ok(0);
     };
@@ -157,8 +291,20 @@ fn unpushed_in_rebase(path: &Path) -> Result<usize, GitError> {
     }
 }
 
-/// Check if a worktree has unpushed commits.
+/// Check if a worktree has unpushed commits. Those of a branch that follows none do not count, because the branch stays.
+/// Without a branch, those count that nothing else has.
 pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
+    if run_git_at(worktree_path, &["symbolic-ref", "--quiet", "HEAD"]).is_err() {
+        let nowhere_else = [
+            "rev-list",
+            "HEAD",
+            "--not",
+            "--branches",
+            "--tags",
+            "--remotes",
+        ];
+        return Ok(lines_of(worktree_path, &nowhere_else)? > 0);
+    }
     // First check if there's an upstream configured
     if run_git_at(worktree_path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_err() {
         return Ok(false);
@@ -173,18 +319,10 @@ pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
 ///
 /// A commit counts when no branch of a remote, as last fetched, has it: also on a branch that follows none, which
 /// [`has_unpushed_commits`] lets pass. In a submodule every branch, stash and tag counts, because its clone goes with
-/// the worktree. A rebase that is under way counts as [`changes_in_rebase`] says, also when it stopped with every file
-/// as it is committed.
+/// the worktree. The files are those of [`uncommitted_changes`].
 pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError> {
-    // The user may have git say nothing of a submodule, and its changes go with the worktree all the same.
-    let status = [
-        "status",
-        "--porcelain",
-        "--untracked-files=normal",
-        "--ignore-submodules=none",
-    ];
     Ok(crate::UnsavedWork {
-        uncommitted: lines_of(worktree_path, &status)? + changes_in_rebase(worktree_path)?,
+        uncommitted: uncommitted_changes(worktree_path)?,
         commits: unpushed_commits(worktree_path)?,
     })
 }
@@ -232,13 +370,31 @@ pub fn output_in_git_directory(path: &Path, args: &[&str]) -> Result<Vec<u8>, Gi
     output_in(path, &[ITSELF, args].concat())
 }
 
+/// The commit of each stash in the repository that git finds at `path` with `options`, one in a line. Its ref names the
+/// newest alone, and the others are in the log of that.
+fn stashes_in(path: &Path, options: &[&str]) -> Result<String, GitError> {
+    let asked = ["for-each-ref", "refs/stash"];
+    if output_in(path, &[options, &asked].concat())?.is_empty() {
+        return Ok(String::new());
+    }
+    let logged = ["rev-list", "--walk-reflogs", "refs/stash", "--"];
+    let logged = output_in(path, &[options, &logged].concat())?;
+    Ok(String::from_utf8_lossy(&logged).into_owned())
+}
+
 /// The commits that are on no remote in the repository that git finds at `path` with `options`.
 fn unpushed_in(path: &Path, options: &[&str]) -> Result<UnpushedCommits, GitError> {
+    let stashes = stashes_in(path, options)?;
+    let stashes: Vec<&str> = stashes.lines().collect();
     let count = |held: &[&str]| -> Result<usize, GitError> {
-        let commits = output_in(
-            path,
-            &[options, &["rev-list"], held, &["--not", "--remotes"]].concat(),
-        )?;
+        let of_all = [
+            options,
+            &["rev-list"],
+            held,
+            &stashes,
+            &["--not", "--remotes"],
+        ];
+        let commits = output_in(path, &of_all.concat())?;
         Ok(commits.iter().filter(|byte| **byte == b'\n').count())
     };
     let all = count(&["--all"])?;
@@ -269,20 +425,56 @@ pub fn unpushed_in_submodules(path: &Path) -> Result<UnpushedCommits, GitError> 
         if checkout != path {
             clones.insert(git_directory);
         }
-        let index = output_in(&checkout, &["ls-files", "--stage", "-z"])?;
-        let links = index.split(|byte| *byte == 0).filter_map(|entry| {
-            let of_link = entry.strip_prefix(b"160000 ")?;
-            let tab = of_link.iter().position(|byte| *byte == b'\t')?;
-            Some(checkout.join(OsStr::from_bytes(of_link.get(tab + 1..)?)))
-        });
-        // Without a `.git` nothing is checked out there, and a symbolic link leads to a repository that stays.
-        checkouts.extend(links.filter(|link| !link.is_symlink() && link.join(".git").exists()));
+        checkouts.extend(checked_out_in(&checkout)?);
     }
     let mut commits = UnpushedCommits::default();
     for clone in clones {
         commits += unpushed_in(&clone, ITSELF)?;
     }
     Ok(commits)
+}
+
+/// Those of [`links_in`] that are checked out. Without a `.git` nothing is there, and a symbolic link leads to a
+/// repository that stays.
+fn checked_out_in(path: &Path) -> Result<Vec<PathBuf>, GitError> {
+    let mut links = links_in(path)?;
+    links.retain(|link| !link.is_symlink() && link.join(".git").exists());
+    Ok(links)
+}
+
+/// Where the index of the checkout at `path` links to another repository, as to a submodule.
+fn links_in(path: &Path) -> Result<Vec<PathBuf>, GitError> {
+    let index = output_in(path, &["ls-files", "--stage", "-z"])?;
+    let links = index.split(|byte| *byte == 0).filter_map(|entry| {
+        let of_link = entry.strip_prefix(b"160000 ")?;
+        let tab = of_link.iter().position(|byte| *byte == b'\t')?;
+        Some(path.join(OsStr::from_bytes(of_link.get(tab + 1..)?)))
+    });
+    Ok(links.collect())
+}
+
+/// Another repository or worktree in the worktree at `path`, at any depth, when there is one. A submodule is none.
+///
+/// Git removes one in a directory that it ignores together with the worktree, and says nothing of it.
+///
+/// Only the removal of an issue's worktree by the old factory asks this, and it leaves with that. For a workspace,
+/// `nested.rs` in `komrade_workspaces_git` finds them, and names every one.
+pub fn other_repository_in(path: &Path) -> Result<Option<PathBuf>, GitError> {
+    let mut links = links_in(path)?;
+    let mut to_search = vec![path.to_path_buf()];
+    while let Some(directory) = to_search.pop() {
+        let has = |name: &str| directory.join(name).symlink_metadata().is_ok();
+        let is_one = has(".git") || (has("HEAD") && has("objects") && has("refs"));
+        if is_one && directory != path {
+            if !links.contains(&directory) {
+                return Ok(Some(directory));
+            }
+            links.extend(links_in(&directory)?);
+        }
+        let below = directories_in(&directory)?.into_iter();
+        to_search.extend(below.filter(|it| !it.ends_with(".git")));
+    }
+    Ok(None)
 }
 
 /// Every file that git tracks in the worktree at `path`, by its path below it, as its index has them. A symbolic link is
@@ -447,18 +639,7 @@ fn removable_despite_submodules(worktree_path: &Path) -> Result<bool, GitError> 
             "the worktree or one of its submodules has uncommitted changes".to_string(),
         ));
     }
-    // The commits a submodule has that none of its remotes has.
-    let unpushed = run_git_at(
-        worktree_path,
-        &[
-            "submodule",
-            "foreach",
-            "--recursive",
-            "--quiet",
-            "git log HEAD --branches --not --remotes --oneline",
-        ],
-    )?;
-    if !unpushed.is_empty() {
+    if unpushed_in_submodules(worktree_path)? != UnpushedCommits::default() {
         return Err(GitError::WorktreeError(
             "a submodule has commits that are not pushed".to_string(),
         ));
@@ -635,5 +816,13 @@ mod tests {
     #[test]
     fn parse_numstat_empty_input() {
         assert_eq!(parse_numstat(""), (0, 0));
+    }
+
+    #[test]
+    fn a_status_that_is_not_understood_is_no_status_without_changes() {
+        let renamed = changed_in(b"R  new\0old\0?? other\0").unwrap();
+        assert_eq!(renamed, ["new", "other"]);
+        assert!(changed_in(b"").unwrap().is_empty());
+        assert!(changed_in(b" M one\0# something\0").is_err());
     }
 }

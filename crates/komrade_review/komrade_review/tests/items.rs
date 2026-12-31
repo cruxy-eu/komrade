@@ -214,10 +214,7 @@ fn a_repository_that_the_forge_says_nothing_of_is_not_said_to_lack_the_number() 
         panic!("one answer, and not {answer:?}");
     };
     let of_gadgets = &answer[&scene.gadgets()];
-    assert!(
-        matches!(of_gadgets, LookedUp::NotAnswered { .. }),
-        "{of_gadgets:?}"
-    );
+    assert_eq!(*of_gadgets, LookedUp::NotShown);
 }
 
 #[test]

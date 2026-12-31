@@ -113,6 +113,8 @@ pub enum LookedUp {
     Nothing,
     /// The forge gave no answer, or is switched off, and nothing is known of the number.
     NotAnswered { error: FeedError },
+    /// The forge answered, and shows no such repository to my account.
+    NotShown,
     /// No forge was to be asked ([`AskForge::Known`]), and nothing is known of the number.
     NotAsked,
     /// The repository is on a host that review has no forge for.

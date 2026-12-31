@@ -56,6 +56,15 @@ pub enum StartOn {
     Existing { branch: BranchName },
 }
 
+/// `/git/a`, `/git/b`
+fn paths(paths: &[PathBuf]) -> String {
+    let paths: Vec<_> = paths
+        .iter()
+        .map(|it| format!("`{}`", it.display()))
+        .collect();
+    paths.join(", ")
+}
+
 /// Why a workspace was not started, or none is proposed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StartWorkspaceError {
@@ -83,6 +92,14 @@ pub enum StartWorkspaceError {
     InCheckout { path: PathBuf },
     #[error("the project `{project}` has no repository yet")]
     NoRepository { project: ProjectName },
+    #[error(
+        "the project `{project}` has no repository yet: no `origin` names the one of {}",
+        paths(clones)
+    )]
+    NoOrigin {
+        project: ProjectName,
+        clones: Vec<PathBuf>,
+    },
     #[error("`{repository}` is no repository of the project `{project}`")]
     NotOfProject {
         repository: Repository,
@@ -881,6 +898,30 @@ impl Workspaces {
             .collect()
     }
 
+    /// Why nothing can be started in `project`, which has no repository: with its clones, when there are some and
+    /// nothing says of which repository.
+    pub(super) fn no_repository(&self, project: &ProjectName) -> StartWorkspaceError {
+        let whole = self.found.worktrees.iter();
+        let whole = whole
+            .filter(|it| it.kind == WorktreeKind::Clone && it.origin.is_none())
+            .map(|it| &it.path);
+        let bare = self.found.bare_clones.iter();
+        let bare = bare.filter(|it| it.origin.is_none()).map(|it| &it.path);
+        let clones: Vec<PathBuf> = whole
+            .chain(bare)
+            .filter(|path| {
+                self.project_at(path)
+                    .is_some_and(|(name, _, _)| name == project)
+            })
+            .cloned()
+            .collect();
+        let project = project.clone();
+        match clones.is_empty() {
+            true => StartWorkspaceError::NoRepository { project },
+            false => StartWorkspaceError::NoOrigin { project, clones },
+        }
+    }
+
     /// The repositories that the workspace that is `asked` for touches, each once.
     fn repositories(
         &self,
@@ -914,9 +955,7 @@ impl Workspaces {
             });
         }
         if touched.is_empty() {
-            return Err(StartWorkspaceError::NoRepository {
-                project: asked.project.clone(),
-            });
+            return Err(self.no_repository(&asked.project));
         }
         let fits = fit_together(&touched.iter().collect::<Vec<_>>());
         fits.map_err(does_not_fit)?;
@@ -929,11 +968,10 @@ impl Workspaces {
         &self,
         project: &ProjectName,
     ) -> impl Iterator<Item = (&Path, WorktreeKind, &RemoteUrl)> {
-        let bare = self
-            .found
-            .bare_clones
-            .iter()
-            .map(|clone| (clone.path.as_path(), WorktreeKind::Clone, &clone.origin));
+        let bare = self.found.bare_clones.iter().filter_map(|clone| {
+            let origin = clone.origin.as_ref()?;
+            Some((clone.path.as_path(), WorktreeKind::Clone, origin))
+        });
         let whole = |worktree: &&FoundWorktree| worktree.kind != WorktreeKind::HalfMade;
         let worktrees = self
             .found
@@ -1010,7 +1048,8 @@ impl Workspaces {
     /// elsewhere on this machine. Otherwise one in the form that most checkouts of its host have here, or over SSH.
     pub(super) fn url_of(&self, project: &Project, repository: &Repository) -> RemoteUrl {
         let origins = || {
-            let bare = self.found.bare_clones.iter().map(|clone| &clone.origin);
+            let bare = self.found.bare_clones.iter();
+            let bare = bare.filter_map(|clone| clone.origin.as_ref());
             let worktrees = self.found.worktrees.iter();
             bare.chain(worktrees.filter_map(|worktree| worktree.origin.as_ref()))
         };

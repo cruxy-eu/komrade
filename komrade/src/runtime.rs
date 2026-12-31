@@ -17,6 +17,10 @@ use tokio::sync::mpsc;
 /// The variables of my shell that say where my terminals are, which a service takes along to find the same ones.
 pub const WHERE_TERMINALS_ARE: [&str; 1] = ["TMUX_TMPDIR"];
 
+/// What to do for a daemon that finds no tmux.
+const WITHOUT_TMUX: &str = "A daemon that runs as a service keeps the one of its install: once tmux is there, run \
+                            `komrade daemon install` again";
+
 /// What a daemon keeps on disk, for each of its parts.
 pub type Archive = SqliteArchive;
 
@@ -31,6 +35,11 @@ pub fn seat() -> impl Seat + 'static {
 /// The terminals on my default tmux server.
 fn terminals() -> TmuxPtyBackend<TmuxContext> {
     TmuxPtyBackend::new(tmux())
+}
+
+/// The same, for a daemon.
+fn terminals_of_a_daemon() -> TmuxPtyBackend<TmuxContext> {
+    terminals().advising_when_missing(WITHOUT_TMUX)
 }
 
 /// My default tmux server. A process has one, so that all of it knows when tmux hangs, and asks it one thing alone.
@@ -69,7 +78,7 @@ impl Machine {
             git: GitoxideBackend::open(worktree.as_ref(), config.git.options.clone()).ok(),
             config,
             sessions,
-            terminals: terminals(),
+            terminals: terminals_of_a_daemon(),
             seat: seat_over(terminals()),
             told,
         }
@@ -130,6 +139,12 @@ mod tests {
     #[test]
     fn a_tmux_server_that_komrade_starts_gets_nothing_of_an_agent() {
         assert_eq!(terminals().dropped(), OF_AN_AGENT);
+    }
+
+    #[test]
+    fn a_daemon_that_finds_no_tmux_says_to_install_its_service_again() {
+        let advice = terminals_of_a_daemon().when_missing();
+        assert!(advice.contains("`komrade daemon install`"), "{advice}");
     }
 
     #[test]

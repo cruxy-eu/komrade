@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SessionId};
 
 use super::checking::{Looks, Mailboxes, characters_of, looks, mailboxes_of};
+use super::waiting::LooksAgain;
 use super::{LoadedMailbox, LoadedMessage, Output, Stage, Step, WalkieTalkie, Wanted};
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
@@ -108,11 +109,13 @@ impl WalkieTalkie {
     }
 
     /// Who reads the mail of whom may be another one.
-    pub(super) fn other_addresses(&mut self) {
+    pub(super) fn other_addresses(&mut self) -> Output {
         self.addresses.0 += 1;
         self.nothing_for.clear();
-        // Everybody who waits looks again.
         self.looked_at.clear();
+        Output::LookAgain {
+            who: LooksAgain::Everybody,
+        }
     }
 
     pub(super) fn printed(&mut self, actor: &Actor, printed: &DeliveryPrinted) -> Step {

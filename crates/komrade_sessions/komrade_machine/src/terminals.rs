@@ -118,7 +118,7 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
                 name: start.name.clone(),
                 reason: reason.clone(),
             },
-            SpawnError::Failed(_) | SpawnError::ShellFailed(_) => failed(error.to_string()),
+            SpawnError::Failed { .. } | SpawnError::ShellFailed { .. } => failed(error.to_string()),
         })
     }
 
