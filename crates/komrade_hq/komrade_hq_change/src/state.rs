@@ -946,8 +946,9 @@ pub struct ChangeState {
     narrowing: Narrowing,
     marking: Marking,
     refusals: Refusals,
-    /// The changes that left the inbox and did not come back. Nothing is held of one that is not shown, and an undo on it is
-    /// refused for good.
+    /// The changes that left, as the inbox or their own stream says, until I go to them or their stream says something of
+    /// them while I look. One that is back elsewhere stays among them until then. Nothing is held of one that is not shown,
+    /// and an undo on it is refused for good.
     gone: BTreeSet<ChangeRef>,
     /// The path of the file I went to, in the repository of the change I am at. With none, I am at the first one of it.
     file: Option<FilePath>,
@@ -1208,12 +1209,14 @@ impl ChangeState {
             ChangeInput::Content { change, message } => {
                 let is_shown = self.subject.changes().contains(&change);
                 let before = is_shown.then(|| self.before());
-                // Review says nothing more of one that left until it knows it again.
+                // What waited since before it left takes it for one that is back, until this says that it left.
                 let has_left = matches!(
                     &*message,
                     StreamMessage::Change(change) if change.change == ContentChange::Left
                 );
-                if is_shown && !has_left {
+                if has_left {
+                    self.gone.insert(change.clone());
+                } else if is_shown {
                     self.gone.remove(&change);
                 }
                 let heard = self.stamping.heard(&change);

@@ -2423,6 +2423,83 @@ fn two_sessions_beside_each_other_are_both_attached_and_what_i_type_goes_to_the_
     assert_eq!(behind.iter().filter(gives_way).count(), 2);
 }
 
+/// The setting counts what is here from now on, and `said` waited since before.
+fn counts_here_while_it_waits(hq: &mut Hq, said: Input) -> Vec<Effect> {
+    let counts = UnreadCounts::Here;
+    let command = InboxCommand::CountUnread { counts };
+    hq.handle(Input::Command(Command::Inbox(command)), noon());
+    let unread = UnreadCounts::Pushed;
+    let said = Box::new(said);
+    hq.handle(Input::With { unread, said }, noon())
+}
+
+fn with_what_is_here(said: Input) -> Input {
+    Input::With {
+        unread: UnreadCounts::Here,
+        said: Box::new(said),
+    }
+}
+
+#[test]
+fn what_the_inbox_said_about_the_head_from_before_is_no_answer_for_the_one_that_counts_now() {
+    let before = [
+        Input::Review(fixtures::snapshot()),
+        Input::StreamRefused(Refusal::Unreachable),
+        Input::StreamEnded,
+    ];
+    for said in before {
+        let mut hq = that_lays_out_itself();
+        hq.handle(Input::Review(fixtures::snapshot()), morning());
+        let effects = counts_here_while_it_waits(&mut hq, said);
+        assert_eq!(effects, [], "it is followed already");
+        assert_eq!(hq.view().connection, Connection::Connecting);
+
+        hq.handle(
+            with_what_is_here(Input::Review(fixtures::snapshot())),
+            noon(),
+        );
+        assert_eq!(hq.view().connection, Connection::Live);
+    }
+}
+
+#[test]
+fn what_a_change_said_about_the_head_from_before_reads_nothing_and_stands_for_nothing() {
+    let said = komrade_hq_change::fixtures::changes().remove(0);
+    let change = said.change.clone();
+    let content = || Input::Change {
+        change: change.clone(),
+        message: Box::new(said.message.clone()),
+    };
+    let before = [
+        content(),
+        Input::ChangeRefused {
+            change: change.clone(),
+            refusal: Refusal::NotKnown,
+        },
+        Input::ChangeEnded {
+            change: change.clone(),
+        },
+    ];
+    for said in before {
+        let mut hq = that_lays_out_itself();
+        hq.handle(Input::Review(fixtures::snapshot()), morning());
+        let row = komrade_hq_inbox::fixtures::changes()
+            .into_iter()
+            .find(|named| named.change == change)
+            .expect("a row of the fixtures names the change")
+            .row;
+        in_the_inbox(&mut hq, InboxCommand::SelectRow { row });
+
+        let effects = counts_here_while_it_waits(&mut hq, said);
+        assert_eq!(but_for_the_files(effects), []);
+        assert_eq!(stream(&hq), Some(Connection::Connecting));
+        assert!(!matches!(hq.view().change, ChangeView::Files(_)));
+
+        hq.handle(with_what_is_here(content()), noon());
+        assert_eq!(stream(&hq), Some(Connection::Live));
+    }
+}
+
 #[test]
 fn counting_what_is_here_follows_both_streams_again_with_it_and_keeps_the_setting() {
     let mut hq = that_lays_out_itself();
