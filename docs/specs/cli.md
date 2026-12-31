@@ -144,7 +144,7 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
 - **`show` reads the pull requests from the inbox**, and says so when a forge has said nothing yet, or cannot be asked.
   Review asks the forges when somebody begins to look, so a second try a moment later may say more.
 - **`archive` and `rm` first ask komrade to end the workspace with no consent.**
-  When work would be lost, a worktree was not found, or an agent works in a session, komrade answers with each of them, and nothing ends.
+  When work would be lost, a worktree was not found or lost its `.git`, or an agent works in a session, komrade answers with each of them, and nothing ends.
 - **Then they show all of that, and ask me once.**
   Of a session with an agent of which nothing is known they say that it may be working, and that alone is never asked about.
   Enter alone is no.

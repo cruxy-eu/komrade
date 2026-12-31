@@ -21,7 +21,9 @@ use komrade_workspaces_client::{
 };
 
 use crate::caller::Caller;
-use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
+use crate::cmd::workspace::end::{
+    How, HowIAmAsked, Outcome, directory_stays, end_workspace, files_stay,
+};
 use crate::cmd::workspace::list::line;
 use crate::cmd::workspace::named::{Named, named, repository_named, workspaces_of};
 use crate::error::CmdError;
@@ -309,6 +311,9 @@ async fn end(
             }
             for path in &ended.nothing_at {
                 println!("Nothing was found at `{}`.", path.display());
+            }
+            for path in &ended.files_at {
+                println!("{}", files_stay(path));
             }
             if let Some(left) = &ended.left {
                 println!("{}", directory_stays(left));
@@ -607,6 +612,7 @@ mod tests {
         let ended = Ok(Ended {
             workspace: workspace("kp/login"),
             nothing_at: Vec::new(),
+            files_at: Vec::new(),
             merged: Vec::new(),
             left: None,
         });
@@ -816,6 +822,7 @@ mod tests {
             let ended = Ok(Ended {
                 workspace: workspace(there),
                 nothing_at: Vec::new(),
+                files_at: Vec::new(),
                 merged: Vec::new(),
                 left: None,
             });
@@ -851,6 +858,7 @@ mod tests {
             let ended = Ok(Ended {
                 workspace: workspace("kp/login"),
                 nothing_at: Vec::new(),
+                files_at: Vec::new(),
                 merged: Vec::new(),
                 left: None,
             });

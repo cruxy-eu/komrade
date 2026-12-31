@@ -1319,9 +1319,7 @@ where
             } => self.spawn(async move {
                 let checkouts = context.checkouts();
                 let failed = remove(checkouts, &worktrees, &within).await;
-                let none_stayed = failed
-                    .iter()
-                    .all(|error| matches!(error, RemoveWorktreeError::NothingFound { .. }));
+                let none_stayed = failed.iter().all(|error| !error.stays());
                 let left = match directory_above.filter(|_| none_stayed) {
                     Some(directory) => checkouts.remove_if_empty(&directory).await,
                     None => None,
@@ -1437,6 +1435,7 @@ where
                 let ended = ended.map(|workspace| Ended {
                     workspace: listed(workspace),
                     nothing_at: Vec::new(),
+                    files_at: Vec::new(),
                     merged: Vec::new(),
                     left: None,
                 });
@@ -1445,6 +1444,7 @@ where
             Answer::EndedNoting {
                 workspace,
                 nothing_at,
+                files_at,
                 merged,
                 left,
             } => {
@@ -1454,6 +1454,7 @@ where
                 Reply::of::<RemoveWorkspace>(Ok(Ended {
                     workspace: listed(workspace),
                     nothing_at: nothing_at.iter().map(|path| wire::readable(path)).collect(),
+                    files_at: files_at.iter().map(|path| wire::readable(path)).collect(),
                     merged: wire::merged_worktrees(&merged),
                     left: left.map(wire::left_behind),
                 }))
@@ -1642,7 +1643,7 @@ async fn remove(
     let mut failed = Vec::new();
     for worktree in worktrees {
         if let Err(error) = checkouts.remove(worktree, within).await {
-            let stays = !matches!(error, RemoveWorktreeError::NothingFound { .. });
+            let stays = error.stays();
             failed.push(error);
             if stays {
                 break;

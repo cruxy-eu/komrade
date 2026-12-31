@@ -312,6 +312,7 @@ impl Workspaces {
             worktrees: BTreeSet::new(),
             not_read: Vec::new(),
             not_found: Vec::new(),
+            without_git: BTreeSet::new(),
         };
         match read {
             Some(Ok(mut at)) => {
@@ -334,6 +335,9 @@ impl Workspaces {
             }
             Some(Err(ReadWorktreeError::NothingFound { path, reason })) => {
                 return not_removed(id, RemoveCheckoutError::NotRead { path, reason });
+            }
+            Some(Err(error @ ReadWorktreeError::WithoutGit { .. })) => {
+                return not_removed(id, removing.not_removed(error));
             }
             None => return not_removed(id, removing.not_removed("nothing was read of it")),
         }
@@ -408,6 +412,7 @@ impl Workspaces {
             worktrees,
             not_read,
             not_found,
+            without_git,
         } = looked;
         removing.merged = take_out_merged(&mut known, &merged)
             .remove(&removing.path)
@@ -430,6 +435,7 @@ impl Workspaces {
                     worktrees,
                     not_read,
                     not_found,
+                    without_git,
                     ..ToGiveUp::default()
                 }),
             };

@@ -1180,3 +1180,48 @@ async fn what_came_in_the_place_of_a_repository_that_was_cut_off_stays_and_is_sa
     assert_eq!(added.expect("added").unfinished, None);
     machine.is_untouched();
 }
+
+#[tokio::test]
+async fn a_worktree_that_lost_its_git_goes_from_the_list_once_i_agree_and_every_file_stays() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().canonicalize().expect("a path");
+    let project = root.join("kp");
+    let platform = clone_with_a_worktree(&project, "platform");
+    let docs = clone_with_a_worktree(&project, "docs");
+    fs::create_dir(platform.join("empty")).expect("a directory");
+    fs::write(platform.join("mine"), "of the platform").expect("written");
+    fs::write(docs.join("mine"), "of the docs").expect("written");
+    fs::remove_file(platform.join(".git")).expect("removed");
+    let served = Served::over(&root, &project).await;
+    let client = &served.client;
+
+    let told = remove(client, &[], &[]).await;
+    let Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) = &told else {
+        panic!("it asks first: {told:?}");
+    };
+    let without_the_docs = remove(client, &[&platform], &[]).await;
+    let is_whole = docs.join("mine").exists() && docs.join(".git").exists();
+    let agreed = client.remove_workspace(RemoveWorkspace {
+        workspace: authz().into_parts().address,
+        consent: to_give_up.consent(),
+        caller: None,
+    });
+    let ended = agreed.await.expect("answered");
+
+    assert!(
+        matches!(
+            without_the_docs,
+            Err(EndWorkspaceError::ConsentNeeded { .. })
+        ),
+        "{without_the_docs:?}"
+    );
+    assert!(is_whole);
+    assert_eq!(to_give_up.without_git, [platform.as_path()]);
+    assert_eq!(ended.expect("removed").files_at, [platform.as_path()]);
+    let mine = fs::read_to_string(platform.join("mine"));
+    assert_eq!(mine.expect("it stays"), "of the platform");
+    assert!(platform.join("empty").is_dir());
+    assert!(!docs.exists());
+    let after = client.tree().await.expect("the tree");
+    assert_eq!(after.projects[0].contents.workspaces, []);
+}

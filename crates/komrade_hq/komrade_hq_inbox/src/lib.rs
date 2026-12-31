@@ -71,7 +71,7 @@ pub use arrange::{ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Show, W
 pub use asked::Asked;
 pub use commands::{COMMANDS, FIELD_KEYS};
 pub use ending::{
-    Answer, AnswerView, Came, EndOutcome, EndingSession, Held, QuestionCommand, QuestionView,
+    Answer, AnswerView, Came, EndOutcome, EndingSession, Goes, Held, QuestionCommand, QuestionView,
     Toward, WorkspaceEnd,
 };
 pub use signs::Sign;

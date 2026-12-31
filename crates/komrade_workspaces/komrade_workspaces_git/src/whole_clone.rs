@@ -57,6 +57,7 @@ pub(crate) fn remove(
         ReadWorktreeError::NothingFound { path, reason } => {
             RemoveWorktreeError::NothingFound { path, reason }
         }
+        ReadWorktreeError::WithoutGit { path } => RemoveWorktreeError::WithoutGit { path },
         ReadWorktreeError::NotRead { reason, .. } | ReadWorktreeError::Stays { reason, .. } => {
             not_removed(path, reason)
         }

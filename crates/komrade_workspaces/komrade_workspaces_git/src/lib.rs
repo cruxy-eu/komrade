@@ -712,6 +712,7 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
                 RemoveWorktreeError::NothingFound { path, reason } => {
                     ReadWorktreeError::NothingFound { path, reason }
                 }
+                RemoveWorktreeError::WithoutGit { path } => ReadWorktreeError::WithoutGit { path },
                 RemoveWorktreeError::NotRemoved { reason, .. } => stays(reason),
                 other => stays(other.to_string()),
             })?;
@@ -883,15 +884,16 @@ fn cut_off_there(path: &Path, within: &Path) -> Result<NoWorktree, RemoveWorktre
             }
         }
     }
-    let holds_files = match std::fs::read_dir(path) {
-        Ok(mut entries) => entries.next().is_some(),
-        Err(error) => error.kind() != ErrorKind::NotFound,
-    };
-    if holds_files {
-        return Err(not_removed(
-            path,
-            "files are left there, and its `.git` is gone",
-        ));
+    let first = std::fs::read_dir(path).and_then(|mut entries| entries.next().transpose());
+    match first {
+        Ok(None) => {}
+        Ok(Some(_)) => return Err(RemoveWorktreeError::WithoutGit { path: path.into() }),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => {
+            let reason =
+                format!("its `.git` is gone, and what is left there cannot be read: {error}");
+            return Err(not_removed(path, reason));
+        }
     }
     if let Some((clone, gone)) = cut_off {
         return Ok(NoWorktree::CutOff { clone, gone });

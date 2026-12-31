@@ -491,7 +491,7 @@ async fn a_removal_that_stopped_and_was_finished_by_hand_frees_the_branch() {
 
         if left == Some(Some("mine")) {
             assert!(
-                matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
+                matches!(removed, Err(RemoveWorktreeError::WithoutGit { .. })),
                 "{removed:?}"
             );
             assert!(path.join("mine").exists());
@@ -2868,7 +2868,7 @@ async fn a_stash_a_detached_commit_and_a_locked_worktree_hold_a_clone_back() {
 }
 
 #[tokio::test]
-async fn what_git_lists_without_its_git_link_stays_while_files_are_left_there() {
+async fn the_files_of_a_worktree_that_lost_its_git_link_stay_and_git_goes_on_listing_it() {
     let machine = Machine::new();
     let around = machine.at("around");
     fs::create_dir_all(&around).expect("a directory");
@@ -2903,11 +2903,11 @@ async fn what_git_lists_without_its_git_link_stays_while_files_are_left_there() 
             .remove(&to_remove(&left, IfWorkIsLost::LoseIt), within)
             .await;
         assert!(
-            matches!(&work, Err(ReadWorktreeError::Stays { reason, .. }) if reason.contains("files are left")),
+            matches!(&work, Err(ReadWorktreeError::WithoutGit { path }) if *path == left),
             "{work:?}"
         );
         assert!(
-            matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
+            matches!(&removed, Err(RemoveWorktreeError::WithoutGit { path }) if *path == left),
             "{removed:?}"
         );
     }
@@ -2917,6 +2917,21 @@ async fn what_git_lists_without_its_git_link_stays_while_files_are_left_there() 
 
     assert!(left.join("mine").exists());
     assert!(!empty.exists() && !whole.exists());
+
+    // Its branch counts as checked out there, until I have git forget it.
+    let again = WorktreeToMake {
+        clone: around.clone(),
+        path: around.join("again"),
+        ..machine.worktree("again", "left", BranchStart::Existing)
+    };
+    let while_listed = GitCheckouts.make(&again).await;
+    assert!(
+        matches!(&while_listed, Err(MakeWorktreeError::NotMade { reason, .. }) if reason.contains("left")),
+        "{while_listed:?}"
+    );
+    assert!(!again.path.exists());
+    git(&around, &["worktree", "prune"]);
+    GitCheckouts.make(&again).await.expect("made");
 }
 
 /// The clone at `from`, moved to `to`. The system may still tell of what was written to an index before it is watched, and

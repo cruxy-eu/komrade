@@ -1450,6 +1450,87 @@ fn archiving_forgets_what_is_not_found_too() {
 }
 
 #[test]
+fn a_worktree_that_lost_its_git_is_forgotten_once_i_agree_and_is_never_removed() {
+    let [platform, docs] = TWO;
+    let work = || {
+        let platform = platform.into();
+        vec![
+            Err(ReadWorktreeError::WithoutGit { path: platform }),
+            Ok(work_at(docs, 0)),
+        ]
+    };
+    let mut hub = hub_of_two();
+
+    remove_links(&mut hub, to_lose(&[platform, docs]));
+    let refused = hears(
+        &mut hub,
+        Input::WorkRead {
+            id: ID,
+            work: work(),
+        },
+    );
+    remove_links(&mut hub, to_forget(&[platform]));
+    let read = work();
+    hears(&mut hub, Input::WorkRead { id: ID, work: read });
+    let removing = marked_and_vacated(&mut hub);
+    worktrees_removed(&mut hub, &[]);
+    let ended = forgotten(&mut hub);
+
+    let error = needs(ToGiveUp {
+        without_git: [platform.into()].into(),
+        ..ToGiveUp::default()
+    });
+    let said = error.to_string();
+    assert!(
+        said.contains(platform) && said.contains("they stay"),
+        "{said}"
+    );
+    assert_eq!(refused, [answer(Answer::Ended(Err(error)))]);
+    let [Output::RemoveWorktrees { worktrees, .. }] = removing.as_slice() else {
+        panic!("the other one goes: {removing:?}");
+    };
+    let paths: Vec<_> = worktrees.iter().map(|it| it.path.as_path()).collect();
+    assert_eq!(paths, [Path::new(docs)]);
+    let Some(Output::Answer {
+        answer: Answer::EndedNoting { files_at, .. },
+        ..
+    }) = ended.last()
+    else {
+        panic!("it says where the files stay: {ended:?}");
+    };
+    assert_eq!(*files_at, [platform.into()].into());
+}
+
+#[test]
+fn a_worktree_that_loses_its_git_while_the_workspace_ends_is_asked_about() {
+    let [platform, docs] = TWO;
+    let mut hub = hub_of_two();
+    remove_links(&mut hub, Consent::default());
+    let work = vec![Ok(work_at(platform, 0)), Ok(work_at(docs, 0))];
+    hears(&mut hub, Input::WorkRead { id: ID, work });
+    marked_and_vacated(&mut hub);
+
+    let failed = vec![RemoveWorktreeError::WithoutGit {
+        path: platform.into(),
+    }];
+    let removed = Input::WorktreesRemoved {
+        id: ID,
+        failed,
+        left: None,
+    };
+    let refused = hears(&mut hub, removed);
+
+    let Some(Output::Answer {
+        answer: Answer::Ended(Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. })),
+        ..
+    }) = refused.last()
+    else {
+        panic!("it asks: {refused:?}");
+    };
+    assert_eq!(to_give_up.without_git, [platform.into()].into());
+}
+
+#[test]
 fn an_adopted_clone_is_forgotten_while_its_project_is_empty_and_refused_once_it_is_back() {
     let clone = || vec![found(LINKS, PLATFORM, "fix/links", WorktreeKind::Clone)];
     let mut hub = hub(&[links(&[PLATFORM], None)], clone());

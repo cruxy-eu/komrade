@@ -847,6 +847,9 @@ pub enum ReadWorktreeError {
     /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
     #[error("nothing is at `{}`, and {reason}", path.display())]
     NothingFound { path: PathBuf, reason: String },
+    /// Files are there, and its `.git` is gone, so nobody can say what is in them.
+    #[error("the `.git` of `{}` is gone, and files are left there", path.display())]
+    WithoutGit { path: PathBuf },
 }
 
 /// What is left on the disk after something was removed: of a clone that could not be deleted, or the directory of a
@@ -884,7 +887,20 @@ impl RemoveWorktreeError {
             | Self::IsClone { path }
             | Self::NotRemoved { path, .. }
             | Self::HalfRemoved { path, .. }
-            | Self::NothingFound { path, .. } => path,
+            | Self::NothingFound { path, .. }
+            | Self::WithoutGit { path } => path,
+        }
+    }
+
+    /// Whether the worktree itself stays. Where none is known any more, there is only something to forget.
+    pub fn stays(&self) -> bool {
+        match self {
+            Self::WorkWouldBeLost { .. }
+            | Self::HoldsRepository { .. }
+            | Self::IsClone { .. }
+            | Self::NotRemoved { .. }
+            | Self::HalfRemoved { .. } => true,
+            Self::NothingFound { .. } | Self::WithoutGit { .. } => false,
         }
     }
 }
@@ -925,4 +941,8 @@ pub enum RemoveWorktreeError {
     /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
     #[error("nothing is at `{}`, and {reason}", path.display())]
     NothingFound { path: PathBuf, reason: String },
+    /// Files are there, and its `.git` is gone, so nobody can say whose they are. Each of them stays, also when its work
+    /// may be lost.
+    #[error("the `.git` of `{}` is gone, and the files that are left there stay", path.display())]
+    WithoutGit { path: PathBuf },
 }

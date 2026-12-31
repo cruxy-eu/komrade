@@ -259,6 +259,8 @@ struct Ending {
     tried: Tried,
     /// Where nothing was found of it, though it may be somewhere that cannot be read.
     nothing_at: BTreeSet<PathBuf>,
+    /// Its worktrees that lost their `.git`, and whose files stay.
+    files_at: BTreeSet<PathBuf>,
     /// The worktrees that lose their clone with it, as was agreed to, and those of them that are its own.
     losing_clone: BTreeSet<PathBuf>,
     /// Its worktrees whose commits are on no remote, and were merged.
@@ -293,6 +295,7 @@ struct Looked {
     worktrees: BTreeSet<PathBuf>,
     not_read: Vec<Unknown>,
     not_found: Vec<Unknown>,
+    without_git: BTreeSet<PathBuf>,
 }
 
 /// Whether somebody waits for the end of a workspace.
@@ -308,7 +311,8 @@ enum Tried {
 /// try, and for no other worktree or session: what [is not agreed to](EndWorkspaceError::ConsentNeeded) stops the end before anything goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Consent {
-    /// Nothing was found there, and the worktree is forgotten. One that turns out to be there after all stays.
+    /// Nothing was found there, or files without their `.git`, and the worktree is forgotten. One that turns out to be
+    /// there after all stays, and so do the files.
     pub forget: BTreeSet<PathBuf>,
     /// The work there goes with its worktree, also when it could not be read what that is, and also what came since I
     /// was told. A repository that is [nested](Nested) in a worktree goes only when its own path is here too,
@@ -508,6 +512,8 @@ pub enum Answer {
         workspace: Workspace,
         /// Where nothing was found, though it may be somewhere that cannot be read.
         nothing_at: BTreeSet<PathBuf>,
+        /// Where its files stay, because their `.git` is gone.
+        files_at: BTreeSet<PathBuf>,
         /// Those whose commits were on no remote, each with the pull request that they were merged with.
         merged: BTreeMap<PathBuf, u64>,
         /// The directory that held them, when it stays because something else is in it.
@@ -576,7 +582,7 @@ pub enum EndWorkspaceError {
         path: PathBuf,
     },
     /// It ends with the [`Consent`] to lose what is at each path of `work`, `nested`, `worktrees` and `not_read`, to
-    /// forget each of `not_found`, and to end each of `working`: all of them, also those that were agreed to. Nothing went, and nothing that runs there ended, unless
+    /// forget each of `not_found` and `without_git`, and to end each of `working`: all of them, also those that were agreed to. Nothing went, and nothing that runs there ended, unless
     /// a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end: {to_give_up}")]
     ConsentNeeded {
@@ -677,6 +683,8 @@ pub struct ToGiveUp {
     pub not_read: Vec<Unknown>,
     /// Each that was not found, and may be somewhere that cannot be read.
     pub not_found: Vec<Unknown>,
+    /// Each that holds files and lost its `.git`. The files stay.
+    pub without_git: BTreeSet<PathBuf>,
     /// What runs in the workspace with an agent that works. Always empty for a worktree or a clone that is no workspace:
     /// there each has to be named, whatever its agent does ([`RemoveCheckoutError::Occupied`]).
     pub working: BTreeSet<Occupant>,
@@ -719,6 +727,12 @@ impl fmt::Display for ToGiveUp {
                 it.reason
             )
         });
+        let without_git = self.without_git.iter().map(|path| {
+            format!(
+                "the `.git` of `{}` is gone, so what is in its files is not known, and they stay",
+                path.display()
+            )
+        });
         let working = self.working.iter();
         let working = working.map(|it| format!("an agent works in `{}`", it.name));
         let may_work = self.may_work.iter();
@@ -728,6 +742,7 @@ impl fmt::Display for ToGiveUp {
             .chain(worktrees)
             .chain(not_read)
             .chain(not_found)
+            .chain(without_git)
             .chain(working)
             .chain(may_work)
             .collect();
@@ -1053,9 +1068,9 @@ pub enum Output {
         caller: Option<Caller>,
     },
     /// Remove `worktrees`, one after another up to the first that stays, then `directory_above` when nothing is left
-    /// in it, and answer with [`Input::WorktreesRemoved`]. One where [nothing is found] holds up no other.
+    /// in it, and answer with [`Input::WorktreesRemoved`]. One that [is only forgotten] holds up no other.
     ///
-    /// [nothing is found]: RemoveWorktreeError::NothingFound
+    /// [is only forgotten]: RemoveWorktreeError::stays
     RemoveWorktrees {
         id: RequestId,
         worktrees: Vec<WorktreeToRemove>,
@@ -1628,6 +1643,7 @@ impl Workspaces {
         let workspace = ending.workspace.parts().address.clone();
         let mut known = Vec::new();
         let (mut not_read, mut not_found) = (Vec::new(), Vec::new());
+        let mut without_git = BTreeSet::new();
         let (mut nested, mut worktrees) = (Vec::new(), BTreeSet::new());
         for read in work {
             match read {
@@ -1638,6 +1654,9 @@ impl Workspaces {
                 }
                 Err(ReadWorktreeError::NothingFound { path, reason }) => {
                     not_found.push(Unknown { path, reason });
+                }
+                Err(ReadWorktreeError::WithoutGit { path }) => {
+                    without_git.insert(path);
                 }
                 Err(ReadWorktreeError::NotRead {
                     path,
@@ -1671,6 +1690,7 @@ impl Workspaces {
             worktrees,
             not_read,
             not_found,
+            without_git,
         };
         if looked.worktrees.is_empty() {
             return self.go_on_ending(id, ending, looked, &BTreeMap::new());
@@ -1834,6 +1854,7 @@ impl Workspaces {
             worktrees,
             not_read,
             not_found,
+            without_git,
         } = looked;
         let is_of_others = |path: &&PathBuf| !ending.worktrees.contains(path);
         let of_others = worktrees.iter().filter(is_of_others).cloned();
@@ -1855,7 +1876,7 @@ impl Workspaces {
             .chain(&of_others)
             .chain(not_read.iter().map(|it| &it.path));
         let is_agreed_to = to_lose.all(|path| ending.consent.lose_work.contains(path))
-            && ending.is_to_forget(&not_found)
+            && ending.is_to_forget(&not_found, &without_git)
             && may_end;
         merged.retain(|path, _| known.iter().any(|at| at.path == *path));
         let gives_up = ToGiveUp {
@@ -1865,6 +1886,7 @@ impl Workspaces {
             worktrees: of_others,
             not_read,
             not_found,
+            without_git,
             working,
             may_work: whose_agent(AgentIs::NotKnown),
         };
@@ -1881,7 +1903,7 @@ impl Workspaces {
             }
         } else {
             ending.losing_clone = worktrees;
-            ending.forget(gives_up.not_found.clone());
+            ending.forget(gives_up.not_found.clone(), gives_up.without_git.clone());
             return self.mark(id, ending, gives_up, now);
         };
         self.give_up(id, &workspace, error)
@@ -2060,12 +2082,19 @@ impl Workspaces {
             self.outdate(path);
         }
         let workspace = ending.workspace.parts().address.clone();
-        let mut not_found = Vec::new();
+        let (mut not_found, mut without_git) = (Vec::new(), BTreeSet::new());
         for error in failed {
-            if let RemoveWorktreeError::NothingFound { path, reason } = error {
-                not_found.push(Unknown { path, reason });
-                continue;
-            }
+            let error = match error {
+                RemoveWorktreeError::NothingFound { path, reason } => {
+                    not_found.push(Unknown { path, reason });
+                    continue;
+                }
+                RemoveWorktreeError::WithoutGit { path } => {
+                    without_git.insert(path);
+                    continue;
+                }
+                stays => stays,
+            };
             let stays = |path: &&PathBuf| *path != error.path();
             let error = EndWorkspaceError::WorktreeLeft {
                 workspace: workspace.clone(),
@@ -2074,22 +2103,24 @@ impl Workspaces {
             };
             return vec![self.give_up(id, &workspace, error)];
         }
-        if !ending.is_to_forget(&not_found) {
+        if !ending.is_to_forget(&not_found, &without_git) {
             let error = EndWorkspaceError::ConsentNeeded {
                 workspace: workspace.clone(),
                 to_give_up: Box::new(ToGiveUp {
                     not_found,
+                    without_git,
                     ..ToGiveUp::default()
                 }),
                 unfinished: None,
             };
             return vec![self.give_up(id, &workspace, error)];
         }
-        ending.forget(not_found);
+        ending.forget(not_found, without_git);
         ending.left = left;
         self.found.worktrees.retain(|worktree| {
             !ending.worktrees.contains(&worktree.path)
                 && !ending.nothing_at.contains(&worktree.path)
+                && !ending.files_at.contains(&worktree.path)
         });
         if !ending.worktrees.is_empty()
             && ending.nothing_at.is_empty()
@@ -2256,6 +2287,7 @@ impl Workspaces {
             caller: None,
             tried: Tried::AsAsked,
             nothing_at: BTreeSet::new(),
+            files_at: BTreeSet::new(),
             losing_clone: BTreeSet::new(),
             merged: BTreeMap::new(),
             left: None,
@@ -2503,21 +2535,23 @@ impl Ending {
         }
     }
 
-    /// Whether each worktree that was `not_found` may be forgotten.
-    fn is_to_forget(&self, not_found: &[Unknown]) -> bool {
+    /// Whether each worktree that was `not_found`, or is `without_git`, may be forgotten.
+    fn is_to_forget(&self, not_found: &[Unknown], without_git: &BTreeSet<PathBuf>) -> bool {
+        let not_found = not_found.iter().map(|it| &it.path);
         not_found
-            .iter()
-            .all(|it| self.consent.forget.contains(&it.path))
+            .chain(without_git)
+            .all(|path| self.consent.forget.contains(path))
     }
 
-    /// Goes on without the worktrees that were `not_found`.
-    fn forget(&mut self, not_found: Vec<Unknown>) {
+    /// Goes on without the worktrees that were `not_found`, and without those that are `without_git`.
+    fn forget(&mut self, not_found: Vec<Unknown>, without_git: BTreeSet<PathBuf>) {
         self.nothing_at
             .extend(not_found.into_iter().map(|it| it.path));
-        self.worktrees
-            .retain(|path| !self.nothing_at.contains(path));
-        self.merged
-            .retain(|path, _| !self.nothing_at.contains(path));
+        self.files_at.extend(without_git);
+        let is_forgotten =
+            |path: &PathBuf| self.nothing_at.contains(path) || self.files_at.contains(path);
+        self.worktrees.retain(|path| !is_forgotten(path));
+        self.merged.retain(|path, _| !is_forgotten(path));
     }
 
     /// Its worktrees, each with what was agreed to for it.
@@ -2553,7 +2587,8 @@ impl Ending {
             .worktrees
             .iter()
             .all(|path| self.consent.lose_work.contains(path));
-        if is_for_each && self.nothing_at.is_empty() && !self.worktrees.is_empty() {
+        let none_is_forgotten = self.nothing_at.is_empty() && self.files_at.is_empty();
+        if is_for_each && none_is_forgotten && !self.worktrees.is_empty() {
             IfWorkIsLost::LoseIt
         } else {
             IfWorkIsLost::Refuse
@@ -2758,7 +2793,10 @@ fn ended(id: RequestId, ending: Ending) -> Output {
     let workspace = ending.workspace;
     Output::Answer {
         id,
-        answer: if ending.nothing_at.is_empty() && ending.merged.is_empty() && ending.left.is_none()
+        answer: if ending.nothing_at.is_empty()
+            && ending.files_at.is_empty()
+            && ending.merged.is_empty()
+            && ending.left.is_none()
         {
             Answer::Ended(Ok(workspace))
         } else {
@@ -2766,6 +2804,7 @@ fn ended(id: RequestId, ending: Ending) -> Output {
             Answer::EndedNoting {
                 workspace,
                 nothing_at: ending.nothing_at,
+                files_at: ending.files_at,
                 merged: merged
                     .map(|(path, merge)| (path, merge.pull_request))
                     .collect(),

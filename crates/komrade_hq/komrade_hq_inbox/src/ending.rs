@@ -39,6 +39,8 @@ pub enum EndOutcome {
         left: Option<LeftBehind>,
         /// Where nothing was found of it, though it may be somewhere that cannot be read.
         nothing_at: Vec<PathBuf>,
+        /// Where the files of a worktree stay, because its `.git` was gone.
+        files_at: Vec<PathBuf>,
     },
     /// It did not end: it holds this, and I did not agree to give it up.
     Holds {
@@ -136,7 +138,16 @@ pub struct EndingSession {
     pub came: Came,
 }
 
-/// Something that a workspace holds and that goes with it.
+/// What becomes of something that a workspace holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Goes {
+    /// It goes with the workspace.
+    Away,
+    /// It stays where it is, and komrade forgets it.
+    Nowhere,
+}
+
+/// Something that a workspace holds, for the question whether it ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     pub path: String,
@@ -144,6 +155,7 @@ pub struct Held {
     pub what: String,
     /// Whether its commits were merged, as far as anybody could say.
     pub merged: Option<String>,
+    pub goes: Goes,
     pub came: Came,
 }
 
@@ -306,6 +318,7 @@ fn path_by_path(all: &ToGiveUp) -> Vec<ToGiveUp> {
         worktrees,
         not_read,
         not_found,
+        without_git,
         working: _,
         may_work: _,
     } = all.clone();
@@ -330,10 +343,15 @@ fn path_by_path(all: &ToGiveUp) -> Vec<ToGiveUp> {
         not_found: vec![it],
         ..nothing()
     });
+    let without_git = without_git.into_iter().map(|it| ToGiveUp {
+        without_git: vec![it],
+        ..nothing()
+    });
     work.chain(nested)
         .chain(worktrees)
         .chain(not_read)
         .chain(not_found)
+        .chain(without_git)
         .collect()
 }
 
@@ -522,9 +540,13 @@ impl Endings {
                     unfinished,
                 ))
             }
-            EndOutcome::Ended { left, nothing_at } => {
+            EndOutcome::Ended {
+                left,
+                nothing_at,
+                files_at,
+            } => {
                 let about = subject(&workspace);
-                match words::what_stays(left.as_ref(), &nothing_at) {
+                match words::what_stays(left.as_ref(), &nothing_at, &files_at) {
                     Some(what) => Some(words::ended_but(about, &workspace, end, what)),
                     // The question closes, which says it.
                     None if self.waits_for(&workspace) => None,
@@ -617,7 +639,7 @@ pub(crate) fn view(inbox: &InboxState) -> Option<QuestionView> {
     }
     let answers = question.answers().iter().map(|answer| AnswerView {
         answer: *answer,
-        title: words::answer(*answer, &question.stage, end, holds.len()),
+        title: words::answer(*answer, &question.stage, end, words::lost(&holds)),
     });
     let answers = answers.collect();
     Some(QuestionView {

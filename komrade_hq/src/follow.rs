@@ -998,6 +998,7 @@ async fn end_workspace(
         Ok(Ok(ended)) => EndOutcome::Ended {
             left: ended.left,
             nothing_at: ended.nothing_at,
+            files_at: ended.files_at,
         },
         Ok(Err(EndWorkspaceError::ConsentNeeded {
             to_give_up,
