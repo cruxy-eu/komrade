@@ -256,6 +256,18 @@ impl<C: Context> Client<C> {
         handed::session_kept(&self.context, self.places(), id).await
     }
 
+    /// How the terminal of the session `id` stands, or `None` when no such session is kept. No disk is asked, so nothing
+    /// is said of its directory.
+    pub async fn terminal_of(
+        &self,
+        id: &komrade_session::SessionId,
+    ) -> std::result::Result<
+        Option<komrade_session::TerminalState>,
+        komrade_session::SessionStoreError,
+    > {
+        handed::terminal_of(&self.context, id).await
+    }
+
     /// Tell whoever hears what happens to a session that its agent does something else now. Of a session that is not kept
     /// any more nothing is told: it ended, and with it its agent.
     pub async fn tell_status_change(

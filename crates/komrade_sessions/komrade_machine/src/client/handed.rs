@@ -157,6 +157,13 @@ pub(in crate::client) async fn session_kept<C: Context>(
     run::session_kept(ctx, places, id).await
 }
 
+pub(in crate::client) async fn terminal_of<C: Context>(
+    ctx: &C,
+    id: &komrade_session::SessionId,
+) -> Result<Option<komrade_session::TerminalState>, SessionStoreError> {
+    run::terminal_of(ctx, id).await
+}
+
 pub(in crate::client) async fn addresses_kept<C: Context>(
     ctx: &C,
     places: Places,

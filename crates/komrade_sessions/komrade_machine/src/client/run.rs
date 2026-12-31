@@ -9,7 +9,7 @@ use komrade_kernel::SessionAddress;
 use komrade_session::{
     Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request, Seat,
     Session, SessionAddresses, SessionId, SessionStore, SessionStoreError, Sessions, Sight,
-    Terminals, Ticket,
+    TerminalState, Terminals, Ticket,
 };
 
 use crate::client::Context;
@@ -79,6 +79,35 @@ pub(crate) async fn session_kept<C: Context>(
     Ok(Some(KeptSession { session, address }))
 }
 
+/// How the terminal of the session `id` stands, or `None` when no such session is kept.
+///
+/// No disk is asked, so nothing is said of its directory: one may not answer.
+pub(crate) async fn terminal_of<C: Context>(
+    context: &C,
+    id: &SessionId,
+) -> Result<Option<TerminalState>, SessionStoreError> {
+    let mut sessions = loaded(context, BTreeMap::new()).await?;
+    let sight = Sight {
+        live: live_terminals(context).await,
+        ..Sight::default()
+    };
+    sessions.handle(Input::Seen { sight }, Utc::now());
+    let session = sessions.records().iter().find(|it| it.id == *id);
+    Ok(session.map(|it| sessions.state_of(it)))
+}
+
+async fn live_terminals<C: Context>(context: &C) -> LiveTerminals {
+    match PtyTerminals::new(context.pty()).live().await {
+        Ok(live) => LiveTerminals::Listed(live),
+        Err(error) => {
+            tracing::warn!(%error, "the terminals could not be listed");
+            LiveTerminals::NotListed {
+                reason: error.reason,
+            }
+        }
+    }
+}
+
 /// What the sessions that are kept are called now.
 ///
 /// Neither tmux nor a disk is asked. A session whose place was not kept yet, and whose directory was named through a
@@ -106,15 +135,7 @@ impl<'a, C: Context> Run<'a, C> {
         places: BTreeMap<PathBuf, Place>,
     ) -> Result<Self, SessionStoreError> {
         let mut sessions = loaded(context, places).await?;
-        let live = match PtyTerminals::new(context.pty()).live().await {
-            Ok(live) => LiveTerminals::Listed(live),
-            Err(error) => {
-                tracing::warn!(%error, "the terminals could not be listed");
-                LiveTerminals::NotListed {
-                    reason: error.reason,
-                }
-            }
-        };
+        let live = live_terminals(context).await;
         let mut gone = BTreeSet::new();
         let mut unreachable = BTreeMap::new();
         for session in sessions.records() {
