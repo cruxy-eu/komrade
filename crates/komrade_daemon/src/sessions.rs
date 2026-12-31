@@ -38,7 +38,7 @@ use tokio::sync::{Mutex, Semaphore};
 use crate::agents_seen::{AgentsSeen, NotRead, cli_from, conversation_to, report_from};
 use crate::agents_starting::AgentsStarting;
 use crate::control::Mounted;
-use crate::lines_to_type::{Changing, DaemonStops, LastLines, LinesToType};
+use crate::lines_to_type::{Changing, DaemonStops, LastLines, LineToType, LinesToType};
 use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
 use crate::processes;
 
@@ -198,28 +198,36 @@ fn go_on<C: Context + Send + Sync + 'static>(
     let (client, id) = (Arc::clone(client), session.id.clone());
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
-        let typed = runtime.block_on(terminal.type_line(&line));
-        if !matches!(typed, Err(TypeLineError::NotTyped { .. })) {
-            // Its command says when it runs, and to nobody when it does not.
+        // Its command says when it runs, and to nobody when it does not.
+        let waits = |to_type: LineToType, goes_on| {
             runtime.spawn(async move {
                 to_type.stays_for(TAKEN_WITHIN).await;
                 drop(goes_on);
             });
-        }
-        let Err(error) = typed else {
-            return;
         };
-        tracing::warn!(%error, "{not_there}");
-        let said = match error {
-            TypeLineError::NotTyped { .. } => [
-                "The agent did not go on with its conversation: the shell was not ready.".to_owned(),
-                format!("`komrade {agent}` does it."),
-            ],
-            TypeLineError::NotKnown { .. } => [
-                "It is not known whether the agent goes on with its conversation: tmux did not answer."
-                    .to_owned(),
-                format!("When it does not come, `komrade {agent}` does it."),
-            ],
+        let said = match runtime.block_on(terminal.type_line(&line)) {
+            Ok(()) => {
+                waits(to_type, goes_on);
+                return;
+            }
+            Err(error @ TypeLineError::NotTyped { .. }) => {
+                drop(goes_on);
+                tracing::warn!(%error, "{not_there}");
+                [
+                    "The agent did not go on with its conversation: the shell was not ready."
+                        .to_owned(),
+                    format!("`komrade {agent}` does it."),
+                ]
+            }
+            Err(error @ TypeLineError::NotKnown { .. }) => {
+                waits(to_type, goes_on);
+                tracing::warn!(%error, "an agent may not go on with its conversation");
+                [
+                    "It is not known whether the agent goes on with its conversation: tmux did not answer."
+                        .to_owned(),
+                    format!("When it does not come, `komrade {agent}` does it."),
+                ]
+            }
         };
         if let Err(error) = runtime.block_on(client.announce_in(&id, &said)) {
             tracing::warn!(%error, "and nothing says so in its terminal");
