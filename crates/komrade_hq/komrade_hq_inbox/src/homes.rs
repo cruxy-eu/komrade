@@ -4,6 +4,7 @@
 //! may be gone before it is there, and a daemon that just started has yet to find what it has rows for. So a
 //! session is at its row until it ended, is at another one, or is at none for a while.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::TimeDelta;
@@ -90,56 +91,93 @@ impl Settling {
     }
 }
 
-/// What a toast says that nobody knows of, by what the inbox has a row for. Without that row nothing is left to know.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NotKnown<Of> {
-    /// Each with since when the inbox has no row for it, while it has none.
-    missing_since: BTreeMap<Of, Option<Timestamp>>,
+/// What a toast says of something that I asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Says {
+    HowItWent,
+    /// Without a row of the inbox for it nothing is left to know.
+    NobodyKnows,
 }
 
-impl<Of> Default for NotKnown<Of> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Said {
+    HowItWent,
+    NobodyKnows {
+        /// Since when the inbox has no row for it, while it has none.
+        missing_since: Option<Timestamp>,
+    },
+}
+
+/// The toasts that are said, by what they are about, until each is over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SaidToasts<Of> {
+    of: BTreeMap<Of, Said>,
+}
+
+impl<Of> Default for SaidToasts<Of> {
     fn default() -> Self {
         Self {
-            missing_since: BTreeMap::new(),
+            of: BTreeMap::new(),
         }
     }
 }
 
-impl<Of: Ord> NotKnown<Of> {
-    pub fn insert(&mut self, of: Of) {
-        self.missing_since.insert(of, None);
+impl<Of: Ord> SaidToasts<Of> {
+    pub fn say(&mut self, of: Of, says: Says) {
+        let said = match says {
+            Says::HowItWent => Said::HowItWent,
+            Says::NobodyKnows => Said::NobodyKnows {
+                missing_since: None,
+            },
+        };
+        self.of.insert(of, said);
     }
 
-    pub fn forget(&mut self, of: &Of) {
-        self.missing_since.remove(of);
+    /// Lets go of the toast about `of`, and says whether there was one.
+    pub fn unsay<By: Ord + ?Sized>(&mut self, of: &By) -> bool
+    where
+        Of: Borrow<By>,
+    {
+        self.of.remove(of).is_some()
     }
 
-    /// Goes by which of them the inbox has, and lets go of those that are gone now, which it returns.
-    pub fn follow(
+    pub fn is_empty(&self) -> bool {
+        self.of.is_empty()
+    }
+
+    /// Lets go of the toasts that are over now, and returns what they were about: what `is_done` after all, and what
+    /// nobody knew of and is gone.
+    pub fn settle(
         &mut self,
+        is_done: impl Fn(&Of) -> bool,
         has_a_row: impl Fn(&Of) -> bool,
         settling: &Settling,
         now: Timestamp,
     ) -> Vec<Of> {
-        for (of, since) in &mut self.missing_since {
-            match has_a_row(of) {
-                true => *since = None,
-                false => {
-                    since.get_or_insert(now);
-                }
-            }
-        }
-        let is_gone = |_: &Of, since: &mut Option<Timestamp>| {
-            since.is_some_and(|since| settling.is_gone(since, now))
+        let is_over = |of: &Of, said: &mut Said| {
+            let is_gone = match said {
+                Said::HowItWent => false,
+                Said::NobodyKnows { missing_since } => match has_a_row(of) {
+                    true => {
+                        *missing_since = None;
+                        false
+                    }
+                    false => settling.is_gone(*missing_since.get_or_insert(now), now),
+                },
+            };
+            is_gone || is_done(of)
         };
-        let gone = self.missing_since.extract_if(.., is_gone);
-        gone.map(|(of, _)| of).collect()
+        let over = self.of.extract_if(.., is_over);
+        over.map(|(of, _)| of).collect()
     }
 
-    /// When the first of those that the inbox has no more is gone.
+    /// When the first of those that nobody knows of is gone, once the inbox has it no more.
     pub fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
-        let missing = self.missing_since.values().flatten();
-        missing.filter_map(|since| settling.gone_at(*since)).min()
+        let missing = self.of.values().filter_map(|said| match said {
+            Said::HowItWent => None,
+            Said::NobodyKnows { missing_since } => *missing_since,
+        });
+        missing.filter_map(|since| settling.gone_at(since)).min()
     }
 }
 
