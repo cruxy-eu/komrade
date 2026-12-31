@@ -222,6 +222,7 @@ A directory is kept as the path that every symbolic link in it leads to, so two 
 The repositories of the clones in the directory of a project are live state, which nothing keeps: the workspaces [find them](domains/workspaces.md#how-a-worktree-is-found), and the daemon hands all of them on each time.
 A clone that is gone takes its repository with it, unless the directory of the project is wholly empty then: that is how it looks while its disk is away.
 A directory that cannot be searched, and a clone that git cannot read for once, lose none.
+A clone hidden as `.bare` is gone when nothing is there any more, not even an empty directory, although the `.git` file next to it still names it.
 The workspaces search the projects whose hub is this machine alone, so the clones of the others wait for [F4](#f4-hubs-elsewhere).
 The picker and `komrade session` still read `[projects]` as before, until steps A4 to A6 replace them, and so do the rows of review for what is in no factory.
 A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), and who works a board for [E3](#e3-who-works-the-board).
