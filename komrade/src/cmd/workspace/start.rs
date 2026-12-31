@@ -80,8 +80,9 @@ pub async fn workspace_start(args: WorkspaceStartArgs) -> Result<(), CmdError> {
     start_from(&daemon, &here, args).await
 }
 
-/// What the daemon would make of my words, with the tree that they were read by.
+/// What the daemon would make of my words, with the fleet and the tree that they were read by.
 struct Asked {
+    fleet: Directory,
     tree: Tree,
     input: String,
     proposals: Vec<Proposal>,
@@ -97,11 +98,12 @@ async fn ask(
     daemon: &ControlPlane,
     here: &Path,
     args: &WorkspaceStartArgs,
-    fleet: &Directory,
 ) -> std::result::Result<Asked, Unasked> {
     // It is read each time: which folder I am in is not known before the workspaces are.
     let tree = daemon.tree().await.map_err(Unasked::Failed)?;
-    let (within, input) = read(&args.prompt, fleet, &tree, here).map_err(Unasked::Failed)?;
+    // After the tree: the repositories of a project are also those of the clones that the same search finds.
+    let fleet = daemon.fleet_directory().await.map_err(Unasked::Failed)?;
+    let (within, input) = read(&args.prompt, &fleet, &tree, here).map_err(Unasked::Failed)?;
     let project = &within.project.name;
     let is_reading = |it: &ProjectTree| it.name == *project && it.status == ProjectStatus::Reading;
     if tree.projects.iter().any(is_reading) {
@@ -142,6 +144,7 @@ async fn ask(
         }) => *refused,
         Ok(Proposals { proposals, .. }) => {
             return Ok(Asked {
+                fleet,
                 tree,
                 input,
                 proposals,
@@ -161,9 +164,8 @@ async fn start_from(
     here: &Path,
     args: WorkspaceStartArgs,
 ) -> Result<(), CmdError> {
-    let fleet = daemon.fleet_directory().await?;
     let mut is_told = false;
-    let asked = (|| ask(daemon, here, &args, &fleet))
+    let asked = (|| ask(daemon, here, &args))
         .retry(while_it_reads())
         .when(|error| matches!(error, Unasked::StillReading(_)))
         .notify(|_, _| {
@@ -173,6 +175,7 @@ async fn start_from(
         })
         .await;
     let Asked {
+        fleet,
         tree,
         input,
         proposals,
@@ -826,6 +829,61 @@ mod tests {
         assert_eq!(start["workspace"]["parent"], json!("kp/0.19/authz"));
         // Refused once more after the tree was there, then answered, then started once.
         assert_eq!(asked.len(), 3);
+    }
+
+    /// `komrade start kp --repo widgets`, asked of a daemon that still reads. It knows the `named` repositories of the
+    /// project from the start, and `found` ones only once it has searched.
+    async fn started_with_widgets(
+        named: &[&str],
+        found: &[&str],
+    ) -> (Result<(), CmdError>, Vec<String>) {
+        let with = |repositories: &[&str]| {
+            let mut fleet = fleet();
+            let repositories = repositories.iter().map(|it| it.parse().unwrap());
+            fleet.projects[0].repositories = repositories.collect();
+            fleet
+        };
+        let daemon = FakeDaemon::with(Answers {
+            fleet_at_first: Some(with(named)),
+            fleet: Some(with(&[named, found].concat())),
+            proposed: Ok(Proposals {
+                proposals: vec![new("kp/partition-metrics")],
+                refused: None,
+            }),
+            started: Some(Ok(workspace("kp/partition-metrics"))),
+            tree: tree_of(vec![]),
+            reads_for: 1,
+            ..Answers::default()
+        });
+        let args = WorkspaceStartArgs {
+            repositories: vec!["widgets".to_owned()],
+            ..args(&["kp", "partition", "metrics"])
+        };
+        let done = soon(start_from(&daemon.plane, Path::new("/elsewhere"), args)).await;
+        (done, daemon.asked())
+    }
+
+    #[tokio::test]
+    async fn a_repository_that_the_search_finds_can_be_named_right_after_a_start_of_the_daemon() {
+        let (done, asked) = started_with_widgets(&[GIZMOS], &[WIDGETS]).await;
+
+        assert!(done.is_ok(), "{done:?}");
+        let proposed: Value = serde_json::from_str(&asked[0]).unwrap();
+        assert_eq!(proposed["repositories"], json!([WIDGETS]));
+    }
+
+    #[tokio::test]
+    async fn two_repositories_of_one_name_are_told_apart_also_when_the_search_finds_the_second() {
+        let other = "github.com/other/widgets";
+
+        let (done, asked) = started_with_widgets(&[WIDGETS], &[other]).await;
+
+        let refused = done.unwrap_err().to_string();
+        assert!(
+            refused.contains("Several repositories are called `widgets`"),
+            "{refused}"
+        );
+        assert_eq!(asked, Vec::<String>::new());
     }
 
     #[tokio::test]

@@ -116,6 +116,8 @@ pub struct Answers {
     pub tree: Tree,
     /// How many times the tree is read while the workspaces of its projects are not known yet.
     pub reads_for: usize,
+    /// The fleet until the tree was read once more than that: it has the repositories of no clone yet.
+    pub fleet_at_first: Option<Directory>,
     pub proposed: Result<Proposals, StartWorkspaceError>,
     /// None when no workspace is to be started.
     pub started: Option<Result<Workspace, StartWorkspaceError>>,
@@ -170,6 +172,7 @@ impl Default for Answers {
             fleet: Some(empty_fleet()),
             tree: Tree::default(),
             reads_for: 0,
+            fleet_at_first: None,
             proposed: Ok(Proposals::default()),
             started: None,
             terminals: Terminals::Start,
@@ -520,7 +523,7 @@ impl FeatureServer for FakeStart {
 }
 
 /// The fleet, which only says what is declared.
-struct FakeFleet(Directory, Publisher<DirectoryChange>);
+struct FakeFleet(Arc<Exchange>, Directory, Publisher<DirectoryChange>);
 
 impl FeatureServer for FakeFleet {
     type Feature = Fleet;
@@ -534,15 +537,22 @@ impl FeatureServer for FakeFleet {
     }
 
     async fn snapshot(&self) -> exn::Result<Snapshot<Directory>, SnapshotError> {
+        let Answers {
+            reads_for,
+            fleet_at_first,
+            ..
+        } = &self.0.answers;
+        let is_searched = self.0.tree_read.load(Ordering::SeqCst) > *reads_for;
+        let at_first = fleet_at_first.as_ref().filter(|_| !is_searched);
         Ok(Snapshot {
             run: RunId::from_random_bits(1),
             revision: Revision::INITIAL,
-            state: self.0.clone(),
+            state: at_first.unwrap_or(&self.1).clone(),
         })
     }
 
     fn publisher(&self) -> &Publisher<DirectoryChange> {
-        &self.1
+        &self.2
     }
 
     fn followers_changed(&self, _: usize) {}
@@ -720,7 +730,7 @@ impl FakeDaemon {
         served.prove_with(FakeProofs(Arc::clone(&exchange)));
         served.mount(workspaces).unwrap();
         if let Some(fleet) = &exchange.answers.fleet {
-            let fleet = FakeFleet(fleet.clone(), Publisher::new());
+            let fleet = FakeFleet(Arc::clone(&exchange), fleet.clone(), Publisher::new());
             served.mount(fleet).unwrap();
         }
         let start = FakeStart(Arc::clone(&exchange), Publisher::new());
