@@ -117,7 +117,7 @@ fn takes_an_answer(state: &QuestionsState) -> bool {
 
 fn can_say(state: &QuestionsState, saying: Saying) -> bool {
     let selected = state.selected().filter(|_| takes_an_answer(state));
-    selected.is_some_and(|it| it.question.parts().len() == 1 && it.question.kind().takes(saying))
+    selected.is_some_and(|it| it.question.takes(saying))
 }
 
 /// The number that `key` answers with.

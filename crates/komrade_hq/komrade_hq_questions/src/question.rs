@@ -102,18 +102,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Whether `saying` answers it. What nothing takes back is mine to decide.
-    pub fn takes(self, saying: Saying) -> bool {
-        match (self, saying) {
-            (Self::Final, Saying::YouDecide) => false,
-            (Self::Final, Saying::Explain | Saying::NoneOfThese)
-            | (
-                Self::Question | Self::Plan | Self::Permission | Self::Alarm | Self::SomethingElse,
-                _,
-            ) => true,
-        }
-    }
-
     /// Whether a key answers it as soon as I am at it, and `⏎` with what is recommended. What nothing takes back has to
     /// stand before me first, and I choose it myself.
     pub(crate) fn is_answered_at_once(self) -> bool {
@@ -243,6 +231,19 @@ impl Question {
             | Asked::Permission { .. }
             | Asked::Alarm { .. }
             | Asked::SomethingElse => &[],
+        }
+    }
+
+    /// Whether `saying` answers it, which is for a question of one part. What nothing takes back is mine to decide.
+    pub fn takes(&self, saying: Saying) -> bool {
+        let is_of_one_part = self.parts().len() == 1;
+        match (self.kind(), saying) {
+            (Kind::Final, Saying::YouDecide) => false,
+            (Kind::Final, Saying::Explain | Saying::NoneOfThese)
+            | (
+                Kind::Question | Kind::Plan | Kind::Permission | Kind::Alarm | Kind::SomethingElse,
+                _,
+            ) => is_of_one_part,
         }
     }
 }
