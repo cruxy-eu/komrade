@@ -28,6 +28,11 @@ pub enum ServiceError {
         program: String,
         source: std::io::Error,
     },
+    #[error(
+        "systemd runs no services for you here, as in a container or after `su`: {reason}. `komrade daemon` runs without \
+         a service, for as long as its terminal is open"
+    )]
+    NoSystemd { reason: String },
     #[error("{command} failed: {stderr}")]
     Command { command: String, stderr: String },
 }
@@ -261,6 +266,10 @@ impl ServiceManager {
     /// Write the definition of `service` and start it, replacing a service
     /// installed before. Returns the definition's path.
     pub fn install(&self, service: &Service) -> Result<PathBuf, ServiceError> {
+        // Before anything is written, so that nothing is left of an install that cannot be.
+        if matches!(self, Self::Systemd { .. }) {
+            Self::answers("systemctl")?;
+        }
         let definition = self.write_definition(service)?;
         let unit = service.kind.systemd_unit();
         match self {
@@ -420,6 +429,15 @@ impl ServiceManager {
 
     fn launchd_target(uid: &str, kind: ServiceKind) -> String {
         format!("gui/{uid}/{}", kind.launchd_label())
+    }
+
+    /// Whether systemd serves the user, as `systemctl` says it.
+    fn answers(systemctl: &str) -> Result<(), ServiceError> {
+        Self::run(systemctl, &["--user", "show", "--property=Version"]).map_err(|error| {
+            ServiceError::NoSystemd {
+                reason: error.to_string(),
+            }
+        })
     }
 
     /// What `program` prints, when it ends well.
@@ -680,6 +698,15 @@ WantedBy=default.target
             ServiceManager::safe_to_stop(&new, ServiceKind::Daemon),
             None
         );
+    }
+
+    #[test]
+    fn where_systemd_does_not_answer_the_daemon_without_a_service_is_named() {
+        ServiceManager::answers("true").expect("it answers");
+        for systemctl in ["false", "/nowhere/systemctl"] {
+            let said = ServiceManager::answers(systemctl).unwrap_err().to_string();
+            assert!(said.contains("`komrade daemon`"), "{said}");
+        }
     }
 
     #[test]
