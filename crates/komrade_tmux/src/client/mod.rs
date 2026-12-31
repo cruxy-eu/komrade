@@ -293,22 +293,25 @@ mod tests {
 
     #[test]
     fn a_command_that_was_killed_did_not_say_that_it_failed() {
-        let done = |line: &str| {
-            asked(line, SHORT, |tmux| {
-                let enter = tmux.send_keys().target("%3").key("Enter");
-                tmux.sequence().then(&enter).execute()
-            })
+        type Asks = fn(&Client<InPlaceOfTmux>) -> Result<(), TmuxError>;
+        let types: Asks = |tmux| {
+            let enter = tmux.send_keys().target("%3").key("Enter");
+            tmux.sequence().then(&enter).execute()
         };
+        let starts: Asks = |tmux| tmux.new_session().execute().map(drop);
+        let ends: Asks = |tmux| tmux.kill_session("$3:").execute();
+        for asks in [types, starts, ends] {
+            let killed = asked("kill -9 $$", SHORT, asks);
+            let refused = asked("echo no pane >&2; exit 1", SHORT, asks);
 
-        let killed = done("kill -9 $$");
-        let refused = done("echo no pane >&2; exit 1");
-
-        assert!(
-            matches!(killed, Err(TmuxError::NotRead { .. })),
-            "{killed:?}"
-        );
-        let said = matches!(&refused, Err(TmuxError::CommandError(said)) if said == "no pane\n");
-        assert!(said, "{refused:?}");
+            assert!(
+                matches!(killed, Err(TmuxError::NotRead { .. })),
+                "{killed:?}"
+            );
+            let said =
+                matches!(&refused, Err(TmuxError::CommandError(said)) if said == "no pane\n");
+            assert!(said, "{refused:?}");
+        }
     }
 
     #[test]

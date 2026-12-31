@@ -85,10 +85,13 @@ pub trait Execute {
     fn execute(&self) -> Result<Self::Output, TmuxError>;
 }
 
+fn not_read(reason: String) -> TmuxError {
+    TmuxError::NotRead { reason }
+}
+
 /// Waits for a command that says nothing but why it failed.
 fn succeeded(mut process: CmdProcess) -> Result<(), TmuxError> {
     if let Some(mut child) = process.child {
-        let not_read = |reason: String| TmuxError::NotRead { reason };
         let status = child.wait().map_err(|error| not_read(error.to_string()))?;
         match status.code() {
             Some(0) => {}

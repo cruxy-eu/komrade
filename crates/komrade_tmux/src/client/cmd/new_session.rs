@@ -113,15 +113,9 @@ impl<B: Backend> Cmd for NewSession<'_, B> {
 
     fn handle(mut process: CmdProcess) -> Result<NewSessionOutput, TmuxError> {
         let mut printed = String::new();
-        process.stdout.read_to_string(&mut printed)?;
-        if let Some(mut child) = process.child {
-            let status = child.wait()?;
-            if !status.success() {
-                let mut err = String::new();
-                process.stderr.read_to_string(&mut err)?;
-                return Err(TmuxError::CommandError(err));
-            }
-        }
+        let read = process.stdout.read_to_string(&mut printed);
+        read.map_err(|error| not_read(error.to_string()))?;
+        succeeded(process)?;
         let line = printed.lines().next().map(str::trim);
         Ok(NewSessionOutput {
             line: line.filter(|line| !line.is_empty()).map(str::to_string),
