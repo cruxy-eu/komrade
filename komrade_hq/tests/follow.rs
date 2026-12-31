@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -94,6 +94,25 @@ impl Proofs for NoAgentAsks {
 
     async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
         Ok(None)
+    }
+}
+
+/// No agent runs the app, which cannot be found out the first two times. It holds how often that was asked.
+#[derive(Default)]
+struct NotKnownAtFirst(AtomicUsize);
+
+impl Proofs for NotKnownAtFirst {
+    async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+        NoAgentAsks.prove(token).await
+    }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        match self.0.fetch_add(1, Ordering::SeqCst) {
+            0 | 1 => Err(NotProven::NotKnown {
+                reason: "`ps` did not answer in time".to_owned(),
+            }),
+            _ => Ok(None),
+        }
     }
 }
 
@@ -3433,6 +3452,41 @@ async fn next_input(inputs: &mut UnboundedReceiver<Arrived>) -> Input {
         Input::With { said, .. } => *said,
         said => said,
     }
+}
+
+#[tokio::test]
+async fn a_change_is_asked_for_again_until_the_daemon_knows_who_asks() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one")]));
+    let feed = MemoryFeed::new(forge(), [pull_request()]);
+    let review = review_over(FIRST_RUN, &rows, &feed, &MemoryClones::default());
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.prove_with(NotKnownAtFirst::default());
+    plane.mount(review.clone()).unwrap();
+    plane.mount_subject(review.inboxes()).unwrap();
+    plane.mount_subject(review).unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let (effects, mut inputs) = follow::start(at_once(&socket)).unwrap();
+
+    effects.run(Effect::LookAt {
+        changes: vec![ChangeRef {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+        }],
+        unread: UnreadCounts::default(),
+    });
+
+    for _ in 0..2 {
+        let said = next_input(&mut inputs).await;
+        let Input::ChangeRefused { refusal, .. } = said else {
+            panic!("the daemon does not know who asks: {said:?}");
+        };
+        assert_eq!(refusal, Refusal::Closed, "it is tried again");
+    }
+    let said = next_input(&mut inputs).await;
+    assert!(matches!(said, Input::Change { .. }), "{said:?}");
+    server.stop().await;
 }
 
 /// The app would try again after a millisecond.

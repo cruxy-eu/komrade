@@ -78,7 +78,7 @@ pub trait FeatureServer: Send + Sync + 'static {
         WhenStopped::Finishes
     }
 
-    /// Who counts as me. The server asks before it hands the feature an [`Actor`].
+    /// Who counts as me, for the feature and for its subjects. The server asks before it hands either an [`Actor`].
     fn me_is(&self) -> MeIs {
         MeIs::WhoeverShowsNoToken
     }
