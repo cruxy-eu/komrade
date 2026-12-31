@@ -362,12 +362,9 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Workspace,
         Kind::Often,
         ShellCommand::Refresh,
-        |shell: &Shell| match shell.connection(&Stream::Inbox) {
-            Connection::Live | Connection::TooLarge => true,
-            Connection::Connecting
-            | Connection::NoDaemon
-            | Connection::NotServed
-            | Connection::NotKnown => false,
+        |shell: &Shell| {
+            shell.connection(&Stream::Inbox) == Connection::Live
+                || shell.said_too_much().next().is_some()
         },
     )
     .with_symbol(Symbol::Refresh)
@@ -1223,17 +1220,18 @@ impl Shell {
             ],
             // I did not ask for this one, so nothing says that it waits.
             ShellInput::WindowActivated => self.refresh(),
-            // What was too large may be smaller by now. A stream that opens makes its daemon ask by itself.
-            ShellInput::Command(ShellCommand::Refresh)
-                if self.inbox.connection == Connection::TooLarge =>
-            {
-                self.inbox.ended(now);
-                vec![ShellEffect::Follow(Stream::Inbox)]
-            }
             ShellInput::Command(ShellCommand::Refresh) => {
-                let asked = self.refresh();
+                let mut asked = self.refresh();
                 if !asked.is_empty() {
                     self.refresh_shown_until = Some(now + REFRESH_SHOWN_FOR);
+                }
+                // What was too large may be smaller by now.
+                let again: Vec<Stream> = self.said_too_much().collect();
+                for stream in again {
+                    if let Some(followed) = self.followed_mut(&stream) {
+                        followed.ended(now);
+                    }
+                    asked.push(ShellEffect::Follow(stream));
                 }
                 asked
             }
@@ -1692,6 +1690,21 @@ impl Shell {
             key: key.to_owned(),
             at: now,
         });
+    }
+
+    /// The streams that said more at once than the app takes, but those of the changes, which are asked for when the
+    /// window looks at them anew.
+    fn said_too_much(&self) -> impl Iterator<Item = Stream> {
+        let streams = [
+            Stream::Inbox,
+            Stream::Sessions,
+            Stream::Fleet,
+            Stream::Layouts,
+            Stream::Mail,
+            Stream::Questions,
+        ];
+        let is_too_large = |it: &Stream| self.connection(it) == Connection::TooLarge;
+        streams.into_iter().filter(is_too_large)
     }
 
     /// Asks review to refresh while the inbox is live.
