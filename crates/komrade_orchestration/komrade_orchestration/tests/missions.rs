@@ -2,8 +2,8 @@
 
 use komrade_kernel::{MissionId, SessionId, TaskId};
 use komrade_orchestration::{
-    Actor, AddTaskError, Brief, CloseMissionError, GiveUpError, Mission, MissionError,
-    MissionState, NewMission, NewTask, Objective, ReopenError, TaskStatus,
+    Actor, AddTaskError, Brief, CloseMissionError, GiveUpError, HandOverError, Mission,
+    MissionError, MissionState, NewMission, NewTask, Objective, ReopenError, TaskStatus,
 };
 
 fn mission_id() -> MissionId {
@@ -171,4 +171,27 @@ fn a_closed_mission_keeps_its_tasks_as_they_were() {
     assert_eq!(reopened, Err(ReopenError::Closed { mission: mission() }));
     it.close(&Actor::Me).unwrap();
     assert_eq!(it, closed);
+}
+
+#[test]
+fn a_mission_goes_to_another_coordinator_who_then_runs_it_alone() {
+    let (first, second) = (coordinator(), session("e5f6a7b8"));
+    let workspace = || Some("komrade/hq-search".parse().unwrap());
+    let mission = mission_id;
+    for by in [first.clone(), Actor::Me] {
+        let mut it = with_two();
+        let taken = it.hand_over(second.clone(), workspace(), &second);
+        assert_eq!(taken, Err(HandOverError::NotYours { mission: mission() }));
+
+        it.hand_over(second.clone(), workspace(), &by).unwrap();
+        assert_eq!(it.parts().coordinator, second);
+        assert_eq!(it.parts().workspace, workspace());
+        let added = it.add_task(task('c', &[]), &first);
+        assert_eq!(added, Err(AddTaskError::NotYours { mission: mission() }));
+        it.add_task(task('c', &[]), &second).unwrap();
+
+        it.close(&second).unwrap();
+        let handed = it.hand_over(Actor::Me, None, &Actor::Me);
+        assert_eq!(handed, Err(HandOverError::Closed { mission: mission() }));
+    }
 }

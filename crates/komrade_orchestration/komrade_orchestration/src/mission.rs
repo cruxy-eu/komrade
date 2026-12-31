@@ -100,6 +100,15 @@ pub enum CloseMissionError {
     NotYours { mission: MissionId },
 }
 
+/// Why a mission was not handed over.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HandOverError {
+    #[error("only its coordinator and the user hand over the mission `{mission}`")]
+    NotYours { mission: MissionId },
+    #[error("the mission `{mission}` is closed")]
+    Closed { mission: MissionId },
+}
+
 impl Mission {
     pub fn opened(new: NewMission) -> Self {
         Self {
@@ -168,6 +177,27 @@ impl Mission {
             after: new.after,
             pursuit: Pursuit::Pursued,
         });
+        Ok(())
+    }
+
+    /// `to` coordinates it from now on, in `workspace` when it has one. A session that ended coordinates nothing, so I can
+    /// always take the mission from it.
+    pub fn hand_over(
+        &mut self,
+        to: Actor,
+        workspace: Option<WorkspaceAddress>,
+        by: &Actor,
+    ) -> Result<(), HandOverError> {
+        let mission = || self.parts.id.clone();
+        if !self.is_run_by(by) {
+            return Err(HandOverError::NotYours { mission: mission() });
+        }
+        match self.parts.state {
+            MissionState::Open => {}
+            MissionState::Closed => return Err(HandOverError::Closed { mission: mission() }),
+        }
+        self.parts.coordinator = to;
+        self.parts.workspace = workspace;
         Ok(())
     }
 

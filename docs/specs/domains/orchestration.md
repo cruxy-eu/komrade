@@ -48,6 +48,9 @@ A mission is an objective that groups tasks.
 - **A mission is closed by its coordinator, or by me.**
   A closed mission keeps its tasks as they were, and none of them is dispatched again.
 - *Assumed*: **only its coordinator and I add a task to it, or give one up.**
+- **A mission can be handed over**, to another session or to me, by its coordinator or by me.
+  Its workers are then shown in the workspace of the new coordinator.
+  A session that ended coordinates nothing any more, so I take the mission from it.
 - **A mission belongs to one factory.**
   This is proposed: see [a mission belongs to one factory](../open-questions.md#a-mission-belongs-to-one-factory).
   Its tasks may be in several projects of that factory.

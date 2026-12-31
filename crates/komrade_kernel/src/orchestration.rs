@@ -60,10 +60,11 @@ macro_rules! id {
                 &self.0[..$prefix.len() + SHOWN]
             }
 
-            /// Whether somebody who typed this may mean it: a beginning of it, also without the prefix.
+            /// Whether somebody who typed this may mean it: a beginning of it, also without the prefix. One without any
+            /// of its characters names none.
             pub fn begins_with(&self, typed: &str) -> bool {
                 let characters = typed.strip_prefix($prefix).unwrap_or(typed);
-                self.0[$prefix.len()..].starts_with(characters)
+                !characters.is_empty() && self.0[$prefix.len()..].starts_with(characters)
             }
         }
 
@@ -162,7 +163,7 @@ mod tests {
         for typed in ["task-4k2m9x7a", "4k2m9x7a", "task-4k", ID] {
             assert!(id.begins_with(typed), "{typed}");
         }
-        for typed in ["task-k2m9", "4k2m9x7b", "mis-4k"] {
+        for typed in ["task-k2m9", "4k2m9x7b", "mis-4k", "task-", ""] {
             assert!(!id.begins_with(typed), "{typed}");
         }
     }

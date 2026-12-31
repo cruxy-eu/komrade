@@ -16,8 +16,8 @@ mod text;
 
 pub use actor::Actor;
 pub use mission::{
-    AddTaskError, CloseMissionError, GiveUpError, Mission, MissionError, MissionParts,
-    MissionState, NewMission, ReopenError,
+    AddTaskError, CloseMissionError, GiveUpError, HandOverError, Mission, MissionError,
+    MissionParts, MissionState, NewMission, ReopenError,
 };
 pub use task::{NewTask, Pursuit, Task, TaskStatus};
 pub use text::{Brief, BriefError, Objective, ObjectiveError};
