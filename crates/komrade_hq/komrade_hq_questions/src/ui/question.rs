@@ -13,7 +13,7 @@ use super::{Around, DIMMED, Run};
 use crate::question::{
     Advice, AnsweredWhere, Asked, Choice, Ended, Kind, Part, Pick, Reference, Undoing,
 };
-use crate::state::{Another, Field, QuestionsCommand, RowIs, RowView};
+use crate::state::{Another, Field, QuestionsCommand, RowIs, RowView, WritingIs};
 use crate::words;
 use crate::writing::{Began, Saying, Writing, says};
 
@@ -28,6 +28,7 @@ const MARGIN: f32 = 24.;
 /// What I have for the question that I am at, and its field, of which there is one.
 pub(super) struct Answering<'a> {
     pub writing: &'a Writing,
+    pub is: WritingIs,
     pub field: &'a Entity<TextareaState>,
     /// Whether I am typing in it.
     pub keys: Field,
@@ -52,8 +53,7 @@ pub(super) fn question(
     run: &Run,
 ) -> Div {
     let has_room = width >= WIDTH + GAP + FACTS_WIDTH + 2. * MARGIN;
-    // The question ended, and I type on, or did not send what I typed.
-    let not_sent = answering.filter(|_| !row.takes_an_answer());
+    let not_sent = answering.filter(|it| it.is == WritingIs::NotSent);
     let is_decided = matches!(row.is, RowIs::Decided(_));
     let is_over = row.is == RowIs::Left && not_sent.is_none();
     let given = given_of(row);

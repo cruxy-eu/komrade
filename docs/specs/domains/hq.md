@@ -1009,6 +1009,7 @@ Both screens are two views of one state: an answer on one is there on the other.
   The answer that its agent has is marked among the others meanwhile.
   It is held for 8 seconds as the first was, and "Undo" brings back what I wrote.
   `esc` leaves the first as it was, and the same answer again sends nothing, unless it did not reach its agent.
+  What I had typed before the question ended is there again then.
   A question that ended so long ago that the daemon does not have it any more is refused, which a [toast](#toasts) says.
   A question of several parts is answered anew as a whole.
 - **`Decided` shows the answer that counts**, and at the question the first one below it, with a word when its agent was not told of the new one, or when no agent ran in its session to read it.

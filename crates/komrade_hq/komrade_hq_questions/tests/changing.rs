@@ -5,7 +5,7 @@ use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
     Another, AnswerIs, AnswerOutcome, Field, Filter, ItemId, LogSaid, PartGiven, QuestionText,
     QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, RowView, Shown,
-    Undoing, fixtures, words,
+    Undoing, WritingIs, fixtures, words,
 };
 use komrade_hq_shell::{Focus, Timestamp, Zone};
 use komrade_kernel::SessionId;
@@ -326,8 +326,8 @@ fn what_i_typed_for_a_change_stays_while_i_answer_another_question() {
     assert_eq!(writing.map(|it| &it.words), Some(&words));
 }
 
-#[test]
-fn what_i_typed_and_did_not_send_is_at_its_question_when_that_ended_while_i_was_away() {
+/// I typed "Neither of them" for a question that then became `ended` while I was away, and I am at it in `Decided`.
+fn with_a_draft(ended: Over) -> QuestionsState {
     let open = fixtures::open_at(at(-500));
     let is_backup = |it: &komrade_hq_questions::OpenQuestion| {
         it.question.id == ItemId::Question(fixtures::id_of("backup"))
@@ -341,14 +341,11 @@ fn what_i_typed_and_did_not_send_is_at_its_question_when_that_ended_while_i_was_
     does(&mut state, QuestionsCommand::GoTo(id()), -90);
     does(&mut state, QuestionsCommand::EnterField, -80);
     let words = QuestionText::new("Neither of them");
-    does(&mut state, QuestionsCommand::Write(words.clone()), -80);
+    does(&mut state, QuestionsCommand::Write(words), -80);
     state.handle(QuestionsInput::Shown(Shown::Away), at(-70));
 
-    // It is answered in its terminal.
     state.handle(QuestionsInput::Open(Vec::new()), at(-60));
-    let mut ended = over(1);
-    ended.sent = None;
-    ended.how = How::InItsTerminal { given: None };
+    state.handle(sessions(vec![in_a_workspace()]), at(-60));
     let page = LogPage {
         questions: vec![ended],
         ..LogPage::default()
@@ -359,13 +356,25 @@ fn what_i_typed_and_did_not_send_is_at_its_question_when_that_ended_while_i_was_
     let said = LogSaid::Page(page);
     state.handle(QuestionsInput::LogRead { read, said }, at(-20));
     does(&mut state, QuestionsCommand::GoTo(id()), -20);
+    state
+}
 
-    let here = |state: &QuestionsState| {
-        let writing = state.view().writing.as_ref();
-        writing.and_then(|it| it.here()).map(|it| it.words.clone())
-    };
+/// The words of mine that are there for the part that I am at.
+fn here(state: &QuestionsState) -> Option<QuestionText> {
+    let writing = state.view().writing.as_ref();
+    writing.and_then(|it| it.here()).map(|it| it.words.clone())
+}
+
+#[test]
+fn what_i_typed_and_did_not_send_is_at_its_question_when_that_ended_while_i_was_away() {
+    // It is answered in its terminal.
+    let mut ended = over(1);
+    ended.sent = None;
+    ended.how = How::InItsTerminal { given: None };
+    let mut state = with_a_draft(ended);
+    let words = QuestionText::new("Neither of them");
     assert_eq!(here(&state), Some(words.clone()));
-    assert!(!row(&state).takes_an_answer());
+    assert_eq!(state.view().writing_is, WritingIs::NotSent);
 
     // I can go into the field and copy it, and what I do there sends nothing.
     does(&mut state, QuestionsCommand::EnterField, 0);
@@ -380,6 +389,62 @@ fn what_i_typed_and_did_not_send_is_at_its_question_when_that_ended_while_i_was_
     events.extend(state.handle(QuestionsInput::TimePassed, at(60)));
     assert_eq!(answers(&events), []);
     assert_eq!(here(&state), Some(words));
+}
+
+#[test]
+fn what_i_typed_and_did_not_send_is_still_there_when_a_change_comes_to_nothing() {
+    let words = Some(QuestionText::new("Neither of them"));
+    let leaves = |state: &mut QuestionsState| {
+        does(state, QuestionsCommand::LeaveChange, 9);
+    };
+    let writes_another = |state: &mut QuestionsState| {
+        let more = QuestionText::new("Neither of them, or both");
+        does(state, QuestionsCommand::Write(more), 1);
+        leaves(state);
+    };
+    let says_the_same = |state: &mut QuestionsState| {
+        does(state, QuestionsCommand::Choose(1), 1);
+    };
+    let takes_it_back = |state: &mut QuestionsState| {
+        does(state, QuestionsCommand::Choose(2), 1);
+        does(state, QuestionsCommand::TakeBack(id()), 2);
+        assert_eq!(row(state).another, Another::IsWritten);
+        leaves(state);
+    };
+    let ways: [&dyn Fn(&mut QuestionsState); 4] =
+        [&leaves, &writes_another, &says_the_same, &takes_it_back];
+    for (number, way) in ways.into_iter().enumerate() {
+        let mut state = with_a_draft(over(1));
+        assert_eq!(here(&state), words);
+        does(&mut state, QuestionsCommand::Change, 0);
+        assert_eq!(here(&state), words, "I can send it now");
+        assert_eq!(state.view().writing_is, WritingIs::MyAnswer);
+        way(&mut state);
+        assert_eq!(row(&state).another, Another::Offered);
+        assert_eq!(here(&state), words, "way {number}");
+        let events = state.handle(QuestionsInput::TimePassed, at(60));
+        assert_eq!(answers(&events), []);
+    }
+}
+
+#[test]
+fn i_come_to_the_part_that_has_my_words_and_can_go_to_the_others() {
+    let mut state = at_it(over(2));
+    let part = |state: &QuestionsState| state.view().writing.as_ref().map(|it| it.part);
+    does(&mut state, QuestionsCommand::Change, 0);
+    does(&mut state, QuestionsCommand::GoToPart(1), 0);
+    let words = QuestionText::new("Neither");
+    does(&mut state, QuestionsCommand::Write(words), 0);
+    does(&mut state, QuestionsCommand::GoToPart(0), 0);
+    does(&mut state, QuestionsCommand::Show(Filter::Open), 1);
+
+    does(&mut state, QuestionsCommand::Show(Filter::Decided), 2);
+    assert!(!row(&state).takes_an_answer());
+    assert_eq!(part(&state), Some(1));
+    does(&mut state, QuestionsCommand::GoToPart(0), 3);
+    assert_eq!(part(&state), Some(0));
+    state.handle(QuestionsInput::TimePassed, at(4));
+    assert_eq!(part(&state), Some(0), "it stays where I went");
 }
 
 #[test]

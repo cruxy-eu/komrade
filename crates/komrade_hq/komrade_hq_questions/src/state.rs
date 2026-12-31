@@ -280,14 +280,24 @@ pub struct QuestionsView {
     pub names: Names,
     /// How the question in the Briefing moves.
     pub motion: Motion,
-    /// What I have for the question that I am at, while I can answer it here. When it ended, it is what I typed and did
-    /// not send, which nothing sends any more.
+    /// What I have for the question that I am at, and `writing_is` says what that is.
     pub writing: Option<Writing>,
+    pub writing_is: WritingIs,
     pub field: Field,
     /// The question whose answer `⌘Z` takes back.
     pub answered_last: Option<ItemId>,
     /// What did not leave yet, and has no row that says so where I am.
     pub leaves: Option<Leaves>,
+}
+
+/// What it is that I have for the question that I am at.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WritingIs {
+    /// An answer that I can give.
+    #[default]
+    MyAnswer,
+    /// What I typed and did not send before the question ended. Nothing sends it any more.
+    NotSent,
 }
 
 /// An answer of mine that did not leave yet, for whoever does not see its question.
@@ -322,6 +332,7 @@ impl Default for QuestionsView {
             names: Names::default(),
             motion: Motion::Still,
             writing: None,
+            writing_is: WritingIs::default(),
             field: Field::HasNot,
             answered_last: None,
             leaves: None,
@@ -574,6 +585,9 @@ pub struct QuestionsState {
     answered: BTreeMap<QuestionId, Question>,
     /// What I have for each question that I did not answer. It is there for as long as the window.
     writing: BTreeMap<QuestionId, Writing>,
+    /// What I had typed for a question that ended, when I began to change its answer. It is there again when nothing
+    /// comes of that.
+    before_the_change: BTreeMap<QuestionId, Writing>,
     changing: Option<Changing>,
     field: Field,
     /// Until when no key answers, because the question came or changed under me.
@@ -772,7 +786,7 @@ impl QuestionsState {
         // What I type stays in the field until I leave it, whatever becomes of its question: the rest of a sentence would
         // be commands otherwise, and could go to a terminal.
         let is_typing = self.is_typing() && !is_another;
-        if !is_typing {
+        if is_another {
             self.goes_to_what_was_not_sent();
         }
         let is_there = |it: &&RowView| {
@@ -783,12 +797,17 @@ impl QuestionsState {
         };
         let writing = self.selected().filter(|_| self.shows_the_question());
         let writing = writing.filter(is_there);
+        let is = match writing.is_some_and(|it| !it.takes_an_answer()) {
+            true => WritingIs::NotSent,
+            false => WritingIs::MyAnswer,
+        };
         let writing = writing.and_then(|it| self.writing_to(&it.question));
         if is_another || writing.is_none() {
             self.field = Field::HasNot;
         }
         self.view.field = self.field;
         self.view.writing = writing;
+        self.view.writing_is = is;
     }
 
     /// What I have for the question of `row`, when that ended before I sent it.
@@ -937,6 +956,7 @@ impl QuestionsState {
                     answer.is_some_and(|it| it.is == AnswerIs::Sent)
                 };
                 self.writing.retain(|id, _| was_sent(id) || !is_sent(id));
+                self.before_the_change.retain(|id, _| !is_sent(id));
                 self.answered
                     .retain(|id, _| mine.to(id).is_some() && !is_sent(id));
                 self.mine = mine;
@@ -1114,7 +1134,7 @@ impl QuestionsState {
         if let Some(told) = changing.as_ref().and_then(|it| it.told.as_ref())
             && is_the_same(&given, told)
         {
-            self.forgets_what_i_wrote(&id);
+            self.forgets_the_change(&id);
             return None;
         }
         self.answered.insert(id.clone(), question);
@@ -1128,8 +1148,12 @@ impl QuestionsState {
         }))
     }
 
-    fn forgets_what_i_wrote(&mut self, id: &QuestionId) {
-        self.writing.remove(id);
+    /// Nothing comes of what I wrote for the change, and what I had typed before it is there again.
+    fn forgets_the_change(&mut self, id: &QuestionId) {
+        match self.before_the_change.remove(id) {
+            Some(before) => self.writing.insert(id.clone(), before),
+            None => self.writing.remove(id),
+        };
         self.parts.retain(|it| it.question != *id);
     }
 
@@ -1248,12 +1272,17 @@ impl QuestionsState {
                 if row.another == Another::Offered
                     && let ItemId::Question(id) = row.question.id.clone()
                 {
+                    let before = self.writing.get(&id).filter(|it| it.has_words()).cloned();
+                    match before {
+                        Some(before) => self.before_the_change.insert(id.clone(), before),
+                        None => self.before_the_change.remove(&id),
+                    };
                     self.begins_to_change(&id);
                 }
             }
             QuestionsCommand::LeaveChange => {
                 let changing = self.changing.take()?;
-                self.forgets_what_i_wrote(&changing.question);
+                self.forgets_the_change(&changing.question);
             }
             // Its agent has an answer, so nothing waits for me until later.
             QuestionsCommand::Later if self.changing.is_some() => {}
@@ -1470,6 +1499,7 @@ impl QuestionsState {
             names: Names::new(&addresses, None),
             motion: Motion::Still,
             writing: None,
+            writing_is: WritingIs::default(),
             field: Field::HasNot,
             answered_last: self.mine.last().cloned().map(ItemId::Question),
             leaves: self.leaves_unseen(&rows),
