@@ -1420,9 +1420,11 @@ async fn attached(
     let mut app = App::open(socket);
     app.until(|view| view.tabs.front().is_some()).await;
     let size = resize(&mut app, 90, 30);
-    // The window attaches once the session was in front for a moment.
-    let at = app.hq.wakes_at().expect("it waits for that moment");
-    app.take(Input::TimePassed, at);
+    // The window attaches once the session was in front for a moment. The inbox waits for one of its own, so the
+    // earliest that the window waits for may not be that of the session.
+    app.hq.wakes_at().expect("it waits for that moment");
+    let after_it = chrono::Utc::now() + chrono::TimeDelta::seconds(1);
+    app.take(Input::TimePassed, after_it);
     let sizing = Sizing::Fits;
     assert_eq!(
         next(did).await,
@@ -2656,12 +2658,17 @@ async fn a_number_that_i_type_on_from_is_never_asked_about_and_why_words_give_no
     app.take(Input::Command(command), nine());
     app.until(|view| dialog(view).is_some()).await;
 
+    // All of it is typed before anything of it is asked, however slow this machine is.
+    let mut effects = Vec::new();
     for text in ["#1", "#12", "#123"] {
         let typed = StartCommand::Type {
             field: Field::StartFrom,
             text: text.to_owned(),
         };
-        app.take(Input::Command(Command::Start(typed)), nine());
+        effects.extend(app.hq.handle(Input::Command(Command::Start(typed)), nine()));
+    }
+    for effect in effects {
+        app.effects.run(effect);
     }
     let is_answered = |view: &View| {
         let line = dialog(view).and_then(|it| it.results.lines.first());

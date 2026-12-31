@@ -534,7 +534,7 @@ mod tests {
     use chrono::TimeZone;
     use serde_json::Value;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpSocket};
 
     use super::super::spent::RATE_LIMIT;
     use super::super::{Budget, FullCommitId, MergeMethod};
@@ -1131,9 +1131,11 @@ mod tests {
         answer.found.unwrap_err();
         assert_eq!(github.asked(), Vec::<String>::new());
 
-        let gone = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
-        let address = gone.local_addr().expect("it is bound");
-        drop(gone);
+        // The port stays taken, so no other test listens there.
+        let nobody_listens = TcpSocket::new_v4().expect("a socket");
+        let any_port = "127.0.0.1:0".parse().expect("an address");
+        nobody_listens.bind(any_port).expect("a free port");
+        let address = nobody_listens.local_addr().expect("it is bound");
         client.config.api_url = format!("http://{address}");
         *client.token.lock().await = Some("a token".into());
         let answer = client.items(4, &[widgets()]).await;
