@@ -52,7 +52,7 @@ pub use proposing::{
 use removing::Removing;
 pub use removing::{CloneToRemove, FilesLeft, RemoveCheckoutError, Removed, WhatToRemove};
 pub use renaming::RenameWorkspaceError;
-use searching::{LookedFor, Outside, Search, Searched};
+use searching::{FoundAll, LookedFor, Outside, Search, Searched};
 use starting::{Held, Making, Starting};
 pub use starting::{StartOn, StartWorkspace, StartWorkspaceError};
 use titles::{TitleSearch, TitlesSaid};
@@ -372,9 +372,8 @@ struct Project {
     /// As it was stated last.
     stated: HubProject,
     searched: Searched,
-    /// Whether a search found everything in its directory since that is its directory. What it found stays known when a
-    /// later one fails.
-    was_whole: bool,
+    /// Of its directory. It goes with `searched`: [`Project::take_searched`] sets both.
+    found_all: FoundAll,
     /// Whether komrade removed worktrees in its directory since a search found something there: when nothing else is
     /// known there, it is empty because of that.
     is_cleared: bool,
@@ -1436,22 +1435,22 @@ impl Workspaces {
         let searched = Searched::before(stated.directory.as_deref());
         if let Some(known) = self.projects.get_mut(&stated.name) {
             if known.stated.directory != stated.directory {
-                known.was_whole = searched == Searched::Whole;
-                known.searched = searched;
+                known.take_searched(searched);
                 known.is_cleared = false;
             }
             known.stated = stated;
             return None;
         }
         let name = stated.name.clone();
-        let project = Project {
+        let mut project = Project {
             stated,
-            was_whole: searched == Searched::Whole,
-            searched,
+            searched: Searched::NotYet,
+            found_all: FoundAll::NotYet,
             is_cleared: false,
             kept: Kept::Loading,
             is_read_again: false,
         };
+        project.take_searched(searched);
         self.projects.insert(name.clone(), project);
         let is_read_later = self.dropping.contains(&name);
         (!is_read_later).then_some(Output::Load { project: name })

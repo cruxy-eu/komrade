@@ -173,6 +173,14 @@ fn vacated() -> Input {
     }
 }
 
+/// The tree of a machine without a project and without a worktree, once that is known.
+fn nothing_there() -> Tree {
+    Tree {
+        known: TreeKnown::All,
+        ..Tree::default()
+    }
+}
+
 /// What is in the folder `0.19` of `kp`.
 fn in_0_19(tree: &Tree) -> &Contents {
     &tree.projects[0].contents.folders[0].contents
@@ -386,7 +394,7 @@ fn the_first_tree_has_every_project_that_the_daemon_starts_with() {
         ),
         "{outputs:?}"
     );
-    assert_eq!(stated(&with_none), Some((&Tree::default(), now())));
+    assert_eq!(stated(&with_none), Some((&nothing_there(), now())));
 }
 
 #[test]
@@ -402,7 +410,7 @@ fn the_tree_is_stated_whole_when_it_is_another_one_and_each_time_with_a_later_mo
     let last = hub.handle(found(vec![worktree(AUTHZ, "authz")]), now());
     let missed_at = stated(&missed).expect("stated").1;
 
-    assert_eq!(stated(&first), Some((&Tree::default(), now())));
+    assert_eq!(stated(&first), Some((&nothing_there(), now())));
     assert_eq!(same, []);
     assert!(missed_at > later, "{missed_at}");
     let (tree, as_of) = stated(&last).expect("stated");

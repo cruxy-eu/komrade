@@ -241,7 +241,6 @@ impl CheckoutReporter {
         // Nothing was searched until it is told of a tree.
         let (tree, tree_stated) = watch::channel(Arc::new(Tree {
             search: TreeSearch::First,
-            known: TreeKnown::NotAll,
             ..Tree::default()
         }));
         let (sessions, sessions_changed) = watch::channel(());
@@ -953,6 +952,14 @@ mod tests {
         head.trim().to_owned()
     }
 
+    /// The tree of a machine without a project and without a worktree, once that is known.
+    fn nothing_there() -> Tree {
+        Tree {
+            known: TreeKnown::All,
+            ..Tree::default()
+        }
+    }
+
     /// The project `acme`, which has found a worktree on `main` at each of `paths`.
     fn found_at(paths: &[&Path]) -> Tree {
         let project: komrade_kernel::ProjectName = "acme".parse().unwrap();
@@ -975,7 +982,7 @@ mod tests {
                     ..Contents::default()
                 },
             }],
-            ..Tree::default()
+            ..nothing_there()
         }
     }
 
@@ -1091,7 +1098,7 @@ mod tests {
     #[tokio::test]
     async fn a_project_is_told_as_soon_as_it_is_there_with_nothing_in_it() {
         let reporter = reporter();
-        reporter.workspaces().state(Tree::default());
+        reporter.workspaces().state(nothing_there());
         reporter.work().await;
         assert_eq!(soon(&reporter).await.groups, []);
 
@@ -1153,13 +1160,12 @@ mod tests {
     #[tokio::test]
     async fn a_search_that_is_over_before_anybody_read_that_it_began_is_said_to_have_been_one() {
         let reporter = reporter();
-        reporter.workspaces().state(Tree::default());
+        reporter.workspaces().state(nothing_there());
         soon(&reporter).await;
 
         // I declare a project, and its search is quick.
         reporter.workspaces().state(Tree {
             search: TreeSearch::First,
-            known: TreeKnown::NotAll,
             ..Tree::default()
         });
         reporter.workspaces().state(found_at(&[]));
@@ -1183,7 +1189,7 @@ mod tests {
         let reporter = reporter();
         let before = soon(&reporter).await;
 
-        reporter.workspaces().state(Tree::default());
+        reporter.workspaces().state(nothing_there());
         // The refresh comes first, and takes in the tree that was told.
         reporter.watch.lock().await.due = Some(Woken::Asked);
         let refreshed = soon(&reporter).await;

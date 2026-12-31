@@ -51,8 +51,8 @@ pub enum TreeSearch {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TreeKnown {
     /// Some of it was never read, so something that is missing may be there.
-    NotAll,
     #[default]
+    NotAll,
     All,
 }
 
