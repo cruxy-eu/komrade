@@ -9,7 +9,7 @@ use super::{
     LoadedMailbox, LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer,
 };
 use crate::addresses::{AddressBook, AddressesError};
-use crate::contracts::{KeptReplies, KeptReply, MailChanges, MailOf};
+use crate::contracts::{KeptReplies, KeptReply, MailChanges, MailOf, MoreReplies};
 use crate::delivery::Given;
 use crate::mailbox::{Mailbox, Wakes};
 use crate::message::{Holder, Message, Writer};
@@ -487,6 +487,8 @@ pub(super) fn looked_for_replies(
 
 /// The replies to a `message` that `by` sent, the first one first. What they add to it themselves is none.
 ///
+/// When there is none and nobody can send one, that is said: more waiting brings none.
+///
 /// One that nobody can read may be the one that they wait for, when it went to them.
 fn replies_of_others(
     message: MessageId,
@@ -508,7 +510,13 @@ fn replies_of_others(
             may_be_one.then_some(id)
         }
     });
-    Ok(replies.collect())
+    let replies: Vec<_> = replies.collect();
+    match kept.more {
+        MoreReplies::NoneCan { reason } if replies.is_empty() => {
+            Err(CheckError::NotRead { reason })
+        }
+        MoreReplies::NoneCan { .. } | MoreReplies::MayCome => Ok(replies),
+    }
 }
 
 /// As many characters as a message takes at most in what is printed of a check.

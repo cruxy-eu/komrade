@@ -12,8 +12,8 @@ use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Among, Body, Entry, Follows, Handed, Holder, InList, KeptReplies, KeptReply, KeptSafehouse,
     Kind, LastMessage, LastOf, ListFilter, ListOf, MailBook, MailChanges, MailOf, MailStore,
-    MailStoreError, Mailbox, Message, MessageSummary, NewMessage, Reader, RepliedTo, RequestId,
-    Scope, ScopePage, Since, Subject, Wakes, Writer,
+    MailStoreError, Mailbox, Message, MessageSummary, MoreReplies, NewMessage, OpenToReply, Reader,
+    RepliedTo, RequestId, Scope, ScopePage, Since, Subject, Wakes, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -31,6 +31,9 @@ pub trait StoreUnderTest {
     /// Has the body alone of the message `id` be nothing that this build reads.
     fn damage_body(&self, id: &MessageId) -> impl Future<Output = ()>;
 
+    /// Has what the sender of the message `id` was called be nothing that this build reads. Who it was is known still.
+    fn damage_sender(&self, id: &MessageId) -> impl Future<Output = ()>;
+
     /// Has the mailbox that is kept of `holder` be nothing that this build reads.
     fn damage_mailbox(&self, holder: &Holder) -> impl Future<Output = ()>;
 }
@@ -44,6 +47,8 @@ pub async fn check<T: StoreUnderTest>() {
     a_request_is_found_by_its_writer_alone::<T>().await;
     the_replies_to_a_message_are_found_with_who_wrote_them::<T>().await;
     a_damaged_message_may_be_a_reply_to_one_before_it::<T>().await;
+    a_damaged_text_keeps_no_message_from_a_reply::<T>().await;
+    a_message_of_a_sender_that_is_not_known_is_replied_to_by_nobody::<T>().await;
     a_mailbox_replaces_the_one_before_and_no_other::<T>().await;
     a_save_is_kept_whole_or_not_at_all::<T>().await;
     a_list_has_the_newest_message_first::<T>().await;
@@ -362,11 +367,13 @@ async fn the_replies_to_a_message_are_found_with_who_wrote_them<T: StoreUnderTes
     let expected = KeptReplies {
         to: writer(API),
         replies: vec![kept_reply(&more), kept_reply(&first), kept_reply(&second)],
+        more: MoreReplies::MayCome,
     };
     assert_eq!(found, Ok(Some(expected)));
     let none = KeptReplies {
         to: writer(MAIN),
         replies: Vec::new(),
+        more: MoreReplies::MayCome,
     };
     assert_eq!(store.replies_to(&elsewhere.id).await, Ok(Some(none)));
     assert_eq!(store.replies_to(&message_id(9)).await, Ok(None));
@@ -394,6 +401,7 @@ async fn a_damaged_message_may_be_a_reply_to_one_before_it<T: StoreUnderTest>() 
     let expected = KeptReplies {
         to: writer(API),
         replies: vec![unreadable, kept_reply(&answer)],
+        more: MoreReplies::MayCome,
     };
     assert_eq!(found, Ok(Some(expected.clone())));
 
@@ -401,6 +409,77 @@ async fn a_damaged_message_may_be_a_reply_to_one_before_it<T: StoreUnderTest>() 
     under_test.damage_body(&answer.id).await;
     let found = store.replies_to(&asked.id).await;
     assert_eq!(found, Ok(Some(expected)), "it reads no body");
+}
+
+async fn a_damaged_text_keeps_no_message_from_a_reply<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let first = message(1, API, MAIN, None);
+    let aside = message(2, ME, API, Some(&first));
+    let answer = reply(3, MAIN, &first);
+    let elsewhere = message(4, MAIN, API, None);
+    keep(store, &[&first, &aside, &answer, &elsewhere]).await;
+    under_test.damage_message(&first.id).await;
+    under_test.damage_message(&aside.id).await;
+    under_test.damage_body(&answer.id).await;
+
+    let open = |message: &Message, messages, holders: &[&str]| OpenToReply {
+        id: message.id.clone(),
+        safehouse: message.safehouse.clone(),
+        from: message.from.clone(),
+        by: message.by.clone(),
+        to: message.to.clone(),
+        holder: message.holder.clone(),
+        messages,
+        holders: holders.iter().map(|it| holder(it)).collect(),
+    };
+    let all = [API, MAIN, ME];
+    for (message, reader, found) in [
+        (&first, Reader::Everything, Some(open(&first, 3, &all))),
+        (
+            &first,
+            Reader::These(vec![holder(MAIN)]),
+            Some(open(&first, 3, &all)),
+        ),
+        (
+            &answer,
+            Reader::These(vec![holder(API)]),
+            Some(open(&answer, 3, &all)),
+        ),
+        (
+            &elsewhere,
+            Reader::Everything,
+            Some(open(&elsewhere, 1, &all[..2])),
+        ),
+        // They see another message of that safehouse, and not this one.
+        (&aside, Reader::These(vec![holder(MAIN)]), None),
+    ] {
+        assert_eq!(store.open_to_reply(&message.id, &reader).await, Ok(found));
+    }
+    let none = store
+        .open_to_reply(&message_id(9), &Reader::Everything)
+        .await;
+    assert_eq!(none, Ok(None));
+}
+
+async fn a_message_of_a_sender_that_is_not_known_is_replied_to_by_nobody<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let asked = message(1, API, MAIN, None);
+    let answer = reply(2, MAIN, &asked);
+    keep(store, &[&asked, &answer]).await;
+    under_test.damage_sender(&asked.id).await;
+
+    let main = Reader::These(vec![holder(MAIN)]);
+    let me = Reader::These(vec![Holder::Me]);
+    let refused = store.open_to_reply(&asked.id, &main).await;
+    assert!(matches!(refused, Err(MailStoreError::Unreadable { .. })));
+    assert_eq!(store.open_to_reply(&asked.id, &me).await, Ok(None));
+    let found = store.replies_to(&asked.id).await;
+    let found = found.expect("the store reads").expect("it is there");
+    assert_eq!(found.to, writer(API));
+    assert_eq!(found.replies, [kept_reply(&answer)], "it came before");
+    assert!(matches!(found.more, MoreReplies::NoneCan { .. }));
 }
 
 async fn a_mailbox_replaces_the_one_before_and_no_other<T: StoreUnderTest>() {
@@ -980,6 +1059,10 @@ mod tests {
 
         async fn damage_body(&self, id: &MessageId) {
             self.0.make_body_unreadable(id.clone());
+        }
+
+        async fn damage_sender(&self, id: &MessageId) {
+            self.0.make_sender_unreadable(id.clone());
         }
 
         async fn damage_mailbox(&self, holder: &Holder) {
