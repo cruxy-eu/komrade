@@ -40,6 +40,9 @@ pub fn notice(connection: Connection, as_of: Option<&str>, socket: &str) -> Opti
     })
 }
 
+/// When a forge that asks to wait is asked again: when I refresh or come back to the window, and never by the clock.
+pub const ASKED_AFTER_THE_WAIT: &str = "A refresh after that asks it again.";
+
 /// Why an agent recommends none of its answers.
 pub fn recommends_nothing(why: &str) -> String {
     format!("It recommends nothing: {}", on_one_line(why))

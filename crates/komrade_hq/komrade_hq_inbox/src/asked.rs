@@ -1,5 +1,6 @@
 //! What a refresh asks, by what the sources of the inbox say of themselves.
 
+use komrade_hq_shell::words::ASKED_AFTER_THE_WAIT;
 use komrade_hq_shell::{Timestamp, Toast, ToastSubject, ToastTone};
 use komrade_review_api::{ForgeError, Source, SourceStatus};
 
@@ -38,7 +39,7 @@ pub(crate) fn why_github_is_not_asked(sources: &[Source], now: Timestamp) -> Opt
             "GitHub is switched off",
             "It is not asked until you switch it on in the menu bar.",
         ),
-        Some(_) => ("GitHub asks to wait", "A refresh after that asks it again."),
+        Some(_) => ("GitHub asks to wait", ASKED_AFTER_THE_WAIT),
         None => (
             "GitHub is not asked",
             "The daemon does not say that it reads GitHub.",
