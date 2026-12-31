@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use komrade_git::GitError;
 use komrade_git::command::{
-    changes_in_rebase, output_in, submodules_kept_in, unpushed_commits, unpushed_in_clone,
+    output_in, submodules_kept_in, uncommitted_changes, unpushed_commits, unpushed_in_clone,
     unpushed_in_git_directory, unpushed_in_submodules,
 };
 use komrade_workspaces::{Nested, WorkToLose};
@@ -223,14 +223,6 @@ fn submodules_of(path: &Path) -> BTreeSet<PathBuf> {
 
 /// The work that would go with the clone or the linked worktree at `path`.
 pub(crate) fn work_in_checkout(path: &Path) -> std::result::Result<WorkToLose, GitError> {
-    let status = [
-        "-c",
-        "core.fsmonitor=false",
-        "status",
-        "--porcelain",
-        "--untracked-files=normal",
-        "--ignore-submodules=none",
-    ];
     let commits = if kept_of(path).is_some() {
         // Its branches, stashes and tags stay in its clone.
         unpushed_commits(path)?.all()
@@ -239,8 +231,7 @@ pub(crate) fn work_in_checkout(path: &Path) -> std::result::Result<WorkToLose, G
         commits += unpushed_in_submodules(path)?;
         commits
     };
-    let uncommitted = lines_in(path, &status)? + changes_in_rebase(path)?;
-    Ok(work_of(uncommitted, commits))
+    Ok(work_of(uncommitted_changes(path)?, commits))
 }
 
 /// The directory that its clone keeps of the checkout at `path`, when that is a linked worktree and the clone is there.
@@ -250,14 +241,6 @@ fn kept_of(path: &Path) -> Option<PathBuf> {
         link.trim_ascii_end().strip_prefix(b"gitdir: ")?,
     ));
     kept.join("commondir").exists().then_some(kept)
-}
-
-fn lines_in(path: &Path, args: &[&str]) -> std::result::Result<usize, GitError> {
-    let output = output_in(path, args)?;
-    Ok(output
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .count())
 }
 
 /// The first of those that were `found` that is not among `named`.

@@ -8,7 +8,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use komrade_git::write_program;
 use komrade_kernel::BranchName;
@@ -3086,4 +3086,244 @@ async fn a_split_or_a_sparse_index_and_a_name_that_is_no_text_leave_the_other_fi
     assert_eq!(split.paths, both);
     assert_eq!(no_text.paths, both);
     assert_eq!(no_text.left_out, 1);
+}
+
+/// Commits the files `names` in the checkout at `directory`, each with a text of its own.
+fn commit_files(directory: &Path, names: &[&str]) {
+    for name in names {
+        let file = directory.join(name);
+        fs::create_dir_all(file.parent().expect("a directory")).expect("a directory");
+        fs::write(file, format!("{name}\n")).expect("written");
+    }
+    git(directory, &["add", "."]);
+    commit(directory, "files");
+}
+
+#[tokio::test]
+async fn a_change_that_git_was_told_not_to_look_at_is_work() {
+    for mark in ["--skip-worktree", "--assume-unchanged"] {
+        let machine = Machine::new();
+        commit_files(&machine.origin, &["settings", "as-it-was", "gone"]);
+        git(&machine.at("main"), &["pull", "--quiet"]);
+        let path = machine.make("login", "fix/login").await;
+        for name in ["settings", "as-it-was", "gone"] {
+            git(&path, &["update-index", mark, name]);
+        }
+        fs::write(path.join("settings"), "mine\n").expect("written");
+        // The same text with another time is no change.
+        fs::write(path.join("as-it-was"), "as-it-was\n").expect("written");
+        fs::remove_file(path.join("gone")).expect("removed");
+        assert_eq!(git(&path, &["status", "--porcelain"]), "", "{mark}");
+        let marks = git(&path, &["ls-files", "-v"]);
+
+        let read = GitCheckouts.work_in(&path, &machine.project).await;
+        let refused = GitCheckouts
+            .remove(&to_remove(&path, IfWorkIsLost::Refuse), &machine.project)
+            .await;
+
+        assert_eq!(read.expect("read").work.uncommitted, 1, "{mark}");
+        let lost = Err(RemoveWorktreeError::WorkWouldBeLost {
+            path: path.clone(),
+            work: work(1, 0),
+        });
+        assert_eq!(refused, lost, "{mark}");
+        let settings = fs::read_to_string(path.join("settings"));
+        assert_eq!(settings.expect("read"), "mine\n", "{mark}");
+        assert_eq!(git(&path, &["ls-files", "-v"]), marks, "{mark}");
+    }
+}
+
+#[tokio::test]
+async fn a_change_that_git_was_told_not_to_look_at_is_work_in_a_nested_worktree_and_a_submodule() {
+    let machine = machine_with_a_submodule();
+    let path = machine.make("login", "fix/login").await;
+    git(&path, &[&FROM_DISK[..], &["update", "--init"]].concat());
+    let submodule = path.join("lib");
+    for checkout in [&submodule, &path] {
+        commit_files(checkout, &["settings"]);
+    }
+    let nested = path.join("nested");
+    git(
+        &path,
+        &["worktree", "add", "--quiet", "-b", "nested", "nested"],
+    );
+    for checkout in [&submodule, &nested] {
+        git(checkout, &["update-index", "--skip-worktree", "settings"]);
+        fs::write(checkout.join("settings"), "mine\n").expect("written");
+        assert_eq!(git(checkout, &["status", "--porcelain"]), "");
+    }
+
+    let read = GitCheckouts.work_in(&path, &machine.project).await;
+
+    let read = read.expect("read");
+    assert_eq!(
+        read.work.uncommitted, 2,
+        "git names a repository as one file"
+    );
+    let mut of_nested = read.nested.into_iter().map(|it| (it.path, it.work));
+    let has = |(path, work): (PathBuf, Result<WorkToLose, String>)| {
+        (path, work.map(|work| work.uncommitted))
+    };
+    assert_eq!(of_nested.next().map(has), Some((nested, Ok(1))));
+}
+
+#[tokio::test]
+async fn what_a_sparse_checkout_leaves_out_is_no_work() {
+    let machine = Machine::new();
+    commit_files(&machine.origin, &["kept/one", "left-out/two"]);
+    git(&machine.at("main"), &["pull", "--quiet"]);
+    let path = machine.make("login", "fix/login").await;
+    git(&path, &["sparse-checkout", "set", "kept"]);
+    assert!(!path.join("left-out").exists());
+
+    let read = GitCheckouts.work_in(&path, &machine.project).await;
+    let removed = GitCheckouts
+        .remove(&to_remove(&path, IfWorkIsLost::Refuse), &machine.project)
+        .await;
+
+    assert_eq!(read.expect("read").work, WorkToLose::default());
+    assert_eq!(removed, Ok(()));
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn every_stash_of_a_clone_is_work_and_not_the_newest_alone() {
+    let machine = Machine::new();
+    commit_files(&machine.origin, &["notes"]);
+    let main = machine.at("main");
+    git(&main, &["pull", "--quiet"]);
+    let mut counted = Vec::new();
+    for text in ["one", "two", "three"] {
+        fs::write(main.join("notes"), text).expect("written");
+        git(&main, &["stash", "--quiet"]);
+
+        let read = read_clone(&machine).await.expect("read");
+
+        counted.push(read.work.unpushed);
+    }
+
+    // Two may share the commit of what was staged, when that was the same in the same second.
+    assert!(
+        counted.is_sorted_by(|before, after| before < after),
+        "{counted:?}"
+    );
+}
+
+/// A worktree with the submodule `lib`, which is checked out as it is committed, with a file `settings` in it.
+async fn with_a_checked_out_submodule(machine: &Machine) -> (PathBuf, PathBuf) {
+    let path = machine.make("login", "fix/login").await;
+    git(&path, &[&FROM_DISK[..], &["update", "--init"]].concat());
+    let lib = path.join("lib");
+    commit_files(&lib, &["settings"]);
+    git(&path, &["add", "lib"]);
+    commit(&path, "the library");
+    (path, lib)
+}
+
+/// How many files are not committed in the worktree at `path`, of which `git status` says nothing.
+async fn uncommitted_unseen_by_git(machine: &Machine, path: &Path) -> usize {
+    assert_eq!(git(path, &["status", "--porcelain"]), "");
+    let read = GitCheckouts.work_in(path, &machine.project).await;
+    read.expect("read").work.uncommitted
+}
+
+#[tokio::test]
+async fn a_change_in_a_submodule_that_git_was_told_not_to_look_at_is_work() {
+    for mark in ["--skip-worktree", "--assume-unchanged"] {
+        for file in ["settings", "new"] {
+            let machine = machine_with_a_submodule();
+            let (path, lib) = with_a_checked_out_submodule(&machine).await;
+            git(&path, &["update-index", mark, "lib"]);
+            assert_eq!(uncommitted_unseen_by_git(&machine, &path).await, 0);
+
+            fs::write(lib.join(file), "mine\n").expect("written");
+
+            let counted = uncommitted_unseen_by_git(&machine, &path).await;
+            assert_eq!(counted, 1, "{mark} {file}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_new_file_in_a_submodule_is_work_also_when_git_is_told_not_to_show_it() {
+    let machine = machine_with_a_submodule();
+    let (path, lib) = with_a_checked_out_submodule(&machine).await;
+    git(&lib, &["config", "status.showUntrackedFiles", "no"]);
+    fs::write(lib.join("new"), "mine\n").expect("written");
+
+    assert_eq!(uncommitted_unseen_by_git(&machine, &path).await, 1);
+}
+
+#[tokio::test]
+async fn what_a_rebase_put_aside_in_a_submodule_is_work() {
+    let machine = machine_with_a_submodule();
+    let (path, lib) = with_a_checked_out_submodule(&machine).await;
+    git(&lib, &["config", "user.name", "test"]);
+    git(&lib, &["config", "user.email", "test@example.com"]);
+    fs::write(lib.join("settings"), "mine\n").expect("written");
+    stop_a_rebase(&lib, &["--autostash"]);
+    git(&path, &["add", "lib"]);
+    git(
+        &path,
+        &[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "where it stopped",
+        ],
+    );
+
+    assert_eq!(uncommitted_unseen_by_git(&machine, &path).await, 1);
+}
+
+#[tokio::test]
+async fn a_change_that_shows_in_no_size_and_no_time_is_work_next_to_a_marked_file_and_in_it() {
+    let machine = Machine::new();
+    commit_files(&machine.origin, &["marked", "other"]);
+    git(&machine.at("main"), &["pull", "--quiet"]);
+    let path = machine.make("login", "fix/login").await;
+    // The time of the last change alone says when a file is from, which a test can set.
+    git(&path, &["config", "core.trustctime", "false"]);
+    let of_git = PathBuf::from(git(&path, &["rev-parse", "--absolute-git-dir"]));
+    let an_hour_ago = SystemTime::now() - Duration::from_secs(60 * 60);
+    let make_old = |files: &[&Path]| {
+        for file in files {
+            let file = fs::File::options().write(true).open(file).expect("open");
+            file.set_modified(an_hour_ago).expect("set");
+        }
+    };
+    let (marked, other) = (path.join("marked"), path.join("other"));
+    make_old(&[&marked, &other]);
+    git(&path, &["update-index", "--refresh"]);
+    git(&path, &["update-index", "--skip-worktree", "marked"]);
+
+    // Both changed right after the index was written.
+    fs::write(&marked, "MARKED\n").expect("written");
+    fs::write(&other, "OTHER\n").expect("written");
+    make_old(&[&marked, &other, &of_git.join("index")]);
+
+    let read = GitCheckouts.work_in(&path, &machine.project).await;
+    assert_eq!(read.expect("read").work.uncommitted, 2);
+
+    // Git writes its index anew, and what it kept of the marked file is older than that then.
+    git(&path, &["add", "other"]);
+    let read = GitCheckouts.work_in(&path, &machine.project).await;
+    assert_eq!(read.expect("read").work.uncommitted, 2);
+}
+
+#[tokio::test]
+async fn a_change_is_work_also_when_git_marks_every_file_that_it_writes() {
+    let machine = Machine::new();
+    commit_files(&machine.origin, &["one", "two"]);
+    git(&machine.at("main"), &["pull", "--quiet"]);
+    git(&machine.at("main"), &["config", "core.ignoreStat", "true"]);
+    let path = machine.make("login", "fix/login").await;
+    assert_eq!(uncommitted_unseen_by_git(&machine, &path).await, 0);
+
+    for name in ["one", "two"] {
+        fs::write(path.join(name), "mine\n").expect("written");
+    }
+
+    assert_eq!(uncommitted_unseen_by_git(&machine, &path).await, 2);
 }
