@@ -11,14 +11,17 @@ use komrade_fleet_client::{Directory, Project};
 use komrade_kernel::ItemReference;
 use komrade_machine::prelude::*;
 use komrade_review_client::{ItemText, ReadItemText};
-use komrade_sessions_client::{FirstMessage, Place, StartSessionError};
+use komrade_sessions_client::{FirstMessage, StartSessionError};
+use komrade_start_api::{
+    Runs, StartWithSessionError, StartWorkspaceWithSession, StartedWithSession,
+};
 use komrade_workspaces_client::{
     AskForge, BranchIn, BranchName, FolderName, ForgeItem, ItemKind, MachineName, Placement,
     ProjectName, Proposal, ProposeWorkspace, Repository, Standing, StartOn, StartWorkspace,
     StartWorkspaceError, Tree, Workspace, WorkspaceAddress, WorkspaceName,
 };
 
-use crate::cmd::agent::{AgentArgs, not_started, start_session};
+use crate::cmd::agent::{AgentArgs, not_started};
 use crate::cmd::project::project_around;
 use crate::cmd::workspace::list::line;
 use crate::cmd::workspace::named::{Named, directories_of, named, workspaces_of};
@@ -155,9 +158,8 @@ async fn start_from(
         println!("{line}");
     }
 
-    let started = daemon
-        .patient_workspaces()
-        .start_workspace(StartWorkspace {
+    let start = StartWorkspaceWithSession {
+        workspace: StartWorkspace {
             project: chosen.workspace.project.clone(),
             folders: chosen.workspace.folders.clone(),
             prompt: chosen.item.map_or(input, |item| item.title.clone()),
@@ -167,44 +169,58 @@ async fn start_from(
             base: args.base,
             parent: parent.map(|parent| parent.address.clone()),
             placement: args.on.map_or(Placement::Anywhere, Placement::Machine),
-            // It is started below, so that I hear it when it does not start.
             first_session: None,
-        })
-        .await
-        .map_err(|error| daemon.unsent(&error))?;
-    let workspace = match started {
-        Ok(workspace) => workspace,
-        Err(refused) => bail!(CmdError::failed(refusal(&refused))),
+        },
+        runs: agent.map_or(Runs::Shell, |agent| Runs::Agent { agent }),
     };
-    println!("Started {}", line(&workspace));
-
-    let Some(directory) = workspace.directory else {
-        bail!(CmdError::failed(format!(
-            "The workspace `{}` is there, without a terminal: the daemon did not say in which directory it is.",
-            workspace.address
-        )));
-    };
-    let place = Place::Workspace {
-        workspace: workspace.address.clone(),
-    };
-    let session = start_session(daemon, directory, Some(place), None, agent)
-        .await
-        .map_err(|error| without_terminal(&workspace.address, daemon, &error))?;
-    match session {
-        Ok(session) => println!("tmux session: {}", session.terminal),
-        Err(refused @ StartSessionError::AgentNotStarted { .. }) => {
-            let CmdError::Failed(why) = not_started(&refused);
+    let started = daemon.start_workspace_with_session(start).await;
+    match started.map_err(|error| no_answer(daemon, &error))? {
+        Ok(StartedWithSession { workspace, session }) => {
+            println!("Started {}", line(&workspace));
+            println!("tmux session: {}", session.terminal);
+            Ok(())
+        }
+        Err(StartWithSessionError::NotMade { error }) => {
+            bail!(CmdError::failed(refusal(&error)))
+        }
+        Err(StartWithSessionError::NoDirectory { workspace }) => {
+            println!("Started {}", line(&workspace));
             bail!(CmdError::failed(format!(
-                "The workspace `{}` is there, with a terminal: {why}",
+                "The workspace `{}` is there, without a terminal: the daemon did not say in which directory it is.",
                 workspace.address
             )))
         }
-        Err(refused) => bail!(CmdError::failed(format!(
-            "The workspace `{}` is there, without a terminal: {refused}",
-            workspace.address
-        ))),
+        Err(StartWithSessionError::SessionNotStarted { workspace, error }) => {
+            println!("Started {}", line(&workspace));
+            bail!(CmdError::failed(without_session(
+                &workspace.address,
+                &error
+            )))
+        }
     }
-    Ok(())
+}
+
+/// That the workspace at `address` is there, and why its session did not start as asked.
+fn without_session(address: &WorkspaceAddress, error: &StartSessionError) -> String {
+    match error {
+        StartSessionError::AgentNotStarted { .. } => {
+            let CmdError::Failed(why) = not_started(error);
+            format!("The workspace `{address}` is there, with a terminal: {why}")
+        }
+        _ => format!("The workspace `{address}` is there, without a terminal: {error}"),
+    }
+}
+
+/// Why the daemon did not say how it went, which is never that nothing was made.
+fn no_answer(daemon: &ControlPlane, error: &SendError) -> CmdError {
+    match error {
+        // Also when its workspaces broke off halfway.
+        SendError::Unavailable { .. } => CmdError::failed(
+            "The daemon does not say whether the workspace was made: its workspaces or its sessions do not run, or \
+             they broke off. Its log says why. Look with `komrade workspace list` before you ask again.",
+        ),
+        error => daemon.unsent(error),
+    }
 }
 
 /// `message`, which names `item`, with the text of that. When it cannot be read, I am told why, and the agent is told
@@ -248,22 +264,6 @@ async fn text_of(daemon: &ControlPlane, item: &ForgeItem) -> std::result::Result
         Ok(read) => read.map_err(|error| error.to_string()),
         Err(error) => Err(daemon.unread_answer(&error).to_string()),
     }
-}
-
-/// That the workspace at `address` is there, though the daemon gave no answer about its terminal.
-fn without_terminal(
-    address: &WorkspaceAddress,
-    daemon: &ControlPlane,
-    error: &SendError,
-) -> CmdError {
-    let stands = match error {
-        SendError::Unanswered { .. } => "whether it has a terminal is not known",
-        _ => "it has no terminal",
-    };
-    let CmdError::Failed(reason) = daemon.unsent(error);
-    CmdError::failed(format!(
-        "The workspace `{address}` is there, and {stands}. {reason}"
-    ))
 }
 
 /// Where a new workspace goes.
@@ -690,7 +690,7 @@ mod tests {
             started(proposals, args(&["platform/0.19", "partition", "metrics"])).await;
 
         assert!(done.is_ok(), "{done:?}");
-        let [proposed, start, session] = &asked[..] else {
+        let [proposed, start] = &asked[..] else {
             panic!("{asked:?}")
         };
         // Words are a name here, and what else they may be is not shown: no forge is asked which titles have them.
@@ -706,20 +706,16 @@ mod tests {
         assert_eq!(
             *start,
             json!({
-                "project": "kp",
-                "folders": ["0.19"],
-                "prompt": "partition metrics",
-                "name": "partition-metrics",
-                "branch": { "new": "partition-metrics" },
-                "repositories": [WIDGETS],
-                "placement": "anywhere",
-            })
-        );
-        assert_eq!(
-            *session,
-            json!({
-                "directory": "/git/kp/0.19/partition-metrics",
-                "place": { "kind": "workspace", "workspace": "kp/0.19/partition-metrics" },
+                "workspace": {
+                    "project": "kp",
+                    "folders": ["0.19"],
+                    "prompt": "partition metrics",
+                    "name": "partition-metrics",
+                    "branch": { "new": "partition-metrics" },
+                    "repositories": [WIDGETS],
+                    "placement": "anywhere",
+                },
+                "runs": { "kind": "shell" },
             })
         );
     }
@@ -756,7 +752,7 @@ mod tests {
             let (asked, done) = started(vec![proposal], with_claude(&["kp", prompt])).await;
 
             assert!(done.is_ok(), "{done:?}");
-            let agent = &asked[2]["agent"];
+            let agent = &asked[1]["runs"]["agent"];
             assert_eq!(agent["cli"], "claude");
             assert_eq!(agent["model"], "opus");
             assert_eq!(agent["message"], message);
@@ -786,14 +782,14 @@ mod tests {
 
         let asked = asked_on_an_issue(Ok(text), with_claude(&["kp", "#88"])).await;
 
-        let [_, read, _, session] = &asked[..] else {
+        let [_, read, start] = &asked[..] else {
             panic!("{asked:?}")
         };
         assert_eq!(
             *read,
             json!({ "operation": "read-item-text", "repository": WIDGETS, "number": 88 })
         );
-        let message = session["agent"]["message"].as_str().unwrap();
+        let message = start["runs"]["agent"]["message"].as_str().unwrap();
         assert!(
             message.starts_with("github.com/acme/widgets#88: retry failed uploads\n\nThe text")
         );
@@ -806,7 +802,7 @@ mod tests {
 
         let asked = asked_on_an_issue(Ok(text), with_claude(&["kp", "#88"])).await;
 
-        let message = asked[3]["agent"]["message"].as_str().unwrap();
+        let message = asked[2]["runs"]["agent"]["message"].as_str().unwrap();
         assert!(message.len() <= FirstMessage::LONGEST);
         assert!(message.contains("Its end is missing"));
     }
@@ -818,7 +814,7 @@ mod tests {
         let asked = asked_on_an_issue(Err(error), with_claude(&["kp", "#88"])).await;
 
         assert_eq!(
-            asked[3]["agent"]["message"],
+            asked[2]["runs"]["agent"]["message"],
             "github.com/acme/widgets#88: retry failed uploads"
         );
     }
@@ -829,7 +825,7 @@ mod tests {
 
         let asked = asked_on_an_issue(Ok(text), args(&["kp", "#88"])).await;
 
-        assert_eq!(asked.len(), 3, "{asked:?}");
+        assert_eq!(asked.len(), 2, "{asked:?}");
     }
 
     #[tokio::test]
@@ -878,7 +874,7 @@ mod tests {
             })
         );
         assert_eq!(
-            asked[1],
+            asked[1]["workspace"],
             json!({
                 "project": "kp",
                 "folders": ["0.19"],
@@ -927,14 +923,77 @@ mod tests {
         };
         let args = args(&["kp", "partition", "metrics"]);
 
+        let (_, done) = started_of(proposed, Terminals::NotStarted, args).await;
+
+        assert_eq!(
+            done.unwrap_err().to_string(),
+            "The workspace `kp/0.19/partition-metrics` is there, without a terminal: the session did not start: no tmux"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_an_answer_it_is_not_known_whether_the_workspace_was_made() {
+        let proposed = Proposals {
+            proposals: vec![new("kp/0.19/partition-metrics")],
+            refused: None,
+        };
+        let args = args(&["kp", "partition", "metrics"]);
+
         let (_, done) = started_of(proposed, Terminals::Unavailable, args).await;
 
         let said = done.unwrap_err().to_string();
         assert!(
-            said.starts_with(
-                "The workspace `kp/0.19/partition-metrics` is there, and it has no terminal. "
-            ),
+            said.starts_with("The daemon does not say whether the workspace was made: "),
             "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_workspace_without_a_directory_is_there_without_a_terminal() {
+        let daemon = FakeDaemon::with(Answers {
+            fleet: Some(fleet()),
+            proposed: Ok(Proposals {
+                proposals: vec![new("kp/metrics")],
+                refused: None,
+            }),
+            started: Some(Ok(Workspace {
+                directory: None,
+                ..workspace("kp/metrics")
+            })),
+            ..Answers::default()
+        });
+
+        let args = args(&["kp", "metrics"]);
+        let done = soon(start_from(&daemon.plane, Path::new("/elsewhere"), args)).await;
+
+        assert_eq!(
+            done.unwrap_err().to_string(),
+            "The workspace `kp/metrics` is there, without a terminal: the daemon did not say in which directory it is."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_workspace_that_is_not_finished_is_said_with_how_it_goes() {
+        let refused = StartWorkspaceError::NotFinished {
+            workspace: "kp/metrics".parse().unwrap(),
+            reason: "the disk is full".to_owned(),
+        };
+        let daemon = FakeDaemon::with(Answers {
+            fleet: Some(fleet()),
+            proposed: Ok(Proposals {
+                proposals: vec![new("kp/metrics")],
+                refused: None,
+            }),
+            started: Some(Err(refused.clone())),
+            ..Answers::default()
+        });
+
+        let args = args(&["kp", "metrics"]);
+        let done = soon(start_from(&daemon.plane, Path::new("/elsewhere"), args)).await;
+
+        assert_eq!(
+            done.unwrap_err().to_string(),
+            format!("{refused}. `komrade workspace rm kp/metrics` removes what is there.")
         );
     }
 
@@ -948,7 +1007,7 @@ mod tests {
         let (asked, done) = started(vec![proposal], args(&["kp", "#88"])).await;
 
         assert!(done.is_ok(), "{done:?}");
-        assert_eq!(asked[1]["prompt"], "retry failed uploads");
+        assert_eq!(asked[1]["workspace"]["prompt"], "retry failed uploads");
     }
 
     #[tokio::test]
