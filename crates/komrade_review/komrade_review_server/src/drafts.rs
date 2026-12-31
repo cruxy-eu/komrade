@@ -115,7 +115,8 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
         }
         Op::Reopen(it) => {
             let thread = ThreadId(it.thread);
-            let again = DraftRequest::AskAgain { thread };
+            let saw = read_on_the_place(it.saw)?;
+            let again = DraftRequest::AskAgain { thread, saw };
             (on(it.repository, it.branch)?, again)
         }
         Op::Take(it) => {

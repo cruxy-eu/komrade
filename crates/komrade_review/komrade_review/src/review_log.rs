@@ -1154,9 +1154,11 @@ impl ReviewLog {
     }
 
     /// Asks again for what a resolved comment asked for: a new one on the same place, which was not sent.
+    /// It replaces nothing but what somebody `saw` there.
     pub fn ask_again(
         &mut self,
         thread: ThreadId,
+        saw: &OnThePlace,
         places: &mut Places,
         now: Timestamp,
     ) -> Result<Changed, CommentError> {
@@ -1181,6 +1183,7 @@ impl ReviewLog {
         let sits = sits.ok_or(CommentError::NotPlaced { comment })?;
         let before = self.not_sent_at(&sits, places, None).cloned();
         if let Some(before) = &before {
+            before.is_what_was_seen(saw)?;
             self.take_out(before.id, places);
         }
         let thread = self.write(

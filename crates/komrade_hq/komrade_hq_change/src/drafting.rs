@@ -16,7 +16,9 @@ use komrade_review_api::{
 
 use crate::sending::{CannotSend, Comes, Sends};
 use crate::stamps::{self, Standing};
-use crate::undoing::{ForHistory, Operation, Refusals, StepNews, came_of_writing, said, step_of};
+use crate::undoing::{
+    ForHistory, Operation, Refusals, StepNews, came_of_writing, said, step_of, there,
+};
 
 /// What somebody is asked to do with what I write on the code: review, or the mail that takes it to an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -555,7 +557,7 @@ impl Intent {
                     Threads::Loading | Threads::NotRead => None,
                 };
                 match (it, does) {
-                    (Some(it), _) => comes_with(change, it, does),
+                    (Some(it), _) => comes_with(change, it, does, threads),
                     // My words are nowhere else.
                     (None, Does::Say { .. }) => Some(Step::Refused {
                         does: does.clone(),
@@ -620,7 +622,7 @@ fn comes_at(at: &Spot, does: &Does, threads: &Threads) -> Option<Step> {
             suggestion: None,
         }),
         (Does::SayNothing { .. } | Does::TakeOff, Standing::NotSent(it))
-        | (Does::TakeOff, Standing::Sent(it)) => comes_with(change, it, does),
+        | (Does::TakeOff, Standing::Sent(it)) => comes_with(change, it, does, threads),
         (Does::TakeOff, Standing::Nothing) => {
             stamps::is_partly_on(threads, path, place).then_some(Step::IsElsewhere)
         }
@@ -628,8 +630,8 @@ fn comes_at(at: &Spot, does: &Does, threads: &Threads) -> Option<Step> {
     }
 }
 
-/// What comes of doing `does` with the thread `it` of `change`.
-fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
+/// What comes of doing `does` with the thread `it` of `change`, which is one of `threads`.
+fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does, threads: &Threads) -> Option<Step> {
     let (repository, branch) = (change.repository.clone(), change.branch.clone());
     let (id, comment) = (it.thread.id, &it.thread.comment);
     let number = comment.number;
@@ -671,6 +673,13 @@ fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
             repository,
             branch,
             thread: id,
+            saw: match &it.sits {
+                Sits::At { path, place } => {
+                    not_sent_on(Standing::at(threads, &FilePath::new(path.clone()), place))
+                }
+                // On no place I saw nothing, so review replaces nothing there.
+                Sits::Outdated { .. } | Sits::Gone { .. } | Sits::NotKnown => OnThePlace::Nothing,
+            },
         })),
         (Does::AskAgain, Stands::NotSent | Stands::OnItsWay | Stands::Sent { .. }) => None,
         (_, Stands::OnItsWay) => Some(Step::IsOnItsWay {
@@ -706,6 +715,14 @@ fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
                 saw,
             }))
         }
+    }
+}
+
+/// What stands there that was not sent, as this window knows it.
+fn not_sent_on(standing: Standing<'_>) -> OnThePlace {
+    match standing {
+        Standing::NotSent(it) => there(&it.thread),
+        Standing::Nothing | Standing::OnItsWay | Standing::Sent(_) => OnThePlace::Nothing,
     }
 }
 

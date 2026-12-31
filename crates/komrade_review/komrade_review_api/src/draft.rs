@@ -171,6 +171,9 @@ pub struct ReopenThread {
     pub repository: Repository,
     pub branch: String,
     pub thread: u32,
+    /// What the client saw of what was not sent on that place. When something else is there by now, that stays and nothing
+    /// is asked again.
+    pub saw: OnThePlace,
 }
 
 impl Operation for ReopenThread {
