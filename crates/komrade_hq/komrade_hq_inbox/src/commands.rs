@@ -6,6 +6,12 @@ use crate::ending::{self, WorkspaceEnd};
 use crate::state::{InboxCommand, InboxState};
 use crate::view::InboxView;
 
+/// The keys of `command` as their caps read, or nothing when it has none.
+pub(crate) fn caps_of(command: &InboxCommand) -> &'static str {
+    let named = COMMANDS.iter().find(|named| named.command == *command);
+    named.map_or("", |named| named.caps)
+}
+
 /// Every named command of the inbox. The keys are fixed.
 pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     Named::new(

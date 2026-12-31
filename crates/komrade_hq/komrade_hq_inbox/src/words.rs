@@ -17,8 +17,10 @@ use komrade_workspaces_api::{LeftBehind, NestedWork, SessionThere, ToGiveUp};
 
 use crate::arrange::{ChangedIn, Show};
 use crate::asked::{Asked, GITHUB};
+use crate::commands::caps_of;
 use crate::ending::{Answer, Because, Came, Held, Stage, WorkspaceEnd};
 use crate::signs::Sign;
+use crate::state::InboxCommand;
 use crate::tiles::Under;
 use crate::view::{Empty, LeftOut, NotAdoptedView, SearchView, UnderView};
 
@@ -634,15 +636,15 @@ pub fn empty(empty: Empty, search: Option<&SearchView>) -> &'static str {
 }
 
 /// What stands below that no workspace is known, while the list names `sources`. GitHub is never why: it knows of none.
-pub fn why_no_row(sources: &[Source]) -> &'static str {
+pub fn why_no_row(sources: &[Source]) -> String {
     let mut of_rows = sources.iter().filter(|it| it.id != GITHUB).peekable();
     if of_rows.peek().is_none() {
-        return "";
+        return String::new();
     }
     match of_rows.all(is_current) {
         // The dialog says what a project is, when none is declared.
-        true => "Press N to start one.",
-        false => "The sources below say why.",
+        true => format!("Press {} to start one.", caps_of(&InboxCommand::StartWork)),
+        false => "The sources below say why.".to_owned(),
     }
 }
 

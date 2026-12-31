@@ -69,7 +69,7 @@ pub(super) fn list(
             None => rows.into_any_element(),
             Some(Empty::NoRows) => nothing(
                 "No workspace is known",
-                words::why_no_row(&inbox.sources),
+                &words::why_no_row(&inbox.sources),
                 theme,
             )
             .into_any_element(),
