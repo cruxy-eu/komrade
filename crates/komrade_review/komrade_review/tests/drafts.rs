@@ -13,14 +13,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::RequestId;
 use komrade_review::{
-    BaseRead, BranchName, Caller, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeThreads,
-    ChangeUpdate, CommentError, CommentId, CommitId, CommitRange, DiffNotSaved, DiffState,
-    DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, FinishError, FinishedReview, Given,
-    Input, KeptDiff, KeptReviewLog, ListedReviewLog, ListedReviewLogs, LoadedChangeMarks, Looked,
-    NamedThread, OnThePlace, Output, PatchUpTo, ReadError, Request, Review, ReviewConfig,
-    ReviewEvent, ReviewId, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary,
-    ReviewedDiff, Says, SendingEnded, SinceVerdict, Stamp, StampKind, Stands, Suggestion,
-    TakeError, Thread, ThreadId, Ticket, Verdict, Words,
+    BaseRead, BranchName, Caller, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeMarks,
+    ChangeThreads, ChangeUpdate, CommentError, CommentId, CommitId, CommitRange, DiffNotSaved,
+    DiffState, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, FinishError,
+    FinishedReview, Given, Input, KeptDiff, KeptReviewLog, ListedReviewLog, ListedReviewLogs,
+    LoadedChangeMarks, Looked, NamedThread, OnThePlace, Output, PatchUpTo, ReadError, Request,
+    Review, ReviewConfig, ReviewEvent, ReviewId, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved,
+    ReviewLogSummary, ReviewedDiff, Says, SendingEnded, SinceVerdict, Stamp, StampKind, Stands,
+    Suggestion, TakeError, Thread, ThreadId, Ticket, Verdict, Words,
 };
 use komrade_review_diff::{Columns, LineRange, Placed, Sided, Span};
 
@@ -355,6 +355,17 @@ impl Desk {
         self.has(head, text);
         self.delivered(head);
         self.fetched(head);
+    }
+
+    /// The change moves to `head`, whose diff is too large to show.
+    fn grows_too_large(&mut self, head: &str) {
+        self.has(head, MOVED);
+        self.delivered(head);
+        let too_large = format!("{PATCH}{}", "\n".repeat(ReviewConfig::LARGEST_SHOWN));
+        self.fetched_with(head, &too_large);
+        let content = self.review.content(&self.change, ChangeHead::Pushed);
+        let files = content.map(|it| it.files);
+        assert_eq!(files, Some(ChangeFiles::TooLarge { head: commit(head) }));
     }
 
     fn hold_reads(&mut self) {
@@ -694,6 +705,52 @@ fn a_file_that_cannot_be_read_decides_nothing_until_it_is() {
     desk.follow(0);
     desk.follow(1);
     assert_eq!(desk.placed(), [Placed::At(line(3))]);
+}
+
+#[test]
+fn once_the_diff_is_too_large_what_i_wrote_goes_with_the_code_that_it_was_written_on() {
+    let mut desk = Desk::new();
+    desk.add(line(2), StampKind::Bad);
+    let why = desk.add(line(1), StampKind::Why).comment.id;
+    let keep = desk.add(line(4), StampKind::Keep).comment.id;
+    desk.grows_too_large(NEXT_HEAD);
+    desk.review = Review::new(Scene::config());
+    desk.delivered(NEXT_HEAD);
+    desk.follow(1);
+    desk.grows_too_large(NEXT_HEAD);
+    let there = desk.told.last().expect("they are said after a restart");
+    assert_eq!(there[..], [(1, None), (2, None), (3, None)]);
+
+    let off = desk.take_off(keep);
+    assert!(matches!(desk.ask(off), Ok(DraftAnswer::Deleted(_))));
+    let changed = desk.ask(DraftRequest::ChangeComment {
+        comment: why,
+        saw: desk.says(why),
+        says: Says::Words(Words::new("who calls it?", Given::Typed).unwrap()),
+    });
+    assert!(matches!(changed, Ok(DraftAnswer::Changed(_))));
+
+    let Ok(DraftAnswer::Taken { sending, left }) = desk.ask(send()) else {
+        panic!("it is on its way");
+    };
+    assert_eq!((sending.comments.len(), left), (2, 0));
+    let text = sending.text.as_str();
+    assert!(
+        text.starts_with("2 comments on widgets#7, at 2222222.\n"),
+        "{text}"
+    );
+    let bad = "1. BAD  a.rs, line 2\n    \
+               The diff of this change is too large to say where this is now. \
+               The lines and the code are those of 1111111, where I wrote this.\n    \
+               | new();\n";
+    assert!(text.contains(bad), "{text}");
+    assert!(text.contains("I wrote: who calls it?"), "{text}");
+    desk.ask(DraftRequest::EndSending {
+        request: sending.request,
+        how: SendingEnded::Sent { message: None },
+    })
+    .unwrap();
+    assert_eq!(desk.stands(), [Stands::Sent, Stands::Sent]);
 }
 
 #[test]
