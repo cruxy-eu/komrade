@@ -40,7 +40,7 @@ impl FirstSearch {
     fn by(sources: &[Source]) -> Self {
         let goes_on = sources.iter().any(|source| match source.kind {
             SourceKind::Rows { looked } => match looked {
-                Looked::NotEverywhere => true,
+                Looked::NotEverywhere | Looked::WhereItCould => true,
                 Looked::Everywhere => false,
             },
             SourceKind::Forge | SourceKind::Unknown => false,
@@ -76,6 +76,12 @@ impl Settling {
             FirstSearch::GoesOn => false,
             FirstSearch::Ended => now >= self.until,
         }
+    }
+
+    /// Until when something that left its row at `left`, and is at another one, stays where it was: its own row may be on
+    /// its way there. It is somewhere, so no search has to end first.
+    fn stays_until(left: Timestamp) -> Timestamp {
+        left + GONE_AFTER
     }
 
     /// When something that left at `left` is gone, or none during the first search.
@@ -183,8 +189,31 @@ impl ChangesThere {
 struct Home {
     row: RowId,
     name: String,
-    /// Since when that row does not name it, while it does not.
-    missing_since: Option<Timestamp>,
+    /// That its row does not name it, while it does not.
+    missing: Option<Missing>,
+}
+
+/// Since when the row of a session does not name it, and which one does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Missing {
+    Nowhere { since: Timestamp },
+    AtAnother { since: Timestamp },
+}
+
+impl Missing {
+    fn since(self) -> Timestamp {
+        match self {
+            Self::Nowhere { since } | Self::AtAnother { since } => since,
+        }
+    }
+
+    /// When its row has it no more, if that is known.
+    fn over_at(self, settling: &Settling) -> Option<Timestamp> {
+        match self {
+            Self::Nowhere { since } => settling.gone_at(since),
+            Self::AtAnother { since } => Some(Settling::stays_until(since)),
+        }
+    }
 }
 
 /// The row of each session.
@@ -212,28 +241,32 @@ impl Homes {
                 named.entry(id).or_insert_with(|| Home {
                     row: RowId::new(&row.id),
                     name: tile_session(row, id, terminal, Some(said)).name,
-                    missing_since: None,
+                    missing: None,
                 });
             }
         }
-        self.of.retain(|id, home| match named.remove(id) {
-            // It is at another row while its own is still on its way.
-            Some(other)
-                if other.row != home.row
-                    && !settling.is_settled(now)
-                    && !rows.contains(home.row.as_str()) =>
-            {
-                home.missing_since.get_or_insert(now);
-                true
-            }
-            Some(there) => {
-                *home = there;
-                true
-            }
-            None if is_said && said.get(id).is_none() => false,
-            None => {
-                let since = *home.missing_since.get_or_insert(now);
-                !settling.is_gone(since, now)
+        self.of.retain(|id, home| {
+            let since = home.missing.map_or(now, Missing::since);
+            match named.remove(id) {
+                // It is at another row while its own is still on its way.
+                Some(other)
+                    if other.row != home.row
+                        && !settling.is_settled(now)
+                        && !rows.contains(home.row.as_str())
+                        && now < Settling::stays_until(since) =>
+                {
+                    home.missing = Some(Missing::AtAnother { since });
+                    true
+                }
+                Some(there) => {
+                    *home = there;
+                    true
+                }
+                None if is_said && said.get(id).is_none() => false,
+                None => {
+                    home.missing = Some(Missing::Nowhere { since });
+                    !settling.is_gone(since, now)
+                }
             }
         });
         for (id, home) in named {
@@ -241,10 +274,10 @@ impl Homes {
         }
     }
 
-    /// When a session that is at no row is gone, for the first of them.
+    /// When a session that its row does not name is gone, or at the row that does, for the first of them.
     pub fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
-        let missing = self.of.values().filter_map(|home| home.missing_since);
-        missing.filter_map(|since| settling.gone_at(since)).min()
+        let missing = self.of.values().filter_map(|home| home.missing);
+        missing.filter_map(|it| it.over_at(settling)).min()
     }
 
     /// The sessions at `row`: those that it `lists`, in their order, and the ones that are missing there for a moment.

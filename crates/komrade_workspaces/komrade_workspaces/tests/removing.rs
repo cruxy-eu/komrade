@@ -1439,7 +1439,7 @@ fn what_is_in_no_project_is_not_known_until_a_search_of_it_did_not_fail() {
     let second = searched(&mut hub, Ok(vec![outside()]));
     let third = searched(&mut hub, failed());
 
-    assert_eq!(first, (TreeSearch::Done, TreeKnown::NotAll));
+    assert_eq!(first, (TreeSearch::Done, TreeKnown::WhatCouldBeRead));
     assert_eq!(second, (TreeSearch::Done, TreeKnown::All));
     assert_eq!(third, (TreeSearch::Done, TreeKnown::All), "as known");
 }

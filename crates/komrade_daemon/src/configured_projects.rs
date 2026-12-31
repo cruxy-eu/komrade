@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
+use backon::{ExponentialBuilder, Retryable};
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_kernel::{BranchName, RemoteUrl, RemoteUrlError};
 use komrade_machine::config::ProjectsConfig;
@@ -48,8 +50,7 @@ impl OutsideProjects for InConfiguredProjectsAndSessions {
     async fn find(&self) -> Result<Vec<OutsideWorktree>, FindOutsideError> {
         let failed = |reason: String| FindOutsideError { reason };
         let sessions = match self.mounted.served_sessions.get() {
-            Some(sessions) => sessions
-                .list()
+            Some(sessions) => listed(|| sessions.list())
                 .await
                 .ok_or_else(|| failed("the sessions could not be listed".to_owned()))?
                 .sessions
@@ -73,6 +74,22 @@ impl OutsideProjects for InConfiguredProjectsAndSessions {
         });
         found.await.map_err(|error| failed(error.to_string()))
     }
+}
+
+/// How the sessions are listed again when they could not be: the next search may be minutes away, and until one of these
+/// did not fail nothing counts as gone.
+const LIST_AGAIN: ExponentialBuilder = ExponentialBuilder::new()
+    .with_min_delay(Duration::from_millis(250))
+    .with_max_delay(Duration::from_secs(2))
+    .with_max_times(5);
+
+/// What `list` says, which is asked again while it says nothing.
+async fn listed<T, F: Future<Output = Option<T>>>(list: impl Fn() -> F) -> Option<T> {
+    let list = || {
+        let said = list();
+        async { said.await.ok_or(()) }
+    };
+    list.retry(LIST_AGAIN).await.ok()
 }
 
 /// Every worktree of `projects` and of the repositories at `sessions`, each in the deepest directory of a configured
@@ -560,5 +577,26 @@ mod tests {
         assert_eq!(removed, [false, true]);
         assert_eq!(listed(), [hq.join("left")]);
         assert!(hq.join("left/mine").exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sessions_that_cannot_be_listed_for_a_moment_are_listed_again() {
+        let asked = std::cell::Cell::new(0);
+        let after = |failures| {
+            asked.set(0);
+            let asked = &asked;
+            listed(move || {
+                asked.set(asked.get() + 1);
+                let said = (asked.get() > failures).then_some("the sessions");
+                async move { said }
+            })
+        };
+
+        let soon = after(2).await;
+        let never = after(usize::MAX).await;
+
+        assert_eq!(soon, Some("the sessions"));
+        assert_eq!(never, None);
+        assert_eq!(asked.get(), 6, "it gives up");
     }
 }

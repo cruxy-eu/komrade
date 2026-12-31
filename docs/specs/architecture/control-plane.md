@@ -588,9 +588,9 @@ flowchart LR
 
 A source says its `kind`, `rows` or `forge`.
 A client reads one that it does not know as unknown, and takes it for no forge.
-A source of rows also says whether it `looked` for them `everywhere` or `not-everywhere`.
+A source of rows also says how far it `looked` for them: `not-everywhere` yet, `everywhere`, or `where-it-could` when that is over and one place cannot be read.
 A client takes no row for gone before every source of rows looked everywhere once in a run of the daemon.
-A search that failed did not look everywhere, and is tried again.
+A search that failed looked where it could, and is tried again.
 
 The inbox is generic: a row has a name, a title, badges, rows under it and whatever is attached to it, and it needs nothing attached.
 An attachment says its `kind`, and a client reads one of a kind it does not know as unknown, so a newer daemon can attach more.

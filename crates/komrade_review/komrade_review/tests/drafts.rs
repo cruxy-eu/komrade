@@ -1101,17 +1101,18 @@ fn a_log_whose_time_is_over_stays_until_every_source_looked_everywhere() {
         assert_eq!(desk.noted, []);
         desk
     };
-    let looked_at_a_part = || {
+    let looked = |looked| {
         let mut input = scene.stated(late, Vec::new());
         if let Input::BranchesStated { stated, .. } = &mut input {
-            stated.looked = Looked::NotEverywhere;
+            stated.looked = looked;
         }
         input
     };
 
     // The branch is found with the rest, and nobody had to ask the forge.
     let mut desk = restarted(desk);
-    desk.take(looked_at_a_part());
+    desk.take(looked(Looked::NotEverywhere));
+    desk.take(looked(Looked::WhereItCould));
     assert_eq!(desk.noted, []);
     let branch = scene.checkout(&scene.widgets(), "one");
     desk.take(scene.stated(late, vec![branch]));

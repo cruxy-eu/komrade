@@ -5525,3 +5525,104 @@ fn a_change_without_a_row_says_so_and_leaves_the_selection() {
     assert_eq!(gone, &change);
     assert_eq!(toast.title, "`gone` is not in the list");
 }
+
+/// The workspace `links` and the row `scratch`, as a daemon says them that started again and cannot read one place.
+fn links_beside_scratch(looked: Looked) -> InboxState {
+    let rows = vec![links_that_can_take(&["docs"]), row(SCRATCH)];
+    let groups = vec![group("project:platform", "platform", rows)];
+    let mut inbox = holding(groups.clone());
+    inbox.handle(
+        said_by(another_run(), FIRST_REVISION, looked, groups),
+        morning(),
+    );
+    command(&mut inbox, select("links"));
+    inbox
+}
+
+fn links_leaves(inbox: &mut InboxState) {
+    let rest = group("project:platform", "platform", vec![row(SCRATCH)]);
+    inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, rest)),
+        morning(),
+    );
+}
+
+#[test]
+fn a_workspace_that_ended_leaves_the_main_area_though_a_search_never_ends() {
+    for looked in [Looked::NotEverywhere, Looked::WhereItCould] {
+        let mut answer_first = links_beside_scratch(looked);
+        came_of_ending(&mut answer_first, ended());
+        let until_it_leaves = main_area(&answer_first).map(|(row, _)| row.to_owned());
+        links_leaves(&mut answer_first);
+
+        let mut row_first = links_beside_scratch(looked);
+        links_leaves(&mut row_first);
+        let until_the_answer = main_area(&row_first).map(|(row, _)| row.to_owned());
+        came_of_ending(&mut row_first, ended());
+
+        assert_eq!(until_it_leaves.as_deref(), Some("links"));
+        assert_eq!(until_the_answer.as_deref(), Some("links"));
+        for inbox in [answer_first, row_first] {
+            assert_eq!(selected(inbox.view()), Some(SCRATCH));
+            assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
+        }
+    }
+}
+
+#[test]
+fn no_command_acts_on_the_selected_workspace_while_the_main_area_is_about_another() {
+    let end = WorkspaceEnd::Remove;
+    let other = || Row {
+        full_title: Some("platform/other".to_owned()),
+        can_join: vec!["example.com/acme/docs".parse().unwrap()],
+        ..row("other")
+    };
+    let mut inbox = links_beside_scratch(Looked::WhereItCould);
+    let rest = group("project:platform", "platform", vec![other()]);
+    inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, rest)),
+        morning(),
+    );
+
+    assert_eq!(selected(inbox.view()), Some("other"));
+    assert_eq!(main_area(&inbox).map(|(row, _)| row), Some("links"));
+    assert_eq!(ask_to(&mut inbox, end), []);
+    assert_eq!(additions(&inbox).len(), 0);
+
+    command(&mut inbox, select("other"));
+    assert_eq!(additions(&inbox).len(), 1);
+    assert_eq!(ask_to(&mut inbox, end), opened());
+}
+
+#[test]
+fn a_session_that_another_row_names_goes_there_after_a_moment_though_a_search_never_ends() {
+    let on_scratch = |inbox: &mut InboxState, now| {
+        let named = Row {
+            attachments: a_session_of_login()[0].rows[0].attachments.clone(),
+            ..row(SCRATCH)
+        };
+        let rows = group(WIDGETS_GROUP, "acme/widgets", vec![named]);
+        let said = InboxInput::Review(group_changed(SECOND_REVISION, rows));
+        inbox.handle(said, now);
+        let select = InboxInput::Command(select(SCRATCH));
+        inbox.handle(select, now);
+    };
+    let there = Some((SCRATCH, vec!["claude"]));
+
+    let mut at_once = holding(a_session_of_login());
+    let looked = Looked::WhereItCould;
+    let again = said_by(another_run(), FIRST_REVISION, looked, a_session_of_login());
+    at_once.handle(again, morning());
+    on_scratch(&mut at_once, morning());
+    let before = main_area(&at_once).map(|(_, sessions)| sessions.len());
+    let goes_at = at_once.wakes_at().expect("it goes there some time");
+    at_once.handle(InboxInput::TimePassed, goes_at);
+    // Nothing named it for an hour, so its own row is not on its way.
+    let mut long_missing = while_it_is_searched();
+    on_scratch(&mut long_missing, morning() + chrono::TimeDelta::hours(1));
+
+    assert_eq!(before, Some(0));
+    assert_eq!(main_area(&at_once), there);
+    assert_eq!(at_once.wakes_at(), None);
+    assert_eq!(main_area(&long_missing), there);
+}

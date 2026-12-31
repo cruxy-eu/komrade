@@ -558,6 +558,7 @@ fn source(source: &Source) -> api::Source {
             SourceKind::Checkouts { looked } => api::SourceKind::Rows {
                 looked: match looked {
                     Looked::NotEverywhere => api::Looked::NotEverywhere,
+                    Looked::WhereItCould => api::Looked::WhereItCould,
                     Looked::Everywhere => api::Looked::Everywhere,
                 },
             },
