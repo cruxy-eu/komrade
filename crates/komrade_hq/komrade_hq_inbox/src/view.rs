@@ -672,12 +672,15 @@ fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView 
                 ..heading
             })
         }));
-        if !section.folding.is_collapsed() {
-            let tiles = section
-                .items
-                .iter()
-                .flat_map(|item| tiles_of(item, listing));
-            lines.extend(tiles.map(LineView::Tile));
+        match section.folding {
+            Folding::Expanded => {
+                let tiles = section
+                    .items
+                    .iter()
+                    .flat_map(|item| tiles_of(item, listing));
+                lines.extend(tiles.map(LineView::Tile));
+            }
+            Folding::Collapsed => {}
         }
     }
     GroupView {

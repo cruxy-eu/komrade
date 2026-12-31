@@ -175,7 +175,8 @@ impl Writing {
     pub fn enter_takes(&self, question: &Question) -> Option<usize> {
         let part = question.parts().get(self.part)?;
         let here = self.here()?;
-        let is_open = here.is_empty() && !here.has_a_draft() && !question.kind().is_final();
+        let is_open =
+            here.is_empty() && !here.has_a_draft() && question.kind().is_answered_at_once();
         let (number, _) = part.recommends()?;
         is_open.then_some(number)
     }
@@ -223,7 +224,7 @@ impl Writing {
         let [part] = question.parts() else {
             return None;
         };
-        if saying == Saying::YouDecide && question.kind().is_final() {
+        if !question.kind().takes(saying) {
             return None;
         }
         Some(vec![PartGiven {

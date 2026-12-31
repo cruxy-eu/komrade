@@ -18,11 +18,11 @@ pub enum Shows {
 }
 
 impl Shows {
-    /// Whether no file is left out.
-    pub(crate) fn is_every_file(self) -> bool {
+    /// Whether a file comes into the list when I write something on it that is not sent.
+    pub(crate) fn takes_in_what_was_not_sent(self) -> bool {
         match self {
-            Self::New => false,
-            Self::All => true,
+            Self::New => true,
+            Self::All => false,
         }
     }
 
@@ -266,7 +266,12 @@ impl Narrowing {
 
     /// Whether the code goes to the first new file by itself once that is known.
     fn goes_by_itself(self) -> bool {
-        !self.wanted.is_every_file() && self.since_it_opened == SinceItOpened::Waiting
+        match (self.wanted, self.since_it_opened) {
+            (Shows::New, SinceItOpened::Waiting) => true,
+            (Shows::New, SinceItOpened::Known | SinceItOpened::IDidSomething) | (Shows::All, _) => {
+                false
+            }
+        }
     }
 
     /// What is listed: the new files while I want those and some files are told apart from the others.
@@ -284,14 +289,18 @@ impl Narrowing {
         if goes_by_itself && !changes.is_empty() && changes.iter().all(is_known) {
             self.since_it_opened = SinceItOpened::Known;
         }
-        if self.shows(changes).is_every_file() {
-            return Goes::Nowhere;
+        match self.shows(changes) {
+            Shows::All => return Goes::Nowhere,
+            Shows::New => {}
         }
         if goes_by_itself {
             return Goes::ToTheFirstNew;
         }
-        let i_did_something = self.since_it_opened == SinceItOpened::IDidSomething;
-        if my_file == MyFile::NotAmongTheNew || (was.is_every_file() && i_did_something) {
+        let i_was_at_all_of_them = match (was, self.since_it_opened) {
+            (Shows::All, SinceItOpened::IDidSomething) => true,
+            (Shows::All, SinceItOpened::Waiting | SinceItOpened::Known) | (Shows::New, _) => false,
+        };
+        if my_file == MyFile::NotAmongTheNew || i_was_at_all_of_them {
             self.wanted = Shows::All;
         }
         Goes::Nowhere

@@ -274,7 +274,10 @@ fn kind(row: &RowView, theme: &Theme) -> gpui::Svg {
 
 fn asks(row: &RowView, theme: &Theme) -> Div {
     let more = words::more_parts(&row.question);
-    let is_final = row.question.kind().is_final();
+    let lock = match row.question.kind() {
+        Kind::Final => Some(Icon::Lock.in_colour(theme.muted)),
+        Kind::Question | Kind::Plan | Kind::Permission | Kind::Alarm | Kind::SomethingElse => None,
+    };
     let says = div().child(words::asks(&row.question));
     let wants = words::wants(&row.question);
     div()
@@ -297,7 +300,7 @@ fn asks(row: &RowView, theme: &Theme) -> Div {
                 .child(it)
         }))
         .children(more.map(|it| div().flex_none().text_color(theme.faint).child(it)))
-        .children(is_final.then(|| Icon::Lock.in_colour(theme.muted)))
+        .children(lock)
 }
 
 /// What else waits for the answer, or did.
