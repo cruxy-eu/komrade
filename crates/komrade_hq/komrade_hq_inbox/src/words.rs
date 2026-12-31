@@ -652,9 +652,9 @@ pub fn empty(empty: Empty, search: Option<&SearchView>) -> &'static str {
     }
 }
 
-/// What stands below that no workspace is known, while the list names `sources`. GitHub is never why: it knows of none.
+/// What stands below that no workspace is known, while the list names `sources`. A forge is never why: it knows of none.
 pub fn why_no_row(sources: &[Source]) -> String {
-    let mut of_rows = sources.iter().filter(|it| it.id != GITHUB).peekable();
+    let mut of_rows = sources.iter().filter(|it| !it.is_forge()).peekable();
     if of_rows.peek().is_none() {
         return String::new();
     }
@@ -684,6 +684,8 @@ pub fn left_out(left_out: LeftOut) -> String {
 
 #[cfg(test)]
 mod tests {
+    use komrade_review_api::SourceKind;
+
     use super::*;
 
     fn at(moment: &str) -> Timestamp {
@@ -698,6 +700,16 @@ mod tests {
         Source {
             id: "forge.example".to_owned(),
             title: "A forge".to_owned(),
+            kind: SourceKind::Forge,
+            status,
+        }
+    }
+
+    fn sessions(status: SourceStatus) -> Source {
+        Source {
+            id: "sessions".to_owned(),
+            title: "Sessions".to_owned(),
+            kind: SourceKind::Rows,
             status,
         }
     }
@@ -705,11 +717,11 @@ mod tests {
     #[test]
     fn an_empty_list_sends_me_to_its_sources_only_when_one_of_them_says_why() {
         let current = || {
-            forge(SourceStatus::Current {
+            sessions(SourceStatus::Current {
                 at: at("2026-01-02T09:00:00Z"),
             })
         };
-        let waiting = forge(SourceStatus::Waiting);
+        let waiting = sessions(SourceStatus::Waiting);
 
         assert_eq!(why_no_row(&[]), "");
         assert_eq!(
@@ -718,18 +730,14 @@ mod tests {
         );
         assert_eq!(why_no_row(&[current()]), "Press N to start one.");
         for error in [ForgeError::NotSignedIn, ForgeError::SwitchedOff] {
-            let github = Source {
-                id: "github.com".to_owned(),
-                title: "GitHub".to_owned(),
-                status: SourceStatus::Old {
-                    since: at("2026-01-02T09:00:00Z"),
-                    error,
-                },
-            };
+            let forge = forge(SourceStatus::Old {
+                since: at("2026-01-02T09:00:00Z"),
+                error,
+            });
             assert_eq!(
-                why_no_row(&[github, current()]),
+                why_no_row(&[forge, current()]),
                 "Press N to start one.",
-                "GitHub knows of no workspace"
+                "a forge knows of no workspace"
             );
         }
     }
@@ -744,6 +752,7 @@ mod tests {
         let github = Source {
             id: "github.com".to_owned(),
             title: "GitHub".to_owned(),
+            kind: SourceKind::Forge,
             status: SourceStatus::Old {
                 since: nine,
                 error: ForgeError::NotSignedIn,

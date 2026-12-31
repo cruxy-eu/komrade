@@ -1,3 +1,4 @@
+use super::literal::literal;
 use super::*;
 
 /// new-session [-AdDEPX] [-c start-directory] [-e environment] [-f flags]
@@ -92,10 +93,10 @@ impl<B: Backend> Args for NewSession<'_, B> {
             builder.arg("-P").arg("-F").arg(format);
         }
         if let Some(name) = &self.session_name {
-            builder.arg("-s").arg(name);
+            builder.arg("-s").arg(&literal(name));
         }
         if let Some(dir) = &self.start_directory {
-            builder.arg("-c").arg(dir);
+            builder.arg("-c").arg(&literal(dir));
         }
         for (key, value) in &self.environment {
             builder.arg("-e").arg(&format!("{key}={value}"));

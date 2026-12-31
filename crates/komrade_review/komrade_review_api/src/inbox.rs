@@ -56,7 +56,33 @@ pub struct Source {
     pub id: String,
     /// What it is called: `Sessions`, `GitHub`.
     pub title: String,
+    pub kind: SourceKind,
     pub status: SourceStatus,
+}
+
+impl Source {
+    /// Whether it is a forge, which knows of no row.
+    pub fn is_forge(&self) -> bool {
+        match self.kind {
+            SourceKind::Forge => true,
+            SourceKind::Rows | SourceKind::Unknown => false,
+        }
+    }
+}
+
+/// What a source knows of.
+///
+/// With `serde`, it is its name in kebab-case: `"forge"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SourceKind {
+    /// It states rows, as the workspaces and the sessions do.
+    Rows,
+    /// It knows the pull requests of a host.
+    Forge,
+    /// A kind of source that this client does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// How current what a source said is.

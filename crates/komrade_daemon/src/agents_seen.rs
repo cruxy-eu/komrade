@@ -337,7 +337,7 @@ impl AgentsSeen {
         // Whoever says that an agent started holds it as running by then, so this is asked last.
         if !self.is_running(session) {
             if standing.ended.is_none() {
-                tracing::warn!(%session, "an agent is gone, and nothing is left that says when it exited");
+                tracing::warn!(%session, "an agent is gone, and nothing says yet when it exited");
             }
             standing.end(now);
         }

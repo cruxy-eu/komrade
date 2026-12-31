@@ -218,7 +218,7 @@ They are behind one line at the end of the project, "96 not adopted", whatever f
   It goes when I choose that worktree again, or when it was adopted after all, and stays when the worktree only left its project.
   When its name is taken, the toast has a button that copies `komrade workspace adopt <path> --name `, for the name I write after it.
   When no daemon answers, or an older one that cannot adopt, it says that.
-  When the answer was lost, it is not known whether the worktree was adopted, and the toast says so until the list shows that it was.
+  When the answer was lost, it is not known whether the worktree was adopted, and the toast says so until the list shows that it was, or has the worktree no more.
   An adoption whose sessions were not kept yet did happen, and its toast is a warning.
 - **The line counts all of them, whatever their age.**
   "Only with a pull request" leaves the line out.
@@ -2031,6 +2031,7 @@ Review's are the first two kinds:
 - **The content of the open change arrives on its stream.**
   The app holds what each change said, so a change that I come back to is there at once, while its stream opens again.
 - **A stream of a change that ends by itself is opened again**, as the stream of the inbox is.
+  So is one of a change, or of any other subject, that did not open because the daemon could not find out [who asks](../architecture/control-plane.md#who-asks), ever later while that stays so.
   A change that review does not know is asked for again when the inbox says something new, and when I select its row anew.
   A daemon that just started may be asked for the change before it has read which branches are there, and the inbox says them later.
   It is one question at a time: what the inbox says while there is no answer yet asks once more after that answer, and only when it is "not known".

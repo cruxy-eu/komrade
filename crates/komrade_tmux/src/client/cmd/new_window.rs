@@ -1,3 +1,4 @@
+use super::literal::literal;
 use super::*;
 use std::io::{BufRead, BufReader, Read};
 
@@ -96,10 +97,10 @@ impl<B: Backend> Args for NewWindow<'_, B> {
             builder.arg("-P");
         }
         if let Some(name) = &self.name {
-            builder.arg("-n").arg(name);
+            builder.arg("-n").arg(&literal(name));
         }
         if let Some(dir) = &self.start_directory {
-            builder.arg("-c").arg(dir);
+            builder.arg("-c").arg(&literal(dir));
         }
         if let Some(target) = &self.target {
             builder.arg("-t").arg(&target.to_string());

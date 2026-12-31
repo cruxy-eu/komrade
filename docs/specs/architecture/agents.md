@@ -134,7 +134,10 @@ The first ends in the same command, which asks the daemon for the model and the 
   It then exits, but on a disk that is slow it stays for a minute at most, until that has the end of the agent.
   When this process dies, the agent goes on, and its session has no status until the next agent starts there.
 - **The system lets go of the lock however that process ends**, so the daemon sees that an agent is gone, also when nobody lived to say so.
-  When nothing on disk says so either, its log does.
+  When nothing on disk says so yet, its log does.
+- **A start that a slow disk did not take is made up for by the first hook that it does take.**
+  Whoever starts an agent waits a second for the disk at most, and the daemon is told all the same.
+  A hook of an agent that is not known counts as its start once the agent before it ended.
 - **The plugin is written before each start**, into `agent-plugins/claude` of komrade's data directory.
   It is the same for every session.
 - **Its hooks work in a directory that Claude Code trusts.**

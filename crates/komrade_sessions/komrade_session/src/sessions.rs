@@ -723,6 +723,11 @@ enum About {
     Open {
         opened: Opened,
     },
+    /// The same for one whose terminal starts under a name that the store does not have for it. That is kept first: a
+    /// terminal that starts late is then found as the session's, and no second one starts.
+    OpenUnderNewName {
+        opened: Opened,
+    },
     OpenTerminal {
         name: TerminalName,
     },
@@ -1248,25 +1253,24 @@ impl Sessions {
                 show.map(|how| Step::Show(name, how)),
             )),
             TerminalState::Down => {
+                let kept = self.kept_terminals.get(&session.id).unwrap_or(&name);
                 let restarted = self.restarted(session);
                 let name = restarted.terminal();
-                Plan::steps(Pending::of(
-                    About::Open {
-                        opened: Opened::Restarted {
-                            session: restarted.clone(),
-                        },
-                    },
-                    [
-                        Step::Start(StartTerminal {
-                            name: name.clone(),
-                            directory: restarted.path.clone(),
-                            runs: Runs::Shell,
-                        }),
-                        Step::Save(restarted),
-                    ]
-                    .into_iter()
-                    .chain(show.map(|how| Step::Show(name, how))),
-                ))
+                let opened = Opened::Restarted {
+                    session: restarted.clone(),
+                };
+                let start = Step::Start(StartTerminal {
+                    name: name.clone(),
+                    directory: restarted.path.clone(),
+                    runs: Runs::Shell,
+                });
+                let save = Step::Save(restarted);
+                let (about, steps) = match *kept == name {
+                    true => (About::Open { opened }, [start, save]),
+                    false => (About::OpenUnderNewName { opened }, [save, start]),
+                };
+                let show = show.map(|how| Step::Show(name, how));
+                Plan::steps(Pending::of(about, steps.into_iter().chain(show)))
             }
         }
     }
@@ -2072,7 +2076,9 @@ impl About {
     fn succeeded(self, ticket: Ticket) -> Vec<Output> {
         let answer = |answer| Output::Answer { ticket, answer };
         match self {
-            About::Open { opened } => vec![answer(Answer::Opened(Ok(opened)))],
+            About::Open { opened } | About::OpenUnderNewName { opened } => {
+                vec![answer(Answer::Opened(Ok(opened)))]
+            }
             About::OpenTerminal { .. } => vec![answer(Answer::TerminalOpened(Ok(())))],
             About::OpenShell { opened } => vec![answer(Answer::ShellOpened(Ok(opened)))],
             About::EndShells => vec![answer(Answer::ShellsEnded(Ok(())))],
@@ -2141,7 +2147,7 @@ impl About {
         let answer = |answer| Output::Answer { ticket, answer };
         let NotCarried { how, reason } = why;
         match (self, step) {
-            (About::Open { .. }, Step::Show(name, how)) => {
+            (About::Open { .. } | About::OpenUnderNewName { .. }, Step::Show(name, how)) => {
                 vec![answer(Answer::Opened(Err(OpenSessionError::NotShown {
                     name: name.clone(),
                     how: how.clone(),
@@ -2181,7 +2187,14 @@ impl About {
                     },
                 )))]
             }
-            (About::Open { opened }, _) => {
+            (About::OpenUnderNewName { opened }, Step::Save(_)) => {
+                let error = OpenSessionError::NotRestarted {
+                    name: opened.session().terminal(),
+                    reason: format!("its new name could not be kept: {reason}"),
+                };
+                vec![answer(Answer::Opened(Err(error)))]
+            }
+            (About::Open { opened } | About::OpenUnderNewName { opened }, _) => {
                 let name = opened.session().terminal();
                 let error = match how {
                     HowFar::Failed => OpenSessionError::NotRestarted { name, reason },

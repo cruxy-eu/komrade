@@ -44,14 +44,8 @@ impl Reports {
     }
 
     /// Leaves `report` on disk, for a daemon that does not listen now, and then tells the one that does. What fails is
-    /// left out: an agent goes on as if komrade were not there.
-    pub async fn send(&self, session: SessionId, report: AgentReport) {
-        self.send_and_tell_until(session, report, Instant::now() + self.within)
-            .await;
-    }
-
-    /// The same, and gives up at `told_by` on a daemon that does not take it. That one finds the report on disk when it
-    /// looks at the session the next time.
+    /// left out: an agent goes on as if komrade were not there. Gives up at `told_by` on a daemon that does not take it.
+    /// That one finds the report on disk when it looks at the session the next time.
     pub async fn send_and_tell_until(
         &self,
         session: SessionId,
@@ -63,9 +57,9 @@ impl Reports {
         let _ = tokio::time::timeout(self.within, sent).await;
     }
 
-    /// The same for the end of an agent, which nobody reports again: a disk that is slow keeps it neither from the daemon
-    /// nor from being written. Returns what still writes it, after the same time at most.
-    pub async fn send_the_end(
+    /// The same without `told_by`, for the start or the end of an agent, which nobody reports again: a disk that is slow does not keep it
+    /// from the daemon. Returns what still writes it, after the same time at most.
+    pub async fn send_start_or_end(
         &self,
         session: SessionId,
         report: AgentReport,
@@ -235,6 +229,11 @@ mod tests {
         }
     }
 
+    async fn send(reports: &Reports, id: &SessionId, report: AgentReport) {
+        let told_by = Instant::now() + reports.within;
+        soon(reports.send_and_tell_until(id.clone(), report, told_by)).await;
+    }
+
     #[tokio::test]
     async fn a_report_is_told_to_the_daemon_and_left_for_the_next_one() {
         let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
@@ -246,8 +245,8 @@ mod tests {
         };
         let id = SessionId::from("a1b2c3d4");
 
-        soon(reports.send(id.clone(), starts())).await;
-        soon(reports.send(id.clone(), works())).await;
+        send(&reports, &id, starts()).await;
+        send(&reports, &id, works()).await;
 
         assert_eq!(
             daemon.asked(),
@@ -280,7 +279,7 @@ mod tests {
             ..works()
         };
 
-        let writing = soon(reports.send_the_end(id.clone(), ended)).await;
+        let writing = soon(reports.send_start_or_end(id.clone(), ended)).await;
 
         let asked = daemon.asked();
         assert!(
@@ -292,6 +291,40 @@ mod tests {
         disk.unlock().unwrap();
         soon(writing.unwrap()).await.unwrap().unwrap();
         assert_eq!(ended(), Some(9));
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_starts_on_a_slow_disk_is_told_and_its_first_hook_is_left() {
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = KomradeDirs::at(dir.path());
+        let reports = Reports {
+            // The half of it is waited for in full.
+            within: Duration::from_secs(4),
+            ..Reports::to(&dirs, daemon.socket().socket.unwrap(), Asks::Me)
+        };
+        let (id, another) = (SessionId::from("a1b2c3d4"), SessionId::from("e5f6a7b8"));
+        reports.files.take(&another, starts()).unwrap();
+        // Nothing is written while this is held, as on a disk that does not answer.
+        let disk = std::fs::File::open(dirs.agent_files().join("writing.lock")).unwrap();
+        disk.lock().unwrap();
+
+        let writing = soon(reports.send_start_or_end(id.clone(), starts())).await;
+
+        assert!(writing.is_some(), "the disk answers");
+        let asked = daemon.asked();
+        assert!(
+            asked[0].contains(r#""event":{"kind":"started"}"#),
+            "{asked:?}"
+        );
+        disk.unlock().unwrap();
+
+        // What still writes the start is gone once this process is the agent.
+        let elsewhere = KomradeDirs::at(tempfile::tempdir_in(dir.path()).unwrap().path());
+        let reports = Reports::to(&elsewhere, dir.path().join("none.sock"), Asks::Me);
+        send(&reports, &id, works()).await;
+        let left = reports.files.read(&id).unwrap().unwrap();
+        assert_eq!(left.status().unwrap().state, AgentState::Working);
     }
 
     #[tokio::test(start_paused = true)]
@@ -341,7 +374,7 @@ mod tests {
                 within,
                 ..Reports::to(&KomradeDirs::at(dir.path()), socket.clone(), asks)
             };
-            soon(reports.send(id.clone(), starts())).await;
+            send(&reports, &id, starts()).await;
         }
 
         let report = daemon.asked().swap_remove(0);
@@ -360,7 +393,7 @@ mod tests {
         );
         let id = SessionId::from("a1b2c3d4");
 
-        soon(reports.send(id.clone(), starts())).await;
+        send(&reports, &id, starts()).await;
 
         assert!(reports.files.read(&id).unwrap().is_some());
     }

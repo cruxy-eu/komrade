@@ -21,6 +21,8 @@ mod kill_session;
 pub use kill_session::KillSession;
 mod kill_window;
 pub use kill_window::KillWindow;
+mod literal;
+pub(crate) use literal::literal;
 mod list_clients;
 pub use list_clients::ListClients;
 mod list_windows;

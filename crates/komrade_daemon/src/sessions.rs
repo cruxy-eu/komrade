@@ -1692,6 +1692,7 @@ impl AttachedTerminal for MachineTerminal {
             FromTerminal::Ended(AttachEnd::Failed { reason }) => {
                 Output::Ended(api::TerminalEnd::NotShown {
                     reason,
+                    // It was attached, and nothing says whether another attach would hold.
                     lasts: api::Lasts::ForGood,
                 })
             }
