@@ -100,6 +100,7 @@ The feature `fleet` says whether it is active or idle, and whether it polls GitH
 The menu bar item follows the health, and its menu starts and stops the polling and switches GitHub off and on.
 The daemon carries that to review, whose rows and forges then work or rest: neither feature names the other.
 It also shows [how many agents wait for me](../domains/questions.md#how-i-notice).
+*Target*: it shows all that needs me, also the gates and the failed checks.
 
 #### Where that is kept
 
@@ -306,7 +307,7 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
 | A workspace that got [another repository](../domains/workspaces.md#adding-a-repository) | No worktree of that one | Makes it, next to the others, on the workspace's branch. |
 | A workspace that was made | No directory, or not every worktree | Makes nothing: I [deleted it by hand](../domains/workspaces.md#what-was-cut-off). Reports what is missing. |
 | A workspace | Its directory and worktrees | Nothing. Reports each worktree's branch and stack. |
-| A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell, and the agent and its hooks when the spec names one. |
+| A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell. |
 | Nothing | A worktree below the directory of a project | Reports it as discovered, and does nothing more. It is a workspace once I adopt it. |
 | A workspace being removed | Its worktrees | Refuses when work would be lost, or another git repository would go with one, except at the paths that the consent of the removal names. Then has `sessions` end its sessions, and only once they ended removes the worktrees, then its finalizer. |
 
@@ -465,7 +466,9 @@ Machines talk only in these ways: never does one reach into another's tmux, file
 
 The order is in [the plan](../plan.md).
 
-- **Phase A** builds the model on one machine, and most of it is there: [what is built](../plan.md#what-is-built) says what is left.
+- **Phase A** builds the model on one machine: the fleet of one with its directory, workspaces with their git adapter, the feature `sessions` over the session and machine crates that stay, `komrade_daemon`, the clients on the control plane, and the terminal in HQ.
+  All of these are there.
+  Still missing: the dialog of HQ does not send [`start-workspace-with-session`](control-plane.md#starting-a-workspace-with-its-session) yet, and does the two steps itself.
 - **Phase F** builds the fleet: one trust list, the control plane over the mesh, machines that report and reconcile, hubs on other machines, mail across machines, attach from anywhere, and one journal of the fleet.
 
 Nothing between them depends on a second machine: an address names no machine and every factory has a hub from the start, so phase F moves hubs and work to other machines and redoes nothing.

@@ -315,7 +315,7 @@ A request is one `POST /api/<feature>/operations`.
 Its body is one object: the operation by its name, with its keys next to it.
 
 ```json
-{ "operation": "mark-read", "repository": "github.com/cruxy-eu/komrade", "branch": "feature/review/104-control", "head": "9f86d081" }
+{ "operation": "mark-read", "repository": "github.com/cruxy-eu/komrade", "branch": "feature/review/104-control", "head": "9f86d081…" }
 ```
 
 The status of the response says what its body is.

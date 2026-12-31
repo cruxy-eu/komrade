@@ -82,6 +82,8 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
 | `komrade factory move <factory> --hub <machine>` | Moves its state to another machine, with that of all its projects. |
 | `komrade factory rm <factory>` | Removes a factory with no project and no Komrade left. It names those that are left. |
 
+*Not built yet*: `komrade factory move`, and `--board` of `komrade factory set`.
+
 ## Projects
 
 | Command | Does |
@@ -305,6 +307,8 @@ A stamp that was sent to another workspace is refused, and so is one that was no
 | `komrade gate list [<factory>]`, `komrade gate resolve <gate> <resolution>...` | Lists the gates that wait, and settles one. |
 | `komrade board <factory> [--mission <m>]` | Prints the board: the tasks in their columns. |
 
+*Not built yet*: none of these commands.
+
 ## Komrades
 
 | Command | Does |
@@ -319,6 +323,8 @@ A stamp that was sent to another workspace is refused, and so is one that was no
 | `komrade roster rm <komrade> [--keep-home]` | Removes it. Its home directory is kept when asked. |
 
 `roster` is used because `komrade komrade` reads badly.
+
+*Not built yet*: none of these commands.
 
 ## The journal
 
