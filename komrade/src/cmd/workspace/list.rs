@@ -57,11 +57,6 @@ pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
         }
     }
     let sessions = daemon.session_list().await?.sessions;
-    let nothing_listed = match &args.factory {
-        _ if args.needs_me => "No workspace needs you.".to_owned(),
-        Some(factory) => format!("No workspaces of the factory `{factory}` are here."),
-        None => no_workspaces(&daemon.fleet_directory().await?).to_owned(),
-    };
     let archived = match (args.archived, args.needs_me) {
         (true, _) => Archived::Shown,
         (false, true) => Archived::Unfinished,
@@ -72,6 +67,11 @@ pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
     }
     let lines = lines(&tree, &sessions, archived);
     if lines.is_empty() {
+        let nothing_listed = match &args.factory {
+            _ if args.needs_me => "No workspace needs you.".to_owned(),
+            Some(factory) => format!("No workspaces of the factory `{factory}` are here."),
+            None => no_workspaces(&daemon.fleet_directory().await?).to_owned(),
+        };
         println!("{nothing_listed}");
     }
     for line in lines {
@@ -307,11 +307,32 @@ pub mod tests {
     };
 
     use super::*;
-    use crate::local_daemon::fake::empty_fleet;
+    use crate::local_daemon::fake::{Answers, FakeDaemon, empty_fleet};
 
     #[test]
     fn a_fleet_with_nothing_in_it_says_to_declare_a_factory_first() {
         assert!(no_workspaces(&empty_fleet()).contains("`komrade factory add <name>`"));
+    }
+
+    #[tokio::test]
+    async fn workspaces_are_listed_also_when_the_fleet_does_not_answer() {
+        let daemon = FakeDaemon::with(Answers {
+            fleet: None,
+            tree: tree_of(vec![workspace("kp/main")]),
+            ..Answers::default()
+        });
+        let list = |needs_me| {
+            workspace_list(WorkspaceListArgs {
+                factory: None,
+                project: None,
+                archived: false,
+                needs_me,
+                daemon: daemon.socket(),
+            })
+        };
+
+        list(false).await.expect("there is one to list");
+        list(true).await.expect("nothing is asked of the fleet");
     }
 
     /// The workspace at `address`, with a worktree on a branch of its own.
