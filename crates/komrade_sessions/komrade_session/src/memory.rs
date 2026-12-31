@@ -416,22 +416,22 @@ impl Terminals for MemoryTerminals {
             from: from.clone(),
             to: to.clone(),
         });
-        let failed = |reason: &str| RenameTerminalError::NotRenamed {
-            from: from.clone(),
-            to: to.clone(),
-            reason: reason.to_owned(),
-        };
-        if state.live.contains_key(to) {
-            return Err(failed("a terminal of that name is alive"));
-        }
-        let mut terminal = state
-            .live
-            .remove(from)
-            .ok_or_else(|| RenameTerminalError::Unclear {
+        // It comes first, as on a machine: a rename from before may have come through, and then `to` is alive.
+        let Some(mut terminal) = state.live.get(from).cloned() else {
+            return Err(RenameTerminalError::Unclear {
                 from: from.clone(),
                 to: to.clone(),
                 reason: "no terminal has that name".to_owned(),
-            })?;
+            });
+        };
+        if state.live.contains_key(to) {
+            return Err(RenameTerminalError::NotRenamed {
+                from: from.clone(),
+                to: to.clone(),
+                reason: "a terminal of that name is alive".to_owned(),
+            });
+        }
+        state.live.remove(from);
         terminal.renamed_for = Some(of.clone());
         state.live.insert(to.clone(), terminal);
         for attached in state.attached_to(from) {
