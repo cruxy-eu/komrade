@@ -742,6 +742,9 @@ What it began is kept before it touches the first one, and the daemon that start
   It does not see a `git worktree add` that I run myself, at the same path and on the same branch.
 - **A git that outlives its daemon is left to end.**
   The workspace is reported as not finished, and is tried again with the search of every five minutes, until that git ended.
+  So is an end that I asked for and that met such a git, as the next start of the daemon would: work that would be lost by then stops it, whatever I agreed to for the first try.
+  Everything that ran there had ended by the first try, so whoever is there by then came since: one session stops the end too, whatever runs in it, and so does not knowing who is there.
+  Then it waits for me, or for the next start of the daemon.
 - **A worktree on which git did not write the branch yet is reported and stays**, because nothing says whose it is.
 - **What cannot be finished holds up no other workspace, and says why.**
   It is tried once for each start of the daemon, unless only a git that is still at work was in the way, also when its project is removed and declared again meanwhile.

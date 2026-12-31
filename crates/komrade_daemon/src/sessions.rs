@@ -1394,6 +1394,7 @@ where
         let is_held_back = move |id: &SessionId| match &while_working {
             WhileWorking::Each => false,
             WhileWorking::Named(named) => !named.contains(id) && agents.works(id, now()),
+            WhileWorking::NoneAtAll => true,
         };
         let ended = self
             .change(|client| async move {
@@ -2304,6 +2305,37 @@ pub(crate) mod tests {
         assert_eq!(shown.status, status);
         assert_eq!(while_blocked, komrade_sessions_server::AgentIs::Working);
         assert_eq!(agent().await, komrade_sessions_server::AgentIs::NotKnown);
+    }
+
+    #[tokio::test]
+    async fn a_shell_that_rests_holds_back_an_end_that_is_to_end_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path().join("one");
+        let pty = MockPtyBackend::new().with_alive_at(&worktree, TMUX);
+        let sessions = machine(&dir, pty).await;
+        let workspace: WorkspaceAddress = "widgets/one".parse().unwrap();
+        let place = api::Place::Workspace {
+            workspace: workspace.clone(),
+        };
+        let end = |while_working| {
+            let places = BTreeMap::from([(worktree.clone(), place.clone())]);
+            let workspace = workspace.clone();
+            sessions.end_all_of(AskedBy::Me, workspace, places, vec![], while_working, None)
+        };
+
+        let held_back = end(WhileWorking::NoneAtAll).await;
+        let there = sessions.list().await.unwrap().sessions;
+        let ended = end(WhileWorking::Named(BTreeSet::new())).await;
+
+        let Err(EndAllError::HeldBack { sessions: holding }) = held_back else {
+            panic!("{held_back:?}");
+        };
+        assert_eq!(holding.len(), 1);
+        assert_eq!(there.len(), 1);
+        assert_eq!(there[0].state, api::TerminalState::Live);
+        assert_eq!(ended, Ok(()));
+        let there = sessions.list().await.unwrap().sessions;
+        assert!(there.is_empty(), "nobody is held back once all may end");
     }
 
     #[tokio::test]

@@ -379,7 +379,7 @@ async fn a_worktree_that_git_still_makes_is_left_to_it() {
         "{again:?}"
     );
     assert!(
-        matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
+        matches!(removed, Err(RemoveWorktreeError::GitAtWork { .. })),
         "{removed:?}"
     );
     assert!(made.is_ok(), "{made:?}");

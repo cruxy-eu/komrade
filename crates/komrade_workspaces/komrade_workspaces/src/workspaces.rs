@@ -13,8 +13,8 @@ use komrade_kernel::{
 use crate::contracts::{
     AgentIs, BranchAt, Caller, EndOccupantsError, EnrollError, FetchBranchError, FindOutsideError,
     ForgottenClone, IfOneFails, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError,
-    MakeWorktreeError, MergedAt, Nested, Occupant, Premises, ReadOccupantsError, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
+    MakeWorktreeError, MayEnd, MergedAt, Nested, Occupant, Premises, ReadOccupantsError,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
     WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, WorktreeKind};
@@ -135,12 +135,10 @@ pub struct Workspaces {
     cloning: BTreeMap<PathBuf, RemoteUrl>,
     /// The workspaces that wait for some of those.
     held: Vec<Held>,
-    /// Those that this daemon began to make or to end, or was asked to finish. What is unfinished and not among them
-    /// was cut off before it started. They stay when their project goes, which may come back.
-    begun: BTreeSet<WorkspaceAddress>,
-    /// Those that were not finished because a git of an earlier daemon was still at work. They count as cut off again
-    /// when the next search is due.
-    left_to_git: BTreeSet<WorkspaceAddress>,
+    /// How the last try went of those that this daemon began to make or to end, or was asked to finish. What is
+    /// unfinished and not among them was cut off before it started. They stay when their project goes, which may come
+    /// back.
+    last_tries: BTreeMap<WorkspaceAddress, LastTry>,
     /// Who asked for each request that is not answered yet.
     asked_by: BTreeMap<RequestId, AskedBy>,
     /// The workspaces that are to be finished or to end, by the requests that are not answered yet.
@@ -154,6 +152,19 @@ pub struct Workspaces {
     dropping: BTreeSet<ProjectName>,
     /// The tree that was said last, and its moment.
     stated: Option<(Tree, DateTime<Utc>)>,
+}
+
+/// How far the last try came to make or to end a workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LastTry {
+    /// It goes on, or is through. When it failed, it waits for me, or for the next daemon.
+    Begun,
+    /// A git of an earlier daemon was still at work. It counts as cut off again when the next search is due.
+    MetGit,
+    /// That search is due.
+    IsDue,
+    /// It is asked for again because of that. When this fails for another reason, it waits as one that was begun.
+    GoesOn,
 }
 
 /// The request that is being carried out, and what it waits for.
@@ -305,6 +316,8 @@ enum Tried {
     AsAsked,
     /// It was cut off, and is tried again by itself.
     Again,
+    /// The same by a search, after a git was in the way. Everything that ran there had ended by then.
+    AfterGit,
 }
 
 /// What may be given up for a workspace to end, by the places of its worktrees and by its sessions. It counts for one
@@ -585,8 +598,8 @@ pub enum EndWorkspaceError {
     ConsentNeeded {
         workspace: WorkspaceAddress,
         to_give_up: Box<ToGiveUp>,
-        /// How it goes when an end of it was begun and is not finished: the next start of the daemon goes on with that,
-        /// whatever I answer now, unless work would be lost or an agent works.
+        /// How it goes when an end of it was begun and is not finished: the daemon goes on with that by itself, at the
+        /// latest at its next start, whatever I answer now, unless work would be lost or an agent works.
         unfinished: Option<End>,
     },
     /// Nothing changed. No consent covers another workspace: that one is ended first.
@@ -1045,14 +1058,14 @@ pub enum Output {
         workspace: WorkspaceAddress,
         directory: PathBuf,
     },
-    /// End everything that komrade runs in `workspace`, which has `premises`, unless an agent works in a session that
-    /// was not `agreed` to end, and answer with [`Input::Vacated`].
+    /// End everything that komrade runs in `workspace`, which has `premises`, unless something is there that `may_end`
+    /// leaves out, and answer with [`Input::Vacated`].
     Vacate {
         id: RequestId,
         asked_by: AskedBy,
         workspace: WorkspaceAddress,
         premises: Premises,
-        agreed: BTreeSet<SessionId>,
+        may_end: MayEnd,
         caller: Option<Caller>,
     },
     /// Remove `worktrees`, one after another up to the first that stays, then `directory_above` when nothing is left
@@ -1142,8 +1155,7 @@ impl Workspaces {
             was_fetched: BTreeSet::new(),
             cloning: BTreeMap::new(),
             held: Vec::new(),
-            begun: BTreeSet::new(),
-            left_to_git: BTreeSet::new(),
+            last_tries: BTreeMap::new(),
             asked_by: BTreeMap::new(),
             asked_about: BTreeMap::new(),
             not_finished: BTreeMap::new(),
@@ -1272,7 +1284,13 @@ impl Workspaces {
                     Request::ListBranches(asked) => vec![self.list_branches(id, asked)],
                     request => {
                         if let Request::Finish { workspace } = &request {
-                            self.begun.insert(workspace.clone());
+                            let last = match self.last_tries.get(workspace) {
+                                Some(LastTry::MetGit | LastTry::IsDue | LastTry::GoesOn) => {
+                                    LastTry::GoesOn
+                                }
+                                None | Some(LastTry::Begun) => LastTry::Begun,
+                            };
+                            self.tried_last(workspace, last);
                         }
                         self.waiting.push_back((id, request));
                         Vec::new()
@@ -1579,7 +1597,7 @@ impl Workspaces {
                     asked_by: self.who_asked(id),
                     workspace: ending.workspace.parts().address.clone(),
                     premises: ending.premises(),
-                    agreed: ending.consent.end_sessions.clone(),
+                    may_end: ending.may_end(),
                     caller: ending.caller.clone(),
                 };
                 vec![self.wait(id, Step::Vacating(marked), output)]
@@ -1669,7 +1687,7 @@ impl Workspaces {
         // Much may have happened there since an end was cut off, and what cannot be read now may be somebody's.
         let is_known =
             not_read.is_empty() && known.iter().all(|at| is_still_of(&ending.workspace, at));
-        if ending.tried == Tried::Again && !is_known {
+        if ending.tried != Tried::AsAsked && !is_known {
             ending.consent.lose_work.clear();
         }
         let looked = Looked {
@@ -1881,6 +1899,11 @@ impl Workspaces {
                 to_give_up: Box::new(gives_up),
                 unfinished: None,
             }
+        } else if ending.tried == Tried::AfterGit && !occupants.is_empty() {
+            EndWorkspaceError::Occupied {
+                workspace: workspace.clone(),
+                error: VacateError::came_since(&occupants.into_keys().collect()),
+            }
         } else if let Some(path) = found_again {
             EndWorkspaceError::FoundAgain {
                 workspace: workspace.clone(),
@@ -1892,6 +1915,11 @@ impl Workspaces {
             return self.mark(id, ending, gives_up, now);
         };
         self.give_up(id, &workspace, error)
+    }
+
+    /// Keeps how the last try of `workspace` went.
+    fn tried_last(&mut self, workspace: &WorkspaceAddress, last: LastTry) {
+        self.last_tries.insert(workspace.clone(), last);
     }
 
     /// The answer that `workspace` did not end. That its work may be lost was said for this once: when it is kept, it is
@@ -1982,7 +2010,7 @@ impl Workspaces {
         let if_work_is_lost = ending.if_work_is_lost();
         ending.workspace.end(ending.how, if_work_is_lost, now);
         let workspace = ending.workspace.clone();
-        self.begun.insert(workspace.parts().address.clone());
+        self.tried_last(&workspace.parts().address, LastTry::Begun);
         let marked = Marked {
             ending,
             before,
@@ -2072,6 +2100,9 @@ impl Workspaces {
             if let RemoveWorktreeError::NothingFound { path, reason } = error {
                 not_found.push(Unknown { path, reason });
                 continue;
+            }
+            if matches!(error, RemoveWorktreeError::GitAtWork { .. }) {
+                self.tried_last(&workspace, LastTry::MetGit);
             }
             let stays = |path: &&PathBuf| *path != error.path();
             let error = EndWorkspaceError::WorktreeLeft {
@@ -2501,6 +2532,16 @@ fn not_ready_to_end(project: &ProjectName, not_ready: NotReady) -> EndWorkspaceE
 }
 
 impl Ending {
+    /// What may end with the workspace.
+    fn may_end(&self) -> MayEnd {
+        match self.tried {
+            Tried::AsAsked | Tried::Again => MayEnd::UnlessItWorks {
+                agreed: self.consent.end_sessions.clone(),
+            },
+            Tried::AfterGit => MayEnd::NothingNew,
+        }
+    }
+
     /// Where what runs in the workspace is looked for, and ended.
     fn premises(&self) -> Premises {
         Premises {

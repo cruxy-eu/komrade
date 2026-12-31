@@ -3603,7 +3603,9 @@ pub(crate) mod tests {
                 &komrade_kernel::AskedBy::Me,
                 &"widgets/by-hand".parse().unwrap(),
                 &Premises::default(),
-                &BTreeSet::new(),
+                &komrade_workspaces::MayEnd::UnlessItWorks {
+                    agreed: BTreeSet::new(),
+                },
                 None,
             )
             .await;

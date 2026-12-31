@@ -923,7 +923,7 @@ fn forget_gone(path: &Path, within: &Path) -> Result<(), RemoveWorktreeError> {
         .was_being_made()
         .then(|| AtWork::alone(&clone))
         .transpose()
-        .map_err(|error| not_removed(path, error))?;
+        .map_err(|error| not_free(path, error))?;
     remove_empty(path)?;
     gone.clear(&clone).map_err(|error| not_removed(path, error))
 }
@@ -1016,7 +1016,7 @@ fn remove(
         .is_some_and(|it| it.begun() == Begun::Making)
         .then(|| AtWork::alone(&clone))
         .transpose()
-        .map_err(|error| not_removed(path, error))?;
+        .map_err(|error| not_free(path, error))?;
     if if_work_is_lost == IfWorkIsLost::Refuse {
         is_none_lost(path, work_to_lose(path), merged_at)?;
     }
@@ -1117,6 +1117,14 @@ fn not_held(worktree: &WorktreeToMake, error: std::io::Error) -> MakeWorktreeErr
             path: worktree.path.clone(),
         },
         _ => not_made(worktree, error),
+    }
+}
+
+/// That the worktree at `path` was not removed, because its clone could not be held.
+fn not_free(path: &Path, error: std::io::Error) -> RemoveWorktreeError {
+    match error.kind() {
+        ErrorKind::ResourceBusy => RemoveWorktreeError::GitAtWork { path: path.into() },
+        _ => not_removed(path, error),
     }
 }
 

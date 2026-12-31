@@ -4960,8 +4960,8 @@ fn an_earlier_end_that_a_no_does_not_call_off_is_said_in_the_question_and_after_
             unfinished: Some(unfinished),
         };
         let goes_on = format!(
-            "It began to be {done} before, and that is not finished. The next start of the daemon goes on with it, \
-             also when you keep it now, unless work would be lost or an agent works."
+            "It began to be {done} before, and that is not finished. The daemon goes on with it by itself, at \
+             the latest at its next start, also when you keep it now, unless work would be lost or an agent works."
         );
         let mut inbox = holding_links_with_a_session();
         ask_to(&mut inbox, WorkspaceEnd::Remove);

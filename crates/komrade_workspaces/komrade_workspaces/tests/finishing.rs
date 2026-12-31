@@ -10,12 +10,12 @@ use komrade_kernel::{
 use komrade_workspaces::{
     AgentIs, Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End,
     EndWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HubProject, IfOneFails, IfWorkIsLost,
-    Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MergedAt, Nested, Occupant, Output,
-    Placement, Premises, ProjectUnavailable, ReadWorktreeError, RemoveWorktreeError, Request,
-    RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown,
-    VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, WorkspaceTitle, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
-    WorktreeToRemove, WorktreesNotMade,
+    Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MayEnd, MergedAt, Nested, Occupant,
+    Output, Placement, Premises, ProjectUnavailable, ReadOccupantsError, ReadWorktreeError,
+    RemoveWorktreeError, Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp,
+    Unfinished, Unknown, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, WorkspaceTitle, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -310,7 +310,9 @@ fn vacates(premises: Premises) -> Output {
         id: ID,
         workspace: at("kp/fix-links"),
         premises,
-        agreed: BTreeSet::new(),
+        may_end: MayEnd::UnlessItWorks {
+            agreed: BTreeSet::new(),
+        },
         caller: None,
         asked_by: AskedBy::Me,
     }
@@ -2040,6 +2042,161 @@ fn what_git_was_still_at_work_on_is_finished_when_the_next_search_is_due() {
     );
     hears(&mut hub, Input::SearchDue);
     assert_eq!(unfinished(&hub), Vec::<String>::new(), "it is being tried");
+}
+
+/// Has `kp/fix-links` removed, whose worktree is not removed because of `error`.
+fn end_that_fails(hub: &mut Workspaces, error: RemoveWorktreeError) {
+    let request = Request::End {
+        workspace: at("kp/fix-links"),
+        how: End::Remove,
+        consent: Consent::default(),
+        caller: None,
+    };
+    hears(
+        hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
+    work_read(hub, vec![work_at_links("fix/links", 0)]);
+    marked_and_vacated(hub);
+    let failed = vec![error];
+    let answered = hears(
+        hub,
+        Input::WorktreesRemoved {
+            id: ID,
+            failed,
+            left: None,
+        },
+    );
+    assert!(
+        matches!(
+            answered.as_slice(),
+            [Output::Answer {
+                answer: Answer::Ended(Err(EndWorkspaceError::WorktreeLeft { .. })),
+                ..
+            }]
+        ),
+        "{answered:?}"
+    );
+}
+
+#[test]
+fn an_end_that_met_a_git_at_work_goes_on_when_the_next_search_is_due_and_loses_no_work() {
+    let path: PathBuf = LINKS.into();
+    let mut hub = hub_that_did_not_finish(MakeWorktreeError::GitAtWork { path: path.clone() });
+    end_that_fails(&mut hub, RemoveWorktreeError::GitAtWork { path });
+    assert_eq!(unfinished(&hub), Vec::<String>::new());
+
+    hears(&mut hub, Input::SearchDue);
+
+    assert_eq!(unfinished(&hub), ["kp/fix-links"]);
+    finish(&mut hub, "kp/fix-links");
+    let refused = work_read(&mut hub, vec![work_at_links("fix/links", 1)]);
+    let needed = refused_for(vec![work_at_links("fix/links", 1)]);
+    assert_eq!(refused, while_unfinished(needed));
+    hears(&mut hub, Input::SearchDue);
+    assert_eq!(unfinished(&hub), Vec::<String>::new(), "I am to agree");
+}
+
+/// `kp/fix-links` as its end is tried again by a search, up to the question what runs there.
+fn end_that_a_search_goes_on_with() -> Workspaces {
+    let path: PathBuf = LINKS.into();
+    let mut hub = hub(
+        &[links(&[PLATFORM], None)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+    end_that_fails(&mut hub, RemoveWorktreeError::GitAtWork { path });
+    hears(&mut hub, Input::SearchDue);
+    assert_eq!(unfinished(&hub), ["kp/fix-links"]);
+    finish(&mut hub, "kp/fix-links");
+    let work = vec![Ok(work_at_links("fix/links", 0))];
+    let asks = hub.handle(Input::WorkRead { id: ID, work }, now());
+    assert!(
+        matches!(asks.as_slice(), [Output::ReadOccupantsOf { .. }]),
+        "{asks:?}"
+    );
+    hub
+}
+
+#[test]
+fn a_session_that_i_opened_since_stops_an_end_that_a_search_goes_on_with() {
+    let shell = Occupant {
+        id: "shell".into(),
+        name: "zsh".into(),
+    };
+    let not_known = ReadOccupantsError {
+        reason: "tmux did not answer".into(),
+    };
+    for occupants in [
+        Ok([(shell.clone(), AgentIs::NotWorking)].into()),
+        Ok([(shell, AgentIs::NotKnown)].into()),
+        Err(not_known),
+    ] {
+        let mut hub = end_that_a_search_goes_on_with();
+
+        let stopped = hears(&mut hub, Input::OccupantsOfRead { id: ID, occupants });
+
+        assert!(
+            matches!(
+                stopped.as_slice(),
+                [Output::Answer {
+                    answer: Answer::Ended(Err(EndWorkspaceError::Occupied { .. }
+                        | EndWorkspaceError::OccupantsNotRead { .. })),
+                    ..
+                }]
+            ),
+            "{stopped:?}"
+        );
+        hears(&mut hub, Input::SearchDue);
+        assert_eq!(unfinished(&hub), Vec::<String>::new(), "I am to say");
+    }
+}
+
+#[test]
+fn a_session_that_opens_as_a_search_goes_on_with_an_end_stops_it_too() {
+    let mut hub = end_that_a_search_goes_on_with();
+    let occupants = Ok(BTreeMap::new());
+    hears(&mut hub, Input::OccupantsOfRead { id: ID, occupants });
+
+    let vacating = saved(&mut hub);
+
+    assert!(
+        matches!(
+            vacating.as_slice(),
+            [Output::Vacate {
+                may_end: MayEnd::NothingNew,
+                ..
+            }]
+        ),
+        "{vacating:?}"
+    );
+    let shell = Occupant {
+        id: "shell".into(),
+        name: "zsh".into(),
+    };
+    let came = VacateError::came_since(&[shell].into());
+    let stopped = vacated(&mut hub, Err(came.clone()));
+    let workspace = at("kp/fix-links");
+    let error = EndWorkspaceError::Occupied {
+        workspace,
+        error: came,
+    };
+    assert_eq!(stopped, [answer(Answer::Ended(Err(error)))]);
+}
+
+#[test]
+fn an_end_that_failed_for_another_reason_is_not_tried_again_by_a_search() {
+    let path: PathBuf = LINKS.into();
+    let mut hub = hub_that_did_not_finish(MakeWorktreeError::GitAtWork { path: path.clone() });
+    let reason = "it is locked".into();
+    end_that_fails(&mut hub, RemoveWorktreeError::NotRemoved { path, reason });
+
+    hears(&mut hub, Input::SearchDue);
+
+    assert_eq!(unfinished(&hub), Vec::<String>::new());
 }
 
 #[test]

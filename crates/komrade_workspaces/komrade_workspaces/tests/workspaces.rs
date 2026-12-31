@@ -8,7 +8,7 @@ use komrade_kernel::{Address, AskedBy, MachineName, ProjectName, WorkspaceAddres
 use komrade_workspaces::{
     AdoptError, AgentIs, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError,
     FoundCheckouts, FoundWorktree, HubProject, IfWorkIsLost, Input, KeptWorkspaces, Layout,
-    LeftInError, Occupant, Output, Placed, Placement, Premises, ProjectUnavailable,
+    LeftInError, MayEnd, Occupant, Output, Placed, Placement, Premises, ProjectUnavailable,
     ReadOccupantsError, RemoveWorktreeError, RenameWorkspaceError, Request, RequestId, ToGiveUp,
     Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
     WorkspaceStoreError, WorkspaceTitle, WorkspaceTitleError, Workspaces, WorkspacesEvent,
@@ -812,7 +812,9 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
                 id: END,
                 workspace: at("kp/0.19/authz"),
                 premises: premises_of_authz(),
-                agreed: BTreeSet::new(),
+                may_end: MayEnd::UnlessItWorks {
+                    agreed: BTreeSet::new()
+                },
                 caller: None,
                 asked_by: AskedBy::Me,
             }],
@@ -1026,7 +1028,7 @@ fn whoever_vacates_a_workspace_is_told_which_sessions_i_agreed_to_and_where_they
             id: END,
             workspace: at("kp/0.19/authz"),
             premises: premises_of_authz(),
-            agreed,
+            may_end: MayEnd::UnlessItWorks { agreed },
             caller: None,
             asked_by: AskedBy::Me,
         }]
