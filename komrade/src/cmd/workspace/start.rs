@@ -570,6 +570,10 @@ fn refusal(refused: &StartWorkspaceError) -> String {
         StartWorkspaceError::NotFinished { workspace, .. } => {
             format!("{refused}. `komrade workspace rm {workspace}` removes what is there.")
         }
+        StartWorkspaceError::InCheckout { .. } => format!(
+            "{refused}. The directory of a project is one around its clones, and `komrade project set <name> --dir <path>` \
+             changes it."
+        ),
         other => other.to_string(),
     }
 }
@@ -1165,6 +1169,17 @@ mod tests {
         assert_eq!(folders("/git/kp/0.19/api/src/cmd").unwrap(), "0.19");
         let said = folders("/git/other").unwrap_err().to_string();
         assert!(said.ends_with("Name one before the prompt: kp."), "{said}");
+    }
+
+    #[test]
+    fn a_project_that_is_a_clone_itself_is_told_which_directory_it_wants() {
+        let path = "/git/gadgets".into();
+        let said = refusal(&StartWorkspaceError::InCheckout { path });
+        assert!(said.contains("in the checkout `/git/gadgets`"), "{said}");
+        assert!(
+            said.contains("`komrade project set <name> --dir <path>`"),
+            "{said}"
+        );
     }
 
     #[test]
