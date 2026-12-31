@@ -357,13 +357,31 @@ pub fn output_in_git_directory(path: &Path, args: &[&str]) -> Result<Vec<u8>, Gi
     output_in(path, &[ITSELF, args].concat())
 }
 
+/// The commit of each stash in the repository that git finds at `path` with `options`, one in a line. Its ref names the
+/// newest alone, and the others are in the log of that.
+fn stashes_in(path: &Path, options: &[&str]) -> Result<String, GitError> {
+    let asked = ["for-each-ref", "refs/stash"];
+    if output_in(path, &[options, &asked].concat())?.is_empty() {
+        return Ok(String::new());
+    }
+    let logged = ["rev-list", "--walk-reflogs", "refs/stash", "--"];
+    let logged = output_in(path, &[options, &logged].concat())?;
+    Ok(String::from_utf8_lossy(&logged).into_owned())
+}
+
 /// The commits that are on no remote in the repository that git finds at `path` with `options`.
 fn unpushed_in(path: &Path, options: &[&str]) -> Result<UnpushedCommits, GitError> {
+    let stashes = stashes_in(path, options)?;
+    let stashes: Vec<&str> = stashes.lines().collect();
     let count = |held: &[&str]| -> Result<usize, GitError> {
-        let commits = output_in(
-            path,
-            &[options, &["rev-list"], held, &["--not", "--remotes"]].concat(),
-        )?;
+        let of_all = [
+            options,
+            &["rev-list"],
+            held,
+            &stashes,
+            &["--not", "--remotes"],
+        ];
+        let commits = output_in(path, &of_all.concat())?;
         Ok(commits.iter().filter(|byte| **byte == b'\n').count())
     };
     let all = count(&["--all"])?;

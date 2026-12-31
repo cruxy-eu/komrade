@@ -3185,3 +3185,26 @@ async fn what_a_sparse_checkout_leaves_out_is_no_work() {
     assert_eq!(removed, Ok(()));
     assert!(!path.exists());
 }
+
+#[tokio::test]
+async fn every_stash_of_a_clone_is_work_and_not_the_newest_alone() {
+    let machine = Machine::new();
+    commit_files(&machine.origin, &["notes"]);
+    let main = machine.at("main");
+    git(&main, &["pull", "--quiet"]);
+    let mut counted = Vec::new();
+    for text in ["one", "two", "three"] {
+        fs::write(main.join("notes"), text).expect("written");
+        git(&main, &["stash", "--quiet"]);
+
+        let read = read_clone(&machine).await.expect("read");
+
+        counted.push(read.work.unpushed);
+    }
+
+    // Two may share the commit of what was staged, when that was the same in the same second.
+    assert!(
+        counted.is_sorted_by(|before, after| before < after),
+        "{counted:?}"
+    );
+}
