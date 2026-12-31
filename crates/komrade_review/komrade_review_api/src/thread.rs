@@ -11,7 +11,7 @@ use crate::Timestamp;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum Threads {
-    /// It is read where it is kept once somebody looks at the files of the change.
+    /// It is read where it is kept once somebody follows the change.
     #[default]
     Loading,
     Ready {

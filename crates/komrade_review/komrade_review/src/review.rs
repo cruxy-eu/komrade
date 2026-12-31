@@ -1657,6 +1657,8 @@ impl Review {
         let ready = self.files.iter().filter(|(_, held)| held.ready().is_some());
         let mut with_drafts: BTreeSet<ChangeId> = self.drafts.changes().cloned().collect();
         with_drafts.extend(ready.map(|((change, _), _)| change.clone()));
+        // One whose diff is too large never has files, and what I wrote on it is shown and sent all the same.
+        with_drafts.extend(self.followed());
         for change in with_drafts {
             let about = about(
                 &self.config,

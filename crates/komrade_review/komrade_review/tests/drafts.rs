@@ -715,6 +715,7 @@ fn once_the_diff_is_too_large_what_i_wrote_goes_with_the_code_that_it_was_writte
     let keep = desk.add(line(4), StampKind::Keep).comment.id;
     desk.grows_too_large(NEXT_HEAD);
     desk.review = Review::new(Scene::config());
+    desk.told.clear();
     desk.delivered(NEXT_HEAD);
     desk.follow(1);
     desk.grows_too_large(NEXT_HEAD);

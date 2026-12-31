@@ -46,7 +46,7 @@ pub struct VerdictNow {
 /// What I wrote on the code of a change.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ChangeThreads {
-    /// It is read where it is kept once review holds the files of the change.
+    /// It is read where it is kept once somebody follows the change.
     #[default]
     Loading,
     /// By the number of each.
