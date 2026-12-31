@@ -128,7 +128,7 @@ impl QuestionsServer {
         run: RunId,
     ) -> Result<(Self, QuestionsEvents), LoadQuestionsError> {
         let (askers, stores) = (Arc::new(askers), Arc::new(stores));
-        let kept = store::load(Arc::clone(&stores), config.over_known).await?;
+        let kept = store::load(&*stores, config.over_known).await?;
         let (emitted, events) = mpsc::unbounded_channel();
         let (to_keep, waiting) = mpsc::unbounded_channel();
         let shared = Arc::new_cyclic(|myself| Shared {

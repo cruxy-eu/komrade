@@ -576,7 +576,8 @@ async fn serve(
                         repository: change.repository.clone(),
                         branch: change.branch.clone(),
                         head,
-                        moves: MarkMoves::Anywhere,
+                        // Another window may have read more since.
+                        moves: MarkMoves::Forward,
                     };
                     match review.mark_read(mark).await {
                         Ok(Ok(_)) => {}
@@ -1217,6 +1218,12 @@ struct Looked {
     unread: UnreadCounts,
 }
 
+/// `said`, by a stream that is followed with `unread`.
+fn with(unread: UnreadCounts, said: Input) -> Input {
+    let said = Box::new(said);
+    Input::With { unread, said }
+}
+
 /// The head that counts, as the query of a stream names it.
 fn unread(counts: UnreadCounts) -> Unread {
     match counts {
@@ -1240,7 +1247,7 @@ async fn follow_change(
     } = looked;
     let say = |input: Input| {
         // A window that is gone needs no input.
-        let _ = arrived.unbounded_send(Arrived::now(input));
+        let _ = arrived.unbounded_send(Arrived::now(with(counts, input)));
     };
     let refused = |error: &SubjectStreamError| Input::ChangeRefused {
         change: change.clone(),
@@ -1671,7 +1678,7 @@ async fn follow(
 ) {
     let say = |input: Input| {
         // A window that is gone needs no input.
-        let _ = arrived.unbounded_send(Arrived::now(input));
+        let _ = arrived.unbounded_send(Arrived::now(with(counts, input)));
     };
     let waits = configuration.waits();
     let opened = (|| open(&review, counts))

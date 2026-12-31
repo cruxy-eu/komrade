@@ -1928,6 +1928,7 @@ mod changes {
                 }),
                 suggestion: None,
             },
+            saw: wire::OnThePlace::Nothing,
         }
     }
 
@@ -2001,7 +2002,7 @@ mod changes {
             repository: repository.clone(),
             branch: branch.clone(),
             comment: thread.comment.number,
-            saw: None,
+            saw: add_comment(wire::StampKind::Bad).says,
         };
         assert_eq!(
             client.delete_comment(delete).await.unwrap(),
@@ -2069,6 +2070,7 @@ mod changes {
             repository,
             branch,
             thread: thread.id,
+            saw: wire::OnThePlace::Nothing,
         };
         let again = client.reopen_thread(reopen).await.unwrap().unwrap().thread;
         assert_eq!(again.again, Some(number));
@@ -2208,7 +2210,7 @@ mod changes {
             repository: widgets(),
             branch: BRANCH.into(),
             comment: thread.comment.number,
-            saw: None,
+            saw: add_comment(wire::StampKind::Bad).says,
         };
         let mut gone = served.client.delete_comment(delete).await.unwrap().unwrap();
         gone.comment.stamp.as_mut().unwrap().sentence = "x".repeat(10_000);
@@ -2237,6 +2239,10 @@ mod changes {
             }),
             ..wire::Says::default()
         };
+        words.saw = wire::OnThePlace::Comment {
+            comment: stamped.comment.number,
+            says: add_comment(wire::StampKind::Bad).says,
+        };
         let written = client.add_comment(words).await.unwrap().unwrap().thread;
         assert_eq!(written.comment.number, stamped.comment.number);
 
@@ -2244,19 +2250,22 @@ mod changes {
             repository: widgets(),
             branch: BRANCH.into(),
             comment: stamped.comment.number,
-            saw: Some(wire::Says {
+            saw: wire::Says {
                 stamp: Some(wire::StampKind::Bad),
                 ..wire::Says::default()
-            }),
+            },
         };
         let comment = stamped.comment.number;
         assert_eq!(
             client.delete_comment(undo.clone()).await.unwrap(),
             Err(wire::DraftError::SaysAnother { comment })
         );
-        // An older client names nothing.
-        let older = wire::DeleteComment { saw: None, ..undo };
-        assert_eq!(client.delete_comment(older).await.unwrap(), Ok(written));
+        let saw = wire::Says {
+            words: written.comment.words.clone(),
+            ..undo.saw.clone()
+        };
+        let seen = wire::DeleteComment { saw, ..undo };
+        assert_eq!(client.delete_comment(seen).await.unwrap(), Ok(written));
         served.server.stop().await;
     }
 

@@ -1,12 +1,14 @@
 //! Taking back what I wrote on the code, and setting it again.
 
+use komrade_control_api::{Change, Revision, StreamMessage};
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeInput, Mailed, NotWritten, Since, Write, Wrote,
+    ChangeCommand, ChangeEvent, ChangeInput, ListAt, ListCommand, Mailed, NotWritten, Since, Write,
+    Wrote,
 };
 use komrade_hq_shell::{ChangeRef, Toast, ToastButton, Undo};
 use komrade_review_api::{
-    AddComment, ChangeComment, DraftError, Given, Place, Says, StampKind, Stands, Timestamp, Words,
-    WrittenText,
+    AddComment, ChangeComment, ContentChange, DraftError, Given, NamedThread, OnThePlace, Place,
+    ResolveThread, Says, StampKind, Stands, Threads, Timestamp, Words, WrittenText,
 };
 
 use super::list::taken;
@@ -169,7 +171,7 @@ fn another_window(hq: &mut Desktop, comment: Option<u32>, says: Says) {
             branch,
             comment,
             says,
-            saw: None,
+            saw: seen(hq, comment),
         }),
         None => Write::Add(AddComment {
             repository,
@@ -181,11 +183,38 @@ fn another_window(hq: &mut Desktop, comment: Option<u32>, says: Says) {
                 new: None,
             },
             says,
+            saw: OnThePlace::Nothing,
         }),
     };
     hq.desk.write(write, Timestamp::UNIX_EPOCH).unwrap();
+}
+
+/// The stream tells this window of it.
+fn hears(hq: &mut Desktop) {
     let threads = hq.desk.threads_on(&change_of());
     hq.arrives(threads);
+}
+
+/// What `comment` says, as the other window sees it.
+fn seen(hq: &mut Desktop, comment: u32) -> Says {
+    let StreamMessage::Change(said) = hq.desk.threads_on(&change_of()) else {
+        panic!("a change of the threads");
+    };
+    let ContentChange::ThreadsChanged {
+        threads: Threads::Ready { threads },
+    } = said.change
+    else {
+        panic!("the threads");
+    };
+    let mut threads = threads.into_iter().map(|it| it.thread.comment);
+    let comment = threads
+        .find(|it| it.number == comment)
+        .expect("it is there");
+    Says {
+        stamp: comment.stamp.map(|stamp| stamp.kind),
+        words: comment.words,
+        suggestion: comment.suggestion,
+    }
 }
 
 fn with_words(stamp: Option<StampKind>, text: &str) -> Says {
@@ -223,6 +252,7 @@ fn an_undo_leaves_the_words_that_another_window_wrote_on_my_stamp() {
         let number = stamps(&hq)[0].0;
         let says = with_words(Some(StampKind::PutBack), "Theirs");
         another_window(&mut hq, Some(number), says);
+        hears(&mut hq);
         let theirs = stamps(&hq);
         assert_eq!(theirs[0].2.as_deref(), Some("Theirs"));
 
@@ -241,6 +271,7 @@ fn a_redo_leaves_the_words_that_another_window_wrote_on_the_place() {
     undo(&mut hq);
     assert_eq!(stamps(&hq), []);
     another_window(&mut hq, None, with_words(None, "Theirs"));
+    hears(&mut hq);
     let theirs = stamps(&hq);
     assert_eq!(theirs.len(), 1);
 
@@ -258,6 +289,7 @@ fn the_words_that_i_wrote_last_can_be_copied_when_another_window_wrote_over_them
         let number = stamps(hq)[0].0;
         let says = with_words(Some(StampKind::PutBack), "Theirs");
         another_window(hq, Some(number), says);
+        hears(hq);
     };
     let copied = |events: &[ChangeEvent]| {
         let button = said(events).and_then(|toast| toast.button.as_ref());
@@ -280,6 +312,113 @@ fn the_words_that_i_wrote_last_can_be_copied_when_another_window_wrote_over_them
     assert_eq!(stamps(&hq)[0].2.as_deref(), Some(MY_WORDS));
     written_over(&mut hq);
     assert_eq!(copied(&redo(&mut hq)), LAST);
+}
+
+/// I set a stamp, and another window writes on it. This one does not hear it yet.
+fn with_words_that_i_did_not_hear_of() -> (Desktop, Stamps) {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(2, 0));
+    hq.key("d");
+    another_window(
+        &mut hq,
+        Some(1),
+        with_words(Some(StampKind::PutBack), "Theirs"),
+    );
+    let theirs = vec![(1, Some(StampKind::PutBack), Some("Theirs".to_owned()))];
+    (hq, theirs)
+}
+
+/// What the toast of `events` says under its title.
+fn reason(events: &[ChangeEvent]) -> &str {
+    &said(events).expect("I am told").reason
+}
+
+#[test]
+fn a_key_on_a_stamp_leaves_the_words_that_i_did_not_see_there() {
+    // It takes the stamp off, and it puts another one in its place.
+    for key in ["u", "w"] {
+        let (mut hq, theirs) = with_words_that_i_did_not_hear_of();
+        let events = hq.key(key);
+        assert_eq!(reason(&events), NOT_MINE, "{key}");
+        hears(&mut hq);
+        assert_eq!(stamps(&hq), theirs, "{key}");
+    }
+}
+
+#[test]
+fn open_again_takes_the_place_of_what_i_saw_there_and_leaves_what_i_did_not() {
+    for i_heard in [true, false] {
+        let mut hq = Desktop::in_one_column();
+        hq.clicks(unified(2, 0));
+        hq.key("d");
+        let ChangeRef { repository, branch } = change_of();
+        let resolve = Write::Resolve(ResolveThread {
+            repository,
+            branch,
+            named: NamedThread::Thread(1),
+        });
+        hq.desk.write(resolve, Timestamp::UNIX_EPOCH).unwrap();
+        hears(&mut hq);
+        another_window(&mut hq, None, with_words(None, "Theirs"));
+        if i_heard {
+            hears(&mut hq);
+        }
+        hq.run(ChangeCommand::InTheList(ListCommand::Toggle));
+
+        let (change, thread) = (change_of(), 1);
+        let at = ListAt::Thread { change, thread };
+        let events = hq.run(ChangeCommand::InTheList(ListCommand::AskAgain(at)));
+        let events = hq.answered(events);
+        hears(&mut hq);
+        if i_heard {
+            assert_eq!(said(&events), None);
+            assert_eq!(stamps(&hq), [(3, Some(StampKind::PutBack), None)]);
+            undo(&mut hq);
+        } else {
+            assert_eq!(reason(&events), NOT_MINE);
+            assert_eq!(said(&events).unwrap().title, "It was not asked again");
+        }
+        assert_eq!(stamps(&hq), [(2, None, Some("Theirs".to_owned()))]);
+    }
+}
+
+#[test]
+fn the_words_of_a_field_leave_the_ones_that_came_there_since_i_opened_it() {
+    // I write others, and I take mine away.
+    for mine in ["Mine", ""] {
+        let mut hq = with_my_words();
+        let (number, ..) = stamps(&hq)[0];
+        hq.key("c");
+        let says = with_words(Some(StampKind::PutBack), "Theirs");
+        another_window(&mut hq, Some(number), says);
+        hears(&mut hq);
+        let theirs = stamps(&hq);
+        hq.types(mine);
+
+        let events = hq.key("enter");
+        assert_eq!(stamps(&hq), theirs);
+        assert_eq!(reason(&events), NOT_MINE);
+        let toast = said(&events).unwrap();
+        assert_eq!(toast.title, "My words were not kept");
+        let copies = toast.button.as_ref().map(super::copies);
+        assert_eq!(copies, Some(mine).filter(|it| !it.is_empty()));
+    }
+}
+
+#[test]
+fn the_first_words_on_a_place_leave_the_ones_that_came_there_since_i_opened_the_field() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(2, 0));
+    hq.key("c");
+    another_window(&mut hq, None, with_words(None, "Theirs"));
+    hears(&mut hq);
+    let theirs = stamps(&hq);
+    hq.types("Mine");
+
+    let events = hq.key("enter");
+    assert_eq!(stamps(&hq), theirs);
+    let copies = said(&events).and_then(|it| it.button.as_ref());
+    assert_eq!(copies.map(super::copies), Some("Mine"));
 }
 
 fn what_passes() -> [NotWritten; 5] {
@@ -372,6 +511,23 @@ fn an_undo_on_a_change_that_left_and_is_back_while_i_look_at_it_can_be_tried_onc
     let passes = toast.reason.ends_with(". ⌘Z tries it once more.");
     assert!(passes, "{toast:?}");
     assert!(hq.history.can_undo());
+}
+
+#[test]
+fn a_message_from_before_a_change_left_does_not_bring_it_back() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(2, 0));
+    hq.key("d");
+    hq.takes(ChangeInput::Gone(vec![change_of()]));
+    hq.arrives(message(GREETING, &[]));
+    hq.arrives(StreamMessage::Change(Change {
+        revision: Revision::new(1000),
+        change: ContentChange::Left,
+    }));
+    takes_back(&mut hq);
+    let (toast, _) = told(&mut hq, is_not_known());
+    assert!(!toast.reason.contains("tries it once more"), "{toast:?}");
+    assert!(!hq.history.can_undo());
 }
 
 #[test]

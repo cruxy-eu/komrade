@@ -77,19 +77,20 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
                 place: read_place(it.place)?,
                 head,
                 says: read_says(it.says)?,
+                saw: read_on_the_place(it.saw)?,
             };
             (on(it.repository, it.branch)?, add)
         }
         Op::Change(it) => {
             let comment = CommentId(it.comment);
             let says = read_says(it.says)?;
-            let saw = it.saw.map(read_says).transpose()?;
+            let saw = read_says(it.saw)?;
             let change = DraftRequest::ChangeComment { comment, says, saw };
             (on(it.repository, it.branch)?, change)
         }
         Op::Delete(it) => {
             let comment = CommentId(it.comment);
-            let saw = it.saw.map(read_says).transpose()?;
+            let saw = read_says(it.saw)?;
             let delete = DraftRequest::DeleteComment { comment, saw };
             (on(it.repository, it.branch)?, delete)
         }
@@ -114,7 +115,8 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
         }
         Op::Reopen(it) => {
             let thread = ThreadId(it.thread);
-            let again = DraftRequest::AskAgain { thread };
+            let saw = read_on_the_place(it.saw)?;
+            let again = DraftRequest::AskAgain { thread, saw };
             (on(it.repository, it.branch)?, again)
         }
         Op::Take(it) => {

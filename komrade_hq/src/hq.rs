@@ -135,6 +135,12 @@ pub enum Input {
     ChangeRefused { change: ChangeRef, refusal: Refusal },
     /// The stream of `change` ended after it was open.
     ChangeEnded { change: ChangeRef },
+    /// What the stream of the inbox or of a change brought, or how it stands, while it was followed with `unread` as the head
+    /// that counts. It may wait here while I have another one count: then it is about nothing that is followed now.
+    With {
+        unread: UnreadCounts,
+        said: Box<Input>,
+    },
     /// The stream of the files of the worktree at `worktree` brought a message.
     Files {
         worktree: String,
@@ -1363,6 +1369,10 @@ impl Hq {
             Input::Command(Command::Change(command)) => {
                 vec![Routed::Change(ChangeInput::Command(command))]
             }
+            Input::With { unread, said } => match unread == self.shell.unread_counts() {
+                true => self.routed(*said, now),
+                false => Vec::new(),
+            },
             Input::Review(message) => vec![
                 Routed::Shell(ShellInput::Heard(Stream::Inbox)),
                 Routed::Inbox(InboxInput::Review(message)),

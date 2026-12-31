@@ -481,6 +481,42 @@ fn what_cannot_be_adopted_is_refused_and_says_why() {
 }
 
 #[test]
+fn a_worktree_on_the_branch_of_an_archived_workspace_is_adopted() {
+    let archived = changed(workspace("kp/login", "login", "login"), |it| {
+        it.archived_at = Some(now());
+    });
+    let half_archived = changed(workspace("kp/going", "going", "going"), |it| {
+        it.archived_at = Some(now());
+        it.unfinished = Some(Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::Refuse,
+        });
+    });
+    let kept = KeptWorkspaces {
+        workspaces: vec![archived, half_archived],
+        ..KeptWorkspaces::default()
+    };
+    let again = vec![
+        worktree("/git/kp/login-2", "login"),
+        worktree("/git/kp/going-2", "going"),
+    ];
+    let mut hub = hub(kept, again);
+
+    assert_eq!(
+        refused(&mut hub, "/git/kp/going-2", None),
+        AdoptError::BranchTaken {
+            branch: "going".parse().expect("a branch"),
+            workspace: at("kp/going"),
+        },
+        "it may still have it"
+    );
+    let adopted = hub.hears(adopt(2, "/git/kp/login-2", None));
+    assert!(
+        matches!(adopted.as_slice(), [Output::Save { .. }]),
+        "{adopted:?}"
+    );
+}
+
+#[test]
 fn a_worktree_is_of_the_project_with_the_deepest_directory_around_it() {
     let mut hub = hub(
         KeptWorkspaces::default(),
@@ -1458,7 +1494,7 @@ fn a_title_that_says_nothing_or_too_much_is_refused_and_so_is_an_unknown_workspa
         let outputs = hub.hears(rename(address, title));
         renamed(&outputs).clone().expect_err("refused")
     };
-    let no_title = |error| RenameWorkspaceError::NoTitle { error };
+    let no_title = |error| RenameWorkspaceError::InvalidTitle { error };
 
     assert_eq!(
         refused("kp/authz", " \n "),

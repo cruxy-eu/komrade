@@ -40,7 +40,7 @@ use sending::{
     Replying, Sending, Unsent, Writes, begin_send, refused, reply_in, send_new, sent_before, writer,
 };
 use waiting::LookedAt;
-use waking::{Waking, begin_waking, begin_whether_it_is_worth_a_turn, weighed};
+use waking::{Sleeps, Waking, begin_waking, begin_whether_it_is_worth_a_turn, weighed};
 
 /// How much there may be of what. I am held by none of the counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,8 +122,9 @@ pub enum Input {
         session: SessionId,
         wait: WaitToWake,
     },
-    /// Which of the `resting` agents cannot be woken, asked of a daemon that is `up_for` so long. Answered with
-    /// [`Answer::CannotBeWoken`], and as soon as [`WaitsToWake`](Self::WaitsToWake) is.
+    /// Which of the `resting` agents cannot be woken, asked of a daemon that is `up_for` so long, by a clock that stands
+    /// still while the machine sleeps. Answered with [`Answer::CannotBeWoken`], and as soon as
+    /// [`WaitsToWake`](Self::WaitsToWake) is.
     ///
     /// The answer is remembered: [`WalkieTalkieEvent::AgentWentOn`] is told of those in it alone.
     WhoCannotBeWoken {
@@ -259,6 +260,7 @@ pub struct WalkieTalkie {
     heard: BTreeMap<SessionId, DateTime<Utc>>,
     /// The agents that could not be woken when that was asked last, each with since when.
     cannot_be_woken: BTreeMap<SessionId, DateTime<Utc>>,
+    sleeps: Sleeps,
     /// The sessions for whom nothing is unread, each with whose mail it reads.
     nothing_for: BTreeMap<SessionId, BTreeSet<Holder>>,
     looked_at: BTreeMap<SessionId, LookedAt>,
@@ -400,6 +402,7 @@ impl WalkieTalkie {
             waiters: BTreeMap::new(),
             heard: BTreeMap::new(),
             cannot_be_woken: BTreeMap::new(),
+            sleeps: Sleeps::default(),
             nothing_for: BTreeMap::new(),
             looked_at: BTreeMap::new(),
             addresses: AddressesAsOf::default(),

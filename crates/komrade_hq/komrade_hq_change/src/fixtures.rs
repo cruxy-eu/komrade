@@ -700,7 +700,7 @@ impl Desk {
         let no_comment = |comment| NotWritten::Refused(DraftError::NoSuchComment { comment });
         match write {
             Write::Add(add) => {
-                let (changed, went) = added(threads, add, last + 1, at);
+                let (changed, went) = added(threads, add, last + 1, at)?;
                 self.went.extend(went);
                 Ok(Wrote::Changed(Box::new(changed)))
             }
@@ -731,7 +731,7 @@ impl Desk {
                 let thread = there
                     .find(|it| it.comment.number == number)
                     .ok_or_else(|| no_comment(number))?;
-                if change.saw.is_some_and(|saw| saw != undoing::said(thread)) {
+                if change.saw != undoing::said(thread) {
                     return Err(says_another(number));
                 }
                 let before = thread.clone();
@@ -748,8 +748,7 @@ impl Desk {
                 let mut there = threads.iter();
                 let there = there.position(|it| it.thread.comment.number == number);
                 let there = there.ok_or_else(|| no_comment(number))?;
-                let stands = undoing::said(&threads[there].thread);
-                if delete.saw.is_some_and(|saw| saw != stands) {
+                if delete.saw != undoing::said(&threads[there].thread) {
                     return Err(says_another(number));
                 }
                 let gone = threads.remove(there);
@@ -786,11 +785,19 @@ impl Desk {
                 again.thread.comment.at = at;
                 again.thread.stands = Stands::NotSent;
                 let thread = again.thread.clone();
+                let is_there =
+                    |it: &ThreadNow| it.sits == again.sits && it.thread.stands == Stands::NotSent;
+                let there = threads.iter().position(is_there);
+                if let Some(stands) = there.map(|there| &threads[there].thread)
+                    && reopen.saw != undoing::there(stands)
+                {
+                    return Err(says_another(stands.comment.number));
+                }
+                let there = there.map(|there| threads.remove(there));
                 threads.push(again);
-                Ok(Wrote::Changed(Box::new(Changed {
-                    thread,
-                    before: None,
-                })))
+                let before = there.as_ref().map(|it| it.thread.clone());
+                self.went.extend(there);
+                Ok(Wrote::Changed(Box::new(Changed { thread, before })))
             }
             Write::Take(_) | Write::Mail(_) | Write::End(_) => unreachable!("they are done above"),
         }
@@ -874,7 +881,7 @@ fn added(
     add: AddComment,
     number: u32,
     at: Timestamp,
-) -> (Changed, Option<ThreadNow>) {
+) -> Result<(Changed, Option<ThreadNow>), NotWritten> {
     let sits = Sits::At {
         path: add.path.clone(),
         place: add.place.clone(),
@@ -896,6 +903,12 @@ fn added(
     );
     let is_there = |it: &ThreadNow| it.sits == sits && it.thread.stands == Stands::NotSent;
     let there = threads.iter().position(is_there);
+    if let Some(stands) = there.map(|there| &threads[there].thread)
+        && add.saw != undoing::there(stands)
+    {
+        let comment = stands.comment.number;
+        return Err(NotWritten::Refused(DraftError::SaysAnother { comment }));
+    }
     let went = there.map(|there| threads.remove(there));
     let before = went.as_ref().map(|it| it.thread.clone());
     if let Some(before) = &before {
@@ -911,7 +924,7 @@ fn added(
         thread: thread.clone(),
         sits,
     });
-    (Changed { thread, before }, went)
+    Ok((Changed { thread, before }, went))
 }
 
 /// What review says of a change that has no pull request and that nobody says the base of, as the first message of its

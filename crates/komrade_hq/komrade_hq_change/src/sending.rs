@@ -89,7 +89,7 @@ pub(crate) enum Behind {
 
 /// What comes of sending on.
 pub(crate) enum Comes {
-    Asks(Sends, Write),
+    Asks(Sends, Box<Write>),
     GoesOn(Sends, Option<CannotSend>),
     Ends(Option<CannotSend>),
 }
@@ -152,7 +152,7 @@ impl Sends {
                     change: self.change.clone(),
                     sending: sending.clone(),
                 });
-                Comes::Asks(self, mail)
+                Comes::Asks(self, Box::new(mail))
             }
             Next::End { sending, how, .. } => {
                 let end = Write::End(EndSending {
@@ -161,7 +161,7 @@ impl Sends {
                     request: sending.request.clone(),
                     ended: how.clone(),
                 });
-                Comes::Asks(self, end)
+                Comes::Asks(self, Box::new(end))
             }
             Next::Leave => self.leaves(None),
         }
@@ -192,7 +192,7 @@ impl Sends {
             request: *requests,
             to: self.to.clone(),
         });
-        Comes::Asks(self, take)
+        Comes::Asks(self, Box::new(take))
     }
 
     /// Goes to the next change, or ends.
