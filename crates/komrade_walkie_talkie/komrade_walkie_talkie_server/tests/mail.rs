@@ -1143,9 +1143,14 @@ async fn an_agent_that_was_told_and_does_nothing_is_said_to_be_not_woken() {
         conversation: "conversation-1".to_owned(),
         since: chrono::DateTime::UNIX_EPOCH,
     };
-    let not_woken = async || {
+    let seen = async || {
         let seen = soon(served.mail.not_woken(vec![resting.clone()]));
-        seen.await.unwrap().len()
+        seen.await.unwrap()
+    };
+    let not_woken = async || {
+        let seen = seen().await;
+        assert!(seen.not_known.is_empty(), "{seen:?}");
+        seen.all.len()
     };
     let waits = served.wakes(1, 1);
     assert_eq!(not_woken().await, 0, "nothing waits for it");
@@ -1153,6 +1158,11 @@ async fn an_agent_that_was_told_and_does_nothing_is_said_to_be_not_woken() {
     soon(waits).await.unwrap().unwrap();
 
     assert_eq!(not_woken().await, 1);
+    served.store.fail_mailboxes();
+    let not_read = seen().await;
+    served.store.read_mailboxes();
+    assert_eq!(not_read.all, []);
+    assert_eq!(not_read.not_known, BTreeSet::from([MAIN.into()]));
 
     let checked = soon(served.agent(MAIN).check(&check("c"))).await;
     checked.unwrap().unwrap();

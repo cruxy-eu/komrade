@@ -239,7 +239,8 @@ It looks whenever somebody asks for the list: that answer waits for a look that 
 **That nobody waits is said only when it is known.**
 The list says whether it is known of every agent if it stands still.
 When a session cannot be read, or no look was through in time, there may be more than it names.
-The mail has a shorter time of its own, so that a slow one hides no permission and no login: its rows are missing then, until the next look.
+The mail has a shorter time of its own, so that a slow one hides no permission and no login.
+While it does not say of an agent that rests whether it could be woken, a row that says so stays as it was, and the list says that it is not known of every agent.
 
 ## How I notice
 

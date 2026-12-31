@@ -140,6 +140,15 @@ async fn pause(news: &mut broadcast::Receiver<LookAgain>, who: &Writer, over: In
     }
 }
 
+/// The agents that could not be woken for their mail.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NotWoken {
+    /// Each with since when.
+    pub all: Vec<(Resting, DateTime<Utc>)>,
+    /// The sessions whose mail could not be read.
+    pub not_known: BTreeSet<SessionId>,
+}
+
 /// A session that asks for its own mail, which its token proved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionAsks {
@@ -275,24 +284,28 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         let _ = self.messages.send(Message::AgentChanged(session));
     }
 
-    /// Those of the `resting` agents for which mail waits that is worth a turn, and nobody who would wake them, each with since
-    /// when. One whose mail cannot be read is not among them. None when the mail does not run.
-    pub async fn not_woken(&self, resting: Vec<Resting>) -> Option<Vec<(Resting, DateTime<Utc>)>> {
+    /// Which of the `resting` agents mail waits for that is worth a turn, and nobody who would wake them. None when the
+    /// mail does not run.
+    pub async fn not_woken(&self, resting: Vec<Resting>) -> Option<NotWoken> {
         let (reply, answered) = oneshot::channel();
         let asked = Message::CannotBeWoken { resting, reply };
         self.messages.send(asked).ok()?;
         let Answer::CannotBeWoken(cannot_be) = answered.await.ok()? else {
             return None;
         };
-        let mut not_woken = Vec::new();
+        let mut not_woken = NotWoken::default();
         for (agent, since) in cannot_be {
             let actor = komrade_walkie_talkie::Actor::Session {
                 id: agent.session.clone(),
                 address: Some(agent.address.clone()),
             };
             let answer = self.ask(actor, Request::IsWorthATurn).await?;
-            if matches!(answer, Answer::IsWorthATurn(Ok(true))) {
-                not_woken.push((agent, since));
+            match answer {
+                Answer::IsWorthATurn(Ok(true)) => not_woken.all.push((agent, since)),
+                Answer::IsWorthATurn(Ok(false)) => {}
+                _ => {
+                    not_woken.not_known.insert(agent.session);
+                }
             }
         }
         Some(not_woken)
@@ -763,6 +776,18 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
         }
     }
 
+    fn let_go_of_who_left(&mut self) {
+        let has_left = |waiting: &Waiting| match waiting {
+            Waiting::Reply(reply) => reply.is_closed(),
+            Waiting::Snapshots(_) => false,
+        };
+        let left = self.waiting.iter().filter(|(_, it)| has_left(it));
+        let left: Vec<_> = left.map(|(&ticket, _)| ticket).collect();
+        for ticket in left {
+            self.handle(Input::AskerLeft { ticket });
+        }
+    }
+
     fn tell(&self, again: LookAgain) {
         // Nobody may wait.
         let _ = self.tells.send(again);
@@ -776,18 +801,6 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
             self.look(None);
         }
     }
-    fn let_go_of_who_left(&mut self) {
-        let has_left = |waiting: &Waiting| match waiting {
-            Waiting::Reply(reply) => reply.is_closed(),
-            Waiting::Snapshots(_) => false,
-        };
-        let left = self.waiting.iter().filter(|(_, it)| has_left(it));
-        let left: Vec<_> = left.map(|(&ticket, _)| ticket).collect();
-        for ticket in left {
-            self.handle(Input::AskerLeft { ticket });
-        }
-    }
-
 
     fn ask(
         &mut self,
