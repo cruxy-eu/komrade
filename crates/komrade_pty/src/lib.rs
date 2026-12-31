@@ -1,7 +1,8 @@
 //! A terminal runtime as a contract: [`PtyBackend`] starts sessions and finds them by name, [`Pty`] is the handle of
 //! one, and [`PtyStream`] is one that is attached to as bytes. `komrade_tmux` fills it, and `MockPtyBackend` in tests.
 //!
-//! [`said_by`] is for whoever runs a command that is not to be waited for without end, as `tmux` and `ps`.
+//! [`said_by`] is for whoever runs a command that is not to be waited for without end, as `tmux`, and [`listed_by`] for
+//! one that lists something, as `ps`.
 //!
 //! Every call blocks until the runtime answered. The async `Client` of `komrade_machine` calls it directly, so whoever
 //! awaits that does it on a thread that may block, as the daemon does.
@@ -16,7 +17,7 @@ mod mock;
 pub use mock::{MockPty, MockPtyBackend, MockPtyCall, MockPtyStream};
 
 pub use name::PtyName;
-pub use said::{SaidError, said_by};
+pub use said::{ListedError, SaidError, listed_by, said_by};
 pub use stream::{
     PtySize, PtyStream, ResizeStreamError, SetSizingError, Sizing, StreamEnd, StreamError,
     Streamed, WriteStreamError,

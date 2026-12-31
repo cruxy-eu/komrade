@@ -3,7 +3,7 @@
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::os::fd::OwnedFd;
-use std::process::Child;
+use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -124,6 +124,39 @@ pub fn said_by(mut child: Child, within: Duration) -> Result<(Child, [Vec<u8>; 2
     }
 }
 
+/// Why it is not known what a command lists.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{program}`: {reason}")]
+pub struct ListedError {
+    program: String,
+    reason: String,
+}
+
+/// What `command` lists on its output, once it ended well within `within`.
+///
+/// # Errors
+///
+/// [`ListedError`] also when it listed something and then failed: a part is not taken for the whole.
+pub fn listed_by(command: Command, within: Duration) -> Result<String, ListedError> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    listed(command, within).map_err(|reason| ListedError { program, reason })
+}
+
+fn listed(mut command: Command, within: Duration) -> Result<String, String> {
+    let child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let child = child.map_err(|error| error.to_string())?;
+    let (mut child, [listed, _]) = said_by(child, within).map_err(|error| error.to_string())?;
+    // It ended, so this waits for nothing.
+    let ended = child.wait().map_err(|error| error.to_string())?;
+    if !ended.success() {
+        return Err(ended.to_string());
+    }
+    Ok(String::from_utf8_lossy(&listed).into_owned())
+}
+
 fn said(child: &mut Child, within: Duration) -> Result<[Vec<u8>; 2], SaidError> {
     let gives_up_at = Instant::now() + within;
     let left = || match gives_up_at.saturating_duration_since(Instant::now()) {
@@ -157,8 +190,6 @@ fn said(child: &mut Child, within: Duration) -> Result<[Vec<u8>; 2], SaidError> 
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
-
     use super::*;
 
     #[test]
@@ -182,6 +213,21 @@ mod tests {
             std::thread::sleep(LOOKED_AT_EVERY);
             not_gone.look();
         }
+    }
+
+    #[test]
+    fn a_list_that_does_not_come_in_time_or_whole_is_not_known_also_when_some_of_it_came() {
+        let listed = |script: &str| {
+            let mut sh = Command::new("sh");
+            sh.args(["-c", script]);
+            listed_by(sh, Duration::from_millis(300)).map_err(|error| error.to_string())
+        };
+        let late = "`sh`: it did not end within 0.3 seconds".to_owned();
+        assert_eq!(listed("echo 40 1; exec sleep 3"), Err(late));
+        let failed = "`sh`: exit status: 1".to_owned();
+        assert_eq!(listed("echo 40 1; exit 1"), Err(failed));
+        let nowhere = listed_by(Command::new("/no/such/ps"), Duration::from_secs(1));
+        assert!(nowhere.is_err());
     }
 
     #[test]
