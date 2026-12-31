@@ -676,6 +676,8 @@ pub(crate) struct Dialog {
     asked_proposals: Option<AskedProposals>,
     /// How many times in a row something was asked again.
     asked_again: u32,
+    /// How many times in a row the projects were asked for because the one of the form was still searched.
+    asked_while_searched: u32,
     /// Why the projects are not known.
     pub(crate) no_places: Option<String>,
     /// Why it is not known which branches there are, and so not which one it starts from.
@@ -856,6 +858,7 @@ impl StartState {
             asked_branches: None,
             asked_proposals: None,
             asked_again: 0,
+            asked_while_searched: 0,
             no_places: None,
             no_branches: None,
             form: place.map(|place| Form::at(place, &self.preferences)),
@@ -937,14 +940,16 @@ impl StartState {
         if dialog.stage != Stage::Filling || !is_free || !was_searched {
             return;
         }
+        // Not at once: the answer may still be from before the end of the search, and is then asked for once more.
+        let times = dialog.asked_while_searched.saturating_add(1);
         let question = self.ask();
         if let Some(dialog) = &mut self.dialog {
             dialog.asked_places = Some(question);
+            dialog.asked_while_searched = times;
         }
-        // Not at once: the answer may still be from before the end of the search, and is then asked for once more.
         events.push(StartEvent::PlacesAsked {
             question,
-            after: wait_after(1),
+            after: wait_after(times),
         });
     }
 
@@ -1883,6 +1888,7 @@ impl Dialog {
     fn forget_the_branches(&mut self) {
         self.asked_branches = None;
         self.no_branches = None;
+        self.asked_while_searched = 0;
     }
 
     /// Whether the workspace and the branch that I am at are called exactly what I typed: nothing of them is new to me.

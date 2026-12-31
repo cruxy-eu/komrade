@@ -1388,6 +1388,20 @@ fn while_it_is_searched(folders: &[&str]) -> (StartState, Question, u64) {
     (start, question, after)
 }
 
+#[test]
+fn a_project_that_is_searched_for_long_is_asked_for_ever_later() {
+    let (mut start, mut question, after) = while_it_is_searched(&["0.19"]);
+    let mut waited = vec![after];
+    for _ in 0..7 {
+        let answer = Ok(searched_with(&["0.19"]));
+        let events = start.handle(StartInput::Places { question, answer });
+        let after;
+        (question, after) = asks_the_places_again(&events);
+        waited.push(after);
+    }
+    assert_eq!(waited, [1, 2, 4, 8, 16, 32, 60, 60]);
+}
+
 /// The line of the open list that the keys are at.
 fn line_i_am_at(start: &StartState) -> Option<&str> {
     let menu = form(start).menu.as_ref().expect("a list is open");
