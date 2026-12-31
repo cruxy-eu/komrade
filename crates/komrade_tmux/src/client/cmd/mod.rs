@@ -1,4 +1,4 @@
-use crate::client::Backend;
+use crate::client::{Backend, WaitsFor};
 use crate::prelude::*;
 
 use std::{io::Read, process::Command};
@@ -28,7 +28,7 @@ pub use list_windows::ListWindows;
 mod move_window;
 pub use move_window::MoveWindow;
 mod new_session;
-pub use new_session::NewSession;
+pub use new_session::{NewSession, NewSessionOutput};
 mod new_window;
 pub use new_window::{NewWindow, NewWindowOutput};
 mod refresh_client;
@@ -66,6 +66,7 @@ pub trait Args: Send + Sync {
 
 pub trait Cmd: Args + HasBackend {
     type Output;
+    const WAITS_FOR: WaitsFor = WaitsFor::Tmux;
     fn handle(output: CmdProcess) -> Result<Self::Output, TmuxError>;
 }
 
@@ -141,7 +142,7 @@ pub struct CmdProcess {
 impl<C: Cmd> Execute for C {
     type Output = C::Output;
     fn execute(&self) -> Result<Self::Output, TmuxError> {
-        let output = self.backend().call(self)?;
+        let output = self.backend().call(self, C::WAITS_FOR)?;
         C::handle(output)
     }
 }

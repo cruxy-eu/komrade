@@ -442,7 +442,12 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         self.client()
             .kill_session(&self.target)
             .execute()
-            .map_err(|_| KillError::Failed)?;
+            .map_err(|error| match error {
+                TmuxError::NoAnswer { .. } => KillError::NotKnown {
+                    reason: error.to_string(),
+                },
+                _ => KillError::Failed,
+            })?;
         Ok(())
     }
 

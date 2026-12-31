@@ -29,6 +29,8 @@ pub enum SpawnError {
     Failed(String),
     #[error("failed to spawn a shell in session '{0}'")]
     ShellFailed(PtyName),
+    #[error("whether the session '{name}' started is not known: {reason}")]
+    NotKnown { name: PtyName, reason: String },
 }
 
 #[derive(Error, Debug)]
@@ -63,6 +65,8 @@ pub enum RenameError {
 pub enum KillError {
     #[error("failed to kill process")]
     Failed,
+    #[error("whether it ended is not known: {reason}")]
+    NotKnown { reason: String },
 }
 
 #[derive(Error, Debug)]

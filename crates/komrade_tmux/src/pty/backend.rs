@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use komrade_pty::{AlivePty, AliveWindow, ConnectError, PtyBackend, PtyName, SpawnError};
 
-use crate::client::{Client, Execute, Operations};
+use crate::client::{Client, Execute, NewSessionOutput, Operations};
 use crate::prelude::*;
 use crate::{Context, TmuxContext, TmuxError};
 
@@ -30,6 +30,35 @@ impl<C: Context> TmuxPtyBackend<C> {
 
     pub(super) fn client(&self) -> Client<&C::Backend> {
         Client::with_backend(self.ctx.backend())
+    }
+
+    /// What the start of the session called `name` in `dir` came to. tmux may have carried out one that it did not answer in
+    /// time, so that one is looked for: it did not fail as far as anybody knows.
+    fn came_to(
+        &self,
+        created: Result<NewSessionOutput, TmuxError>,
+        name: &PtyName,
+        dir: &Path,
+        failed: impl FnOnce() -> SpawnError,
+    ) -> exn::Result<TmuxPty<C>, SpawnError> {
+        match created {
+            Err(error @ TmuxError::NoAnswer { .. }) => {
+                let at = TmuxSession::resolved(dir);
+                let is_it = |it: &TmuxSession| it.name == name.as_str() && it.path == at;
+                match self
+                    .sessions()
+                    .ok()
+                    .and_then(|all| all.into_iter().find(is_it))
+                {
+                    Some(found) => Ok(self.started(name, Some(found.id), dir)),
+                    None => bail!(SpawnError::NotKnown {
+                        name: name.clone(),
+                        reason: error.to_string(),
+                    }),
+                }
+            }
+            created => Ok(self.started(name, created.or_raise(failed)?.line, dir)),
+        }
     }
 
     /// The session that was just started for `dir`, by the ID that tmux printed: its name may mean another session to
@@ -95,9 +124,8 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             .session_name(name.as_str())
             .start_directory(&cwd.to_string_lossy())
             .shell_command(cmd)
-            .execute()
-            .or_raise(|| SpawnError::Failed(cmd.to_string()))?;
-        Ok(self.started(name, created.line, cwd))
+            .execute();
+        self.came_to(created, name, cwd, || SpawnError::Failed(cmd.to_string()))
     }
 
     /// No command is passed, so tmux starts its own `default-command` (or
@@ -110,9 +138,8 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             .print("#{session_id}")
             .session_name(name.as_str())
             .start_directory(&cwd.to_string_lossy())
-            .execute()
-            .or_raise(|| SpawnError::ShellFailed(name.clone()))?;
-        Ok(self.started(name, created.line, cwd))
+            .execute();
+        self.came_to(created, name, cwd, || SpawnError::ShellFailed(name.clone()))
     }
 
     /// The name is looked up in the list of the sessions: tmux itself takes a name for an ID, a client or a pattern
@@ -171,6 +198,7 @@ fn listing_failed(error: &TmuxError) -> String {
     match error {
         TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
         TmuxError::NotAvailable => "tmux could not be found".to_owned(),
+        TmuxError::NoAnswer { .. } => error.to_string(),
         other => format!("tmux failed: {}", other.to_string().trim()),
     }
 }
@@ -184,7 +212,7 @@ fn says_no_server(error: &TmuxError) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use komrade_pty::Pty;
+    use komrade_pty::{KillError, Pty};
 
     use super::*;
     use crate::MockContext;
@@ -290,6 +318,52 @@ mod tests {
         assert!(args.windows(2).any(|w| w == ["-s", "fix-login"]));
         assert!(args.windows(2).any(|w| w == ["-c", "/work/fix-login"]));
         assert!(args.contains(&"bash".to_string()));
+    }
+
+    #[test]
+    fn a_start_that_tmux_does_not_answer_in_time_is_looked_for_and_never_said_to_have_failed() {
+        let start = |tmux: MockBackend| {
+            let backend = mock_backend(tmux);
+            let started = backend.spawn_shell(&PtyName::new("fix"), Path::new("/work/fix"));
+            (
+                started.map(drop).map_err(|it| it.to_string()),
+                backend.ctx.backend().all_args(),
+            )
+        };
+        let late = || MockBackend::new().with_no_answer_to(&["new-session"]);
+
+        let (is_there, asked) =
+            start(late().with_stdout("$7\tfix\t0\t/work/fix\t\t10\t0\tzsh\t1\n"));
+        assert_eq!(is_there, Ok(()));
+        let marks = asked.iter().filter(|it| it[0] == "set-option");
+        assert!(
+            marks.clone().all(|it| it.contains(&"$7:".to_owned())),
+            "{asked:?}"
+        );
+        assert_eq!(marks.count(), 2, "it says that komrade started it");
+
+        let elsewhere = late().with_stdout("$7\tfix\t0\t/work/other\t\t10\t0\tzsh\t1\n");
+        let hangs_on = MockBackend::new().with_no_answer_to(&["new-session", "list-windows"]);
+        for tmux in [late(), elsewhere, hangs_on] {
+            let not_known = "whether the session 'fix' started is not known: tmux did not answer within 1 seconds";
+            assert_eq!(start(tmux).0, Err(not_known.to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_tmux_that_does_not_answer_has_no_session_that_is_gone_or_ended() {
+        let commands = &["list-windows", "kill-session"];
+        let backend = mock_backend(MockBackend::new().with_no_answer_to(commands));
+        let name = PtyName::new("fix");
+
+        let connected = backend.connect(&name).map_err(|it| it.to_string());
+        let not_listed =
+            "the PTY sessions could not be listed: tmux did not answer within 1 seconds";
+        assert_eq!(connected.err().as_deref(), Some(not_listed));
+        assert!(backend.alive().is_err());
+
+        let ended = TmuxPty::called(name, Arc::clone(&backend.ctx)).kill();
+        assert!(matches!(*ended.unwrap_err(), KillError::NotKnown { .. }));
     }
 
     #[test]

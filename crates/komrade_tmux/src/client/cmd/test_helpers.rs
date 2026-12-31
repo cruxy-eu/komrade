@@ -13,6 +13,8 @@ pub struct MockBackend {
     popup_exit: Option<u8>,
     /// How many times more the clients cannot be listed.
     failed_lists: Mutex<usize>,
+    /// The commands that tmux does not answer in time.
+    hangs_at: &'static [&'static str],
 }
 
 impl Default for MockBackend {
@@ -24,6 +26,7 @@ impl Default for MockBackend {
             client: None,
             popup_exit: None,
             failed_lists: Mutex::new(0),
+            hangs_at: &[],
         }
     }
 }
@@ -51,6 +54,12 @@ impl MockBackend {
     /// Have tmux exit with `code` after a popup.
     pub fn with_popup_exit(mut self, code: u8) -> Self {
         self.popup_exit = Some(code);
+        self
+    }
+
+    /// Have tmux not answer these `commands` in time.
+    pub fn with_no_answer_to(mut self, commands: &'static [&'static str]) -> Self {
+        self.hangs_at = commands;
         self
     }
 
@@ -92,8 +101,12 @@ impl Backend for MockBackend {
         command
     }
 
-    fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError> {
+    fn call<A: Args>(&self, args: &A, _: WaitsFor) -> Result<CmdProcess, TmuxError> {
         let name = self.capture(args);
+        if self.hangs_at.contains(&name.as_str()) {
+            let within = std::time::Duration::from_secs(1);
+            return Err(TmuxError::NoAnswer { within });
+        }
         if name == "list-clients" {
             let mut failed_lists = self.failed_lists.lock().unwrap();
             if let Some(left) = failed_lists.checked_sub(1) {
