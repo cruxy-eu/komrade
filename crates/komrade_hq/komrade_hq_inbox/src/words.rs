@@ -383,7 +383,7 @@ pub(crate) fn answer(answer: Answer, stage: &Stage, end: WorkspaceEnd, holds: us
 
 /// At how many paths of `holds` something would be lost.
 pub(crate) fn lost(holds: &[Held]) -> usize {
-    holds.iter().filter(|it| it.goes == Goes::Away).count()
+    holds.iter().filter(|it| it.goes == Goes::Lost).count()
 }
 
 /// What the question says over `holds`: how many there are, and how many of them are new.
@@ -451,7 +451,7 @@ pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
         path: path.display().to_string(),
         what,
         merged: None,
-        goes: Goes::Away,
+        goes: Goes::Lost,
         came,
     };
     let of_worktrees = of_worktrees.iter().map(|it| Held {
@@ -491,7 +491,7 @@ pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
         held(&it.path, what)
     });
     let without_git = without_git.iter().map(|path| Held {
-        goes: Goes::Nowhere,
+        goes: Goes::Stays,
         ..held(
             path,
             "Its .git is gone, so Komrade cannot tell what is in the files. They stay where they are, and Komrade \

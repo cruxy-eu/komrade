@@ -142,9 +142,9 @@ pub struct EndingSession {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Goes {
     /// It goes with the workspace.
-    Away,
+    Lost,
     /// It stays where it is, and komrade forgets it.
-    Nowhere,
+    Stays,
 }
 
 /// Something that a workspace holds, for the question whether it ends.

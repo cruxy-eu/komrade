@@ -1319,7 +1319,7 @@ where
             } => self.spawn(async move {
                 let checkouts = context.checkouts();
                 let failed = remove(checkouts, &worktrees, &within).await;
-                let none_stayed = failed.iter().all(|error| !error.stays());
+                let none_stayed = failed.iter().all(RemoveWorktreeError::is_only_forgotten);
                 let left = match directory_above.filter(|_| none_stayed) {
                     Some(directory) => checkouts.remove_if_empty(&directory).await,
                     None => None,
@@ -1643,7 +1643,7 @@ async fn remove(
     let mut failed = Vec::new();
     for worktree in worktrees {
         if let Err(error) = checkouts.remove(worktree, within).await {
-            let stays = error.stays();
+            let stays = !error.is_only_forgotten();
             failed.push(error);
             if stays {
                 break;
