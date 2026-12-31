@@ -57,7 +57,7 @@ Review works that out for the local head and for the pushed head, each by itself
   Every head of the change is unread again.
 - **A head that moves past my mark makes the change unread.**
   That has no event of its own: it is `ChangeMoved`.
-  Unread is worked out when a head moves, when a head is fetched and when a mark is set, and it is kept nowhere.
+  Unread is worked out when a head moves, when a head is fetched, when its commits are counted and when a mark is set, and it is kept nowhere.
 - **A branch with no pull request is unread like any other.**
   Its source states its local head, so it is unread until I read it, and again with each commit of an agent.
 - **The count needs the commits in review's clone.**
@@ -92,7 +92,7 @@ The seen mark is the state up to which I have looked.
 - **A head that review does not hold any more can be marked too**, when its clone has it: undoing sets the mark back to a head from before.
   Review looks for it there first, with no network, and a head that the clone lacks is refused.
 - **What I do last with it stays.**
-  While the clone is asked, whatever else is asked about the seen mark of the change waits, so an answer that comes late never puts an old head in the place of a new one.
+  While the clone is asked, whatever else is asked about the read mark or the seen mark of the change waits, so an answer that comes late never puts an old head in the place of a new one.
 - **Without one, everything is new.**
 
 ### Viewed mark
@@ -542,10 +542,11 @@ Do what each of them says, and change nothing else. Skip what is resolved alread
 Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change github.com/acme/komrade:fix-inbox <number>`.
 Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.
 Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it first.
+What follows "I said" was spoken, so a name in it may be spelled wrong.
 
 14. RENAME  komrade_control_server/src/stream.rs, line 47, columns 9 to 12
-    | let data = self.feed.snapshot();
-    |     ^^^^
+    |     let data = self.feed.snapshot();
+    |         ^^^^
     On: data
     The name here is wrong or unclear. Choose one that says what it is, and use it everywhere.
     Call it: resync
@@ -629,16 +630,16 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
 | Store | Keeps one root for | The root holds |
 |---|---|---|
 | `ChangeMarksStore` | Each change I marked | Its read mark, its seen mark, the last review that set that, and its viewed marks. |
-| `DiffStore`, with reviews | Each diff that a review names | The patches, under the state that names them. |
+| `DiffStore` | Each diff that a review names | The patches, under the state that names them. |
 | `KnownPullRequestsStore` | Each forge | Its last delivery: the pull requests that concern me there. And what was merged from the branches that my checkouts have. |
 | `KnownContentStore` | Each pull request I opened | What its forge last said of it in full. |
-| `ReviewStore`, with reviews | Each change I wrote about | Its review log. |
+| `ReviewStore` | Each change I wrote about | Its review log. |
 
 - **A store works on a whole root.**
-  It loads one, saves one and removes one, and never a part of one.
+  It loads one, saves one and removes or empties one, and never a part of one.
 
 - **One context defines all the stores.**
-  The archive has a context that names every store of every feature: review's five now, and those of the Walkie Talkie, orchestration and the Komrades as they are built.
+  The archive has a context that names every store of every feature: review's five, those of the fleet, the workspaces, the sessions, the Walkie Talkie, the journal and the questions, and those of orchestration and the Komrades as they are built.
   A feature reaches its stores through the context, and never names what is behind one.
   See [the archive context](../architecture/crates/archive.md#the-archive-context).
 - **The composition root picks what is behind them.**
@@ -654,7 +655,7 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
 
 Proposed: my reviews and marks live in the archive of the [hub](fleet.md#hub) of the factory of the change.
 [Where reviews live](../open-questions.md#where-reviews-live) is open.
-They were kept in the archive of the daemon I review on, the one the app talks to.
+They are kept in the archive of the daemon I review on, the one the app talks to.
 
 - **The factory of a change is the factory of the project of its workspace.**
   Its hub is the one writer of what review keeps about it, as it is of the rest of that factory's state.
@@ -793,7 +794,7 @@ Invariants:
 ### Kept diff
 
 A diff that a review refers to.
-It comes with [reviews](../plan.md#23-reviews): a mark names commits, and keeps none.
+A mark names commits, and keeps none.
 
 | | |
 |---|---|
@@ -831,8 +832,8 @@ Everything I wrote about one change.
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread`, `Comment` and `Reply`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the text of a review and when it was finished, what a review was made on (its head and its base, and a `DiffState`, or the most bytes that were kept when the diff had more), the request that a review was finished with, `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
-| **Store** | `ReviewStore`: list which logs are kept, with how many threads of each wait for me, which diffs it names, which heads it needs because their diff was too large, and the number of its last review, load one root, save one root, note since when its change is gone, remove one root. |
+| **Value objects** | `Verdict`, the text of a review and when it was finished, what a review was made on (its head and its base, and a `DiffState`, or the most bytes that were kept when the diff had more), the request that a review was finished with, `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on, which head of the change that was, and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request, its address and its comments), and when each was written. |
+| **Store** | `ReviewStore`: list which logs are kept, with how many threads of each wait for me, which diffs it names, which heads it needs because their diff was too large, the number of its last review, and my last verdict, load one root, save one root, note since when its change is gone, empty one root, whose last numbers stay. |
 
 Invariants:
 
@@ -845,7 +846,7 @@ Invariants:
 - A thread has at least one comment, and its anchor does not change.
   Where it sits now is worked out, and not kept.
 - A review, a thread and a comment keep their numbers, and a number is not used again.
-- A comment has a stamp, a text or both, and a reply has a text.
+- A comment has a stamp, a text or both, or a suggestion with or without a text, and a reply has a text.
   A thread that was not sent has none, and one reply of mine at most waits to be sent.
 - One place has one stamp at most that was not sent.
   There are two when the mail refused one and its place has another one by then, because neither may be lost.

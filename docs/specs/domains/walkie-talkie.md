@@ -345,8 +345,9 @@ So the skill `ask-user` teaches an agent more than the command:
 
 ## Requests that can be sent twice
 
-Every operation that changes mail carries a request ID, which the sender chooses.
-`mark` alone has none: marking the same twice is the same as once.
+`send`, `reply` and `check` carry a request ID, which the sender chooses.
+`mark` has none: marking the same twice is the same as once.
+What the hooks ask has none either: a `take-delivery` that comes late or twice is answered with nothing.
 
 - **The same request again gives the same answer, and does nothing else.**
   A `send` that is sent twice, because the first answer was lost, keeps one message and answers both with its ID.
@@ -356,7 +357,7 @@ Every operation that changes mail carries a request ID, which the sender chooses
 - **A request belongs to the session, not to its address.**
   A session that is renamed between two tries sends once.
 - **Its type is `RequestId`.**
-  It is in `komrade_kernel`, because review is to keep the request of the [stamps](reviewing.md#sending-stamps) that it hands out.
+  It is in `komrade_kernel`, because review keeps the request of the [stamps](reviewing.md#sending-stamps) that it hands out.
 - **The same request ID with other content is refused.**
   The address counts as it was typed, or in full: a short form that means another session by now is still the same request.
 - **A sender never retries with a new request ID.**
@@ -511,7 +512,7 @@ My own lists and my live state say of each safehouse how its last message begins
 ### The live state
 
 Its live state is a mailbox, and HQ follows that of `tom` at every hub.
-It says how much I did not read, which safehouses there are, and which message cannot be read.
+It says how much I did not read, which safehouses there are, and which of them cannot be read.
 A message itself is not in it.
 For the safehouse that is open, HQ follows the [subject](../architecture/control-plane.md) `messages` with that safehouse as its [scope](#listening), and asks for each message that it misses.
 
@@ -569,7 +570,7 @@ Nothing is ever removed.
 | **Root** | `Mailbox` |
 | **Identifier** | Its `Holder`, on the daemon that keeps it: me, a session by its ID, or a workspace by its address and when it was placed. |
 | **Entities** | An `Entry` for each message to it that is unread. |
-| **Value objects** | `Holder`, `MessageId`, `SafehouseId`, who wrote each entry, its position among all that the daemon kept, and what the last eight `check` requests were handed. |
+| **Value objects** | `Holder`, `MessageId`, `SafehouseId`, who wrote each entry, its position among all that the daemon kept, whether it wakes an idle agent, and what the last eight `check` requests were handed. |
 
 Invariants:
 
@@ -631,7 +632,7 @@ An agent that works is handed its mail by its hooks, at a tool boundary and with
 | `check` | Whole, for a session and for me. |
 | `safehouses` | Whole. I also list those of any other address: the mail of everybody who had it, and all that whoever has it now holds. An address that is gone still has its mail. By a scope, such as a workspace, I list each safehouse with a message in it, and what is unread there is what is unread for me. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
-| The live state | My own mailbox: how much is unread, and each safehouse with something unread, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. It is worked out again only after a request that changed something of it. A session that follows it is refused. HQ shows it as [the list of the Walkie Talkie](hq.md#the-safehouses-in-a-list). |
+| The live state | My own mailbox: how much is unread, and each safehouse with something unread, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. It is worked out again after a request that changed something of it, and when the addresses change. A session that follows it is refused. HQ shows it as [the list of the Walkie Talkie](hq.md#the-safehouses-in-a-list). |
 | Mail to a workspace | Whole: its [main session](sessions.md#session) gets it, the one that I named, or else the first one there that an agent ran in. |
 | `reply` | Whole. |
 | `wait-for-mail` | Whole, as `--wait` of `send` and `check`. |
