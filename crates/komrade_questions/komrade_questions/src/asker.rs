@@ -145,8 +145,7 @@ pub trait Askers: Send + Sync + 'static {
     /// By what that speaker did since the [`order`](Asker::order) of `asker`, and never by what it does now: it may ask
     /// something else by then.
     ///
-    /// One that [works on](Standing::WorksOn) is gone with its session, and not with its agent: the next one there may
-    /// be the same conversation.
+    /// One that [works on](Standing::WorksOn) is gone with its agent too, also when its session stays.
     fn still_asks(&self, asker: &Asker) -> impl Future<Output = StillAsks> + Send;
 
     /// What a question of the session at `address` refers to, as far as that is known now, without a look at a forge or at
