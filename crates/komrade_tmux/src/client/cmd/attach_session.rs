@@ -45,16 +45,8 @@ impl<B: Backend> Cmd for AttachSession<'_, B> {
     type Output = ();
     const WAITS_FOR: WaitsFor = WaitsFor::Me;
 
-    fn handle(mut process: CmdProcess) -> Result<(), TmuxError> {
-        if let Some(mut child) = process.child {
-            let status = child.wait()?;
-            if !status.success() {
-                let mut err = String::new();
-                process.stderr.read_to_string(&mut err)?;
-                return Err(TmuxError::CommandError(err));
-            }
-        }
-        Ok(())
+    fn handle(process: CmdProcess) -> Result<(), TmuxError> {
+        succeeded(process)
     }
 }
 
