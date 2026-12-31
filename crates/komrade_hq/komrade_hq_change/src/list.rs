@@ -11,7 +11,7 @@ use komrade_review_api::{
 use crate::drafting::path_of;
 use crate::files::below;
 use crate::ring::Ring;
-use crate::view::{FileView, Fold};
+use crate::view::{FileView, Fold, Missing};
 
 /// Who can be sent what I write on the code of a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +187,8 @@ pub enum RowPlace {
     Gone,
     /// Its file was not read.
     NotKnown,
+    /// The diff of its change is too large, so nothing on it has a place.
+    DiffTooLarge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,6 +363,8 @@ pub(crate) struct OnChange<'a> {
     pub(crate) threads: &'a Threads,
     /// Its files, in the order that the code shows them.
     pub(crate) files: Vec<FilePath>,
+    /// Why it shows none.
+    pub(crate) missing: Option<Missing>,
     /// The number of the one that held up its message.
     pub(crate) holds_up: Option<u32>,
 }
@@ -409,7 +413,18 @@ impl OnChange<'_> {
                 Sits::At { place, .. } => RowPlace::At(place.clone()),
                 Sits::Outdated { .. } => RowPlace::Outdated,
                 Sits::Gone { .. } => RowPlace::Gone,
-                Sits::NotKnown => RowPlace::NotKnown,
+                Sits::NotKnown => match self.missing {
+                    Some(Missing::TooLarge) => RowPlace::DiffTooLarge,
+                    Some(
+                        Missing::NotSaid
+                        | Missing::NoPullRequest
+                        | Missing::NoBase
+                        | Missing::Fetching
+                        | Missing::Unavailable(_)
+                        | Missing::Unreadable,
+                    )
+                    | None => RowPlace::NotKnown,
+                },
             },
             code: lines.map_or_else(String::new, |it| first_of(it.span, &it.text.0)),
             stands: match &it.thread.stands {

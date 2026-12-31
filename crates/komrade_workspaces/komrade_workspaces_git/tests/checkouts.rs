@@ -1061,6 +1061,47 @@ async fn a_rebase_that_stopped_on_a_merged_commit_is_work_with_the_commits_of_it
     assert_eq!(work_now().await.work, work(0, 1));
 }
 
+/// Takes `commit` out of the repository of the worktree at `path`, as git does with one that nothing named for long.
+fn prune(path: &Path, commit: &str) {
+    let object = format!("objects/{}/{}", &commit[..2], &commit[2..]);
+    let kept = git(path, &["rev-parse", "--git-path", &object]);
+    fs::remove_file(path.join(kept)).expect("it was there");
+}
+
+#[tokio::test]
+async fn what_a_rebase_names_and_git_does_not_have_any_more_counts_as_one_change() {
+    let machine = Machine::new();
+    let path = machine.make("authz", "feat/authz").await;
+    fs::write(path.join("one"), "committed").expect("written");
+    git(&path, &["add", "--all"]);
+    commit(&path, "on no remote");
+    let branch = head(&path);
+    fs::write(path.join("one"), "not committed").expect("written");
+    stop_a_rebase(&path, &["--autostash"]);
+    let removed = async || {
+        GitCheckouts
+            .remove(&to_remove(&path, IfWorkIsLost::Refuse), &machine.project)
+            .await
+    };
+    let lost = Err(RemoveWorktreeError::WorkWouldBeLost {
+        path: path.clone(),
+        work: work(1, 1),
+    });
+    assert_eq!(removed().await, lost);
+
+    let kept = git(
+        &path,
+        &["rev-parse", "--git-path", "rebase-merge/autostash"],
+    );
+    let aside = fs::read_to_string(path.join(kept)).expect("read");
+    prune(&path, aside.trim());
+    assert_eq!(removed().await, lost, "without what was put aside");
+
+    git(&path, &["update-ref", "-d", "refs/heads/feat/authz"]);
+    prune(&path, &branch);
+    assert_eq!(removed().await, lost, "without the commits of the branch");
+}
+
 #[tokio::test]
 async fn a_rebase_in_a_whole_clone_is_work_too() {
     let machine = Machine::new();

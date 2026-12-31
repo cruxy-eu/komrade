@@ -2,7 +2,7 @@
 
 use komrade_hq_change::{
     Agents, Fold, ListAt, ListCommand, ListRow, Mailed, OpensOn, Picked, RowPlace, RowStands,
-    Since, StampList, StampRow, TreeRow, Wrote,
+    Since, StampList, StampRow, TreeRow, Wrote, words,
 };
 use komrade_hq_shell::SessionName;
 use komrade_kernel::SessionId;
@@ -1093,4 +1093,31 @@ fn what_a_toast_shows_me_is_on_the_code_when_changes_open_on_the_overview() {
     desktop.change.handle(show("row:moved", &on));
     assert!(desktop.change.overview().is_none());
     assert!(desktop.change.stamps().list.is_some());
+}
+
+#[test]
+fn a_row_says_that_its_diff_is_too_large_and_not_that_its_file_was_not_read() {
+    let place_of = |files: ChangeFiles| {
+        let mut desktop = with(&[]);
+        let not_placed = ThreadNow {
+            sits: Sits::NotKnown,
+            ..not_sent(1, StampKind::Bad, 5)
+        };
+        let mut said = message(GREETING, &[not_placed]);
+        if let StreamMessage::Snapshot(snapshot) = &mut said {
+            snapshot.state.files = files;
+        }
+        desktop.arrives(said);
+        in_the_list(&mut desktop, ListCommand::Toggle);
+        words::place_of_a_row(here(&desktop))
+    };
+    let head = "2".repeat(40);
+    assert_eq!(
+        place_of(ChangeFiles::TooLarge { head: head.clone() }),
+        "src/greeting.rs, the diff is too large"
+    );
+    assert_eq!(
+        place_of(ChangeFiles::Fetching { head }),
+        "src/greeting.rs, its file was not read"
+    );
 }
