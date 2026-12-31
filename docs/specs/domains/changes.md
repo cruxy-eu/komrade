@@ -226,7 +226,7 @@ A fetch fails in the ways that review says something about:
 
 | Why | Means |
 |---|---|
-| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in and did not say that it wants a login. Or it did not send everything in time. |
+| Unreachable | The forge cannot be reached, or does not let git read this repository: no network, the forge is down, or the login of git has no rights there, which a forge may answer as if it had no such repository. Or it did not send everything in time. |
 | No login | The forge wants a login over HTTPS, and git has none that it takes. A forge may say so of a repository that it does not have, too. Over ssh this is not told apart, and counts as unreachable. |
 | The ref is not there | The forge no longer has the ref of the head or of the base branch. |
 | The head is not there | The ref holds other commits by now, and the head is not among them: the branch was pushed again. The next delivery names the new head. |

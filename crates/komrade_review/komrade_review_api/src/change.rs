@@ -132,8 +132,8 @@ pub enum ChangeFiles {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FetchFailure {
-    /// Where git fetches the head from did not answer: there is no network, the forge is down, or it let nobody in
-    /// without saying that it wants a login.
+    /// Where git fetches the head from did not answer: there is no network, the forge is down, or it does not
+    /// let git read the repository and did not say that it wants a login.
     Unreachable,
     /// The forge wants a login over HTTPS, and git has none that it takes.
     NoLogin,

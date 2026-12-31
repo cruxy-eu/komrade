@@ -242,8 +242,8 @@ pub trait Clones: Send + Sync {
 /// Why a head is not in review's clone. What the clone held stays as it was.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FetchError {
-    /// The address did not answer: there is no network, the forge is down, or it let nobody in without saying that it
-    /// wants a login.
+    /// The address did not answer: there is no network, the forge is down, or it does not let git read the repository
+    /// and did not say that it wants a login.
     #[error("the repository cannot be reached to fetch from")]
     Unreachable,
     /// The forge wants a login over HTTPS, and git has none that it takes.
