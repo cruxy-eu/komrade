@@ -1,0 +1,19 @@
+[package]
+name = "komrade_start_api"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What starting a workspace with its first session is over komrade's control plane"
+
+[dependencies]
+komrade_control_api.workspace = true
+komrade_sessions_api.workspace = true
+komrade_workspaces_api.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+komrade_kernel.workspace = true
+serde_json.workspace = true

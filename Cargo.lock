@@ -7145,6 +7145,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_start_api"
+version = "0.1.0"
+dependencies = [
+ "komrade_control_api",
+ "komrade_kernel",
+ "komrade_sessions_api",
+ "komrade_workspaces_api",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "komrade_text"
 version = "0.1.0"
 
