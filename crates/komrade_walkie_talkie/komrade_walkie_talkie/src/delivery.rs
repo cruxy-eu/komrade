@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MessageId, SessionId};
 
+use crate::message::Holder;
 use crate::requests::{CheckError, HandedMessage};
 use crate::waking::Rests;
 
@@ -121,7 +122,8 @@ pub enum Delivery {
 pub struct HandedMail {
     pub address: Address,
     pub messages: Vec<HandedMessage>,
-    /// Those that it was given before, as often as one is, and was never seen to go on with. They wait for a check.
+    /// Those that were printed for it before, as often as one is, and that it was never seen to go on with. They wait for a
+    /// check.
     pub given_before: Vec<MessageId>,
     /// Those that this build cannot read.
     pub unreadable: Vec<MessageId>,
@@ -199,7 +201,7 @@ pub struct DeliveryLimits {
     pub messages_in_a_turn: usize,
     /// It is looked at before each delivery, so the last one may go past it.
     pub characters_in_a_turn: usize,
-    /// How often one message is given in one conversation, and how often it keeps a turn from ending.
+    /// How often one message is printed for the agent in one conversation, and how often it keeps a turn from ending.
     pub times: usize,
     /// How long a delivery may be on its way. A prompt of mine makes none void that may be: the agent works then, and is
     /// about to read it.
@@ -234,9 +236,12 @@ pub(crate) struct Given {
     /// The order of the last hook that took something. One that began before it is late, and says nothing.
     last: u64,
     unconfirmed: Vec<Unconfirmed>,
+    /// Whose mail it was given. Its session may read that of a workspace no more when it goes on with it.
+    of: BTreeSet<Holder>,
     /// What the agent went on with, and is not kept as read yet. It is never given again.
     seen: BTreeSet<MessageId>,
-    /// How often each message was given in this conversation.
+    /// How often each message was printed in this conversation, as its hooks said. One that says nothing may have given up
+    /// before the answer, and the agent never had the text: it rather comes once too often, as long as the turn has room.
     times: BTreeMap<MessageId, usize>,
     /// How often each kept a turn from ending in this conversation, for an agent that did not check its mail then.
     held_for: BTreeMap<MessageId, usize>,
@@ -280,6 +285,7 @@ impl Given {
             turn,
             last: 0,
             unconfirmed: Vec::new(),
+            of: BTreeSet::new(),
             seen: BTreeSet::new(),
             times: BTreeMap::new(),
             held_for: BTreeMap::new(),
@@ -333,8 +339,11 @@ impl Given {
             return;
         }
         let delivery = self.unconfirmed.iter_mut();
-        for delivery in delivery.filter(|it| it.taken == printed.taken) {
-            delivery.printed.get_or_insert(printed.order);
+        for delivery in delivery.filter(|it| it.taken == printed.taken && it.printed.is_none()) {
+            delivery.printed = Some(printed.order);
+            for id in &delivery.messages {
+                *self.times.entry(id.clone()).or_default() += 1;
+            }
         }
     }
 
@@ -373,6 +382,15 @@ impl Given {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.seen.is_empty() && self.unconfirmed.is_empty()
+    }
+
+    /// Whose mail its agent has, or may have, that its session reads no more: it `reads` these alone.
+    pub(crate) fn left(&self, reads: &[Holder]) -> Vec<Holder> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        let left = self.of.iter().filter(|it| !reads.contains(it));
+        left.cloned().collect()
     }
 
     /// Whether its agent has `message`, or may have it.
@@ -433,19 +451,18 @@ impl Given {
         give
     }
 
-    /// Remembers that `delivery`, of so many `characters`, answers `take`, and leaves out what the agent was told before.
+    /// Remembers that `delivery` from the mail `of` these, of so many `characters`, answers `take`, and leaves out what the
+    /// agent was told before.
     pub(crate) fn give(
         &mut self,
         take: &TakeDelivery,
+        of: &[Holder],
         delivery: &mut HandedMail,
         characters: usize,
         now: DateTime<Utc>,
     ) {
         let messages = delivery.messages.iter().map(|it| it.message.id.clone());
         let messages: BTreeSet<_> = messages.collect();
-        for id in &messages {
-            *self.times.entry(id.clone()).or_default() += 1;
-        }
         let turn = &mut self.in_this_turn;
         turn.messages += messages.len();
         turn.characters += characters;
@@ -462,6 +479,10 @@ impl Given {
             delivery.workspace_not_known = None;
         }
         if !messages.is_empty() {
+            if self.is_empty() {
+                self.of.clear();
+            }
+            self.of.extend(of.iter().cloned());
             self.unconfirmed.push(Unconfirmed {
                 taken: take.order,
                 turn: take.turn.clone(),

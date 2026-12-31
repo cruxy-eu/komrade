@@ -125,7 +125,7 @@ Each has one, and an address is what they are called now.
 - **It waits while no main session is known there**, and the first one gets it.
   A `check` of any other session in the workspace says how much waits for that, and hands none of it over.
 - **When another session becomes the main one, that one reads it from then on.**
-  What the one before read does not come again.
+  What the one before read does not come again: its agent may still go on with what it was handed there, and that counts as read.
   It no longer lists or reads the safehouses of the workspace, but for those that it wrote in.
 - **What nobody read stays with a session that may be the main one again**: one whose record cannot be read, which stays the main one meanwhile, or one that has no address now.
 - **Nobody is handed what they wrote themselves**, by a check, a wait or a hook.
@@ -259,12 +259,14 @@ So a message that was handed over stays unread until the agent is seen to go on.
 - **Twice rather than lost.**
   A new prompt, another conversation and another start of the agent make what is not confirmed void, and it is handed over again.
   What is not confirmed is in the memory of the daemon alone, so a daemon that restarts hands it over again too.
-- **Twice at most in one conversation.**
+- **It is printed twice at most in one conversation.**
   After that only the ID of the message is named, once in a turn, and `komrade radio check` prints it.
 - **What the agent went on with is never handed over again by this daemon,** also while it cannot be kept as read, as on a full disk.
   That is tried again with each hook.
-- **A hook that gave up before the answer used up one of the two times.**
-  The daemon cannot tell that, so what the agent reads of such a message never claims that it was told before.
+- **Only a hook that said that it printed the message used up one of the two times.**
+  One that gave up before the answer says nothing, and the agent may never have had the text, so the message comes whole again.
+  When that word alone was lost, the agent has the text once more than it had to, as long as its turn has room.
+  The daemon cannot tell the two apart, so what the agent reads of such a message never claims that it was told before.
 - **A turn is handed 20 messages and about 27,000 characters at most.**
   Beyond that the agent is told once how many wait for a check.
 - **Only the agent itself is handed its mail.**
