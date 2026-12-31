@@ -7,12 +7,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use komrade_hq_shell::{Binding, Failure, Focus, Symbol, ToastSubject};
+use komrade_hq_shell::{Binding, Failure, Focus, Symbol, Timestamp, ToastSubject};
 use komrade_kernel::WorkspaceAddress;
+use komrade_review_api::Inbox;
 use komrade_sessions_api::AgentState;
 use komrade_workspaces_api::{Consent, LeftBehind, ToGiveUp};
 
 use crate::adding;
+use crate::homes::Settling;
 use crate::offers;
 use crate::signs::Sign;
 use crate::state::{InboxCommand, InboxEvent, InboxState};
@@ -386,6 +388,8 @@ pub(crate) struct Endings {
     running: BTreeMap<WorkspaceAddress, Running>,
     /// Those of which a toast says how it went.
     said: BTreeSet<WorkspaceAddress>,
+    /// Those of which a toast says that nobody knows whether they ended, each with since when the inbox has it no more.
+    not_known: BTreeMap<WorkspaceAddress, Option<Timestamp>>,
 }
 
 fn subject(workspace: &WorkspaceAddress) -> ToastSubject {
@@ -457,6 +461,7 @@ impl Endings {
         question.at = Answer::Close;
         let (workspace, end) = (question.workspace.clone(), question.end);
         let unsaid = self.said.remove(&workspace);
+        self.not_known.remove(&workspace);
         let unsay = unsaid.then(|| InboxEvent::Unsay(subject(&workspace)));
         let running = Running { end, asked };
         self.running.insert(workspace.clone(), running);
@@ -478,6 +483,7 @@ impl Endings {
             return Vec::new();
         };
         let end = running.end;
+        let is_not_known = matches!(outcome, EndOutcome::Failed(Failure::NotKnown { .. }));
         let toast = match outcome {
             EndOutcome::Holds {
                 to_give_up: now,
@@ -535,10 +541,45 @@ impl Endings {
             false => Vec::new(),
         };
         if let Some(toast) = toast {
+            if is_not_known {
+                self.not_known.insert(workspace.clone(), None);
+            }
             self.said.insert(workspace);
             events.push(InboxEvent::Say(toast));
         }
         events
+    }
+
+    /// Lets go of what `inbox` settles, and returns the toasts that are over: a workspace that is gone did end.
+    pub(crate) fn settle(
+        &mut self,
+        inbox: &Inbox,
+        settling: &Settling,
+        now: Timestamp,
+    ) -> Vec<ToastSubject> {
+        for (workspace, since) in &mut self.not_known {
+            match adding::row_of(inbox, workspace) {
+                Some(_) => *since = None,
+                None => {
+                    since.get_or_insert(now);
+                }
+            }
+        }
+        let is_gone = |_: &WorkspaceAddress, since: &mut Option<Timestamp>| {
+            since.is_some_and(|since| settling.is_gone(since, now))
+        };
+        let over = self.not_known.extract_if(.., is_gone);
+        let over = over.map(|(workspace, _)| {
+            self.said.remove(&workspace);
+            subject(&workspace)
+        });
+        over.collect()
+    }
+
+    /// When the first of those that the inbox has no more is gone.
+    pub(crate) fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
+        let missing = self.not_known.values().flatten();
+        missing.filter_map(|since| settling.gone_at(*since)).min()
     }
 
     /// Whether the question is open and waits for what comes of ending `workspace`.

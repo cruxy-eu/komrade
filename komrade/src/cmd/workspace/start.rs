@@ -25,7 +25,7 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::agent::{AgentArgs, not_started};
-use crate::cmd::project::project_around;
+use crate::cmd::project::{none_yet, project_around};
 use crate::cmd::workspace::list::line;
 use crate::cmd::workspace::named::{Named, directories_of, named, workspaces_of};
 use crate::error::CmdError;
@@ -272,6 +272,10 @@ fn without_session(address: &WorkspaceAddress, error: &StartSessionError) -> Str
         StartSessionError::CommandNotStarted { .. } => {
             format!("The workspace `{address}` is there, with a terminal: {error}")
         }
+        StartSessionError::NotKnown { reason } => format!(
+            "The workspace `{address}` is there, and whether its terminal started is not known: {reason}. Look with \
+             `komrade session list {address}` before you start another."
+        ),
         StartSessionError::DirectoryUnusable { .. }
         | StartSessionError::WorktreeNotMade { .. }
         | StartSessionError::NotStarted { .. } => {
@@ -410,9 +414,7 @@ fn around<'a>(here: &Path, fleet: &'a Directory, tree: &Tree) -> Result<Within<'
 fn no_project_at(here: &Path, fleet: &Directory) -> String {
     let here = here.display();
     if fleet.projects.is_empty() {
-        return format!(
-            "`{here}` is in no project, and there is none. Declare one with `komrade project add <name> --dir <path>`."
-        );
+        return format!("`{here}` is in no project. {}", none_yet(fleet));
     }
     let names: Vec<&str> = fleet.projects.iter().map(|it| it.name.as_str()).collect();
     format!(
@@ -638,6 +640,10 @@ fn refusal(refused: &StartWorkspaceError) -> String {
         StartWorkspaceError::NotFinished { workspace, .. } => {
             format!("{refused}. `komrade workspace rm {workspace}` removes what is there.")
         }
+        StartWorkspaceError::InCheckout { .. } => format!(
+            "{refused}. The directory of a project is one around its clones, and `komrade project set <name> --dir <path>` \
+             changes it."
+        ),
         other => other.to_string(),
     }
 }
@@ -676,6 +682,13 @@ mod tests {
             }],
             ..empty_fleet()
         }
+    }
+
+    #[test]
+    fn where_nothing_is_declared_a_start_says_to_declare_a_factory_first() {
+        let said = no_project_at(Path::new("/work"), &empty_fleet());
+        assert!(said.starts_with("`/work` is in no project. "), "{said}");
+        assert!(said.contains("`komrade factory add <name>`"), "{said}");
     }
 
     fn new(address: &str) -> Proposal {
@@ -1159,6 +1172,21 @@ mod tests {
         assert!(said.contains("is there, with a terminal: "), "{said}");
     }
 
+    #[test]
+    fn a_session_that_may_have_started_is_not_said_to_be_missing() {
+        let error = StartSessionError::NotKnown {
+            reason: "tmux hangs".to_owned(),
+        };
+
+        let said = without_session(&"kp/metrics".parse().unwrap(), &error);
+
+        assert_eq!(
+            said,
+            "The workspace `kp/metrics` is there, and whether its terminal started is not known: tmux hangs. Look with \
+             `komrade session list kp/metrics` before you start another."
+        );
+    }
+
     #[tokio::test]
     async fn a_workspace_without_a_directory_is_there_without_a_terminal() {
         let daemon = FakeDaemon::with(Answers {
@@ -1337,6 +1365,17 @@ mod tests {
         assert_eq!(folders("/git/kp/0.19/api/src/cmd").unwrap(), "0.19");
         let said = folders("/git/other").unwrap_err().to_string();
         assert!(said.ends_with("Name one before the prompt: kp."), "{said}");
+    }
+
+    #[test]
+    fn a_project_that_is_a_clone_itself_is_told_which_directory_it_wants() {
+        let path = "/git/gadgets".into();
+        let said = refusal(&StartWorkspaceError::InCheckout { path });
+        assert!(said.contains("in the checkout `/git/gadgets`"), "{said}");
+        assert!(
+            said.contains("`komrade project set <name> --dir <path>`"),
+            "{said}"
+        );
     }
 
     #[test]

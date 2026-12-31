@@ -10,10 +10,10 @@ use std::num::NonZeroU64;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, Body, Entry, Follows, Handed, Holder, InList, KeptSafehouse, Kind, LastMessage, LastOf,
-    ListFilter, ListOf, MailBook, MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message,
-    MessageSummary, NewMessage, Reader, RepliedTo, RequestId, Scope, ScopePage, Since, Subject,
-    Wakes, Writer,
+    Among, Body, Entry, Follows, Handed, Holder, InList, KeptReplies, KeptReply, KeptSafehouse,
+    Kind, LastMessage, LastOf, ListFilter, ListOf, MailBook, MailChanges, MailOf, MailStore,
+    MailStoreError, Mailbox, Message, MessageSummary, NewMessage, Reader, RepliedTo, RequestId,
+    Scope, ScopePage, Since, Subject, Wakes, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -42,6 +42,8 @@ pub async fn check<T: StoreUnderTest>() {
     a_safehouse_grows_in_the_order_in_which_its_messages_are_kept::<T>().await;
     mail_is_there_only_for_whoever_sees_it::<T>().await;
     a_request_is_found_by_its_writer_alone::<T>().await;
+    the_replies_to_a_message_are_found_with_who_wrote_them::<T>().await;
+    a_damaged_message_may_be_a_reply_to_one_before_it::<T>().await;
     a_mailbox_replaces_the_one_before_and_no_other::<T>().await;
     a_save_is_kept_whole_or_not_at_all::<T>().await;
     a_list_has_the_newest_message_first::<T>().await;
@@ -314,6 +316,95 @@ async fn a_request_is_found_by_its_writer_alone<T: StoreUnderTest>() {
     assert_eq!(found(API, &renamed.request).await, Some(renamed.id.clone()));
     assert_eq!(found(MAIN, &mine.request).await, None);
     assert_eq!(found(ME, &request(2)).await, None);
+}
+
+/// The message with the number `of` as a reply to `to`, from `from`. It goes to whoever wrote that, or where that went.
+fn reply(of: u64, from: &str, to: &Message) -> Message {
+    let recipient = if to.by == writer(from) {
+        to.to.to_string()
+    } else {
+        to.from.to_string()
+    };
+    Message {
+        subject: None,
+        follows: Some(Follows::Reply(RepliedTo {
+            message: to.id.clone(),
+            from: to.from.clone(),
+        })),
+        ..message(of, from, &recipient, Some(to))
+    }
+}
+
+fn kept_reply(message: &Message) -> KeptReply {
+    KeptReply::Reply {
+        id: message.id.clone(),
+        by: message.by.clone(),
+    }
+}
+
+async fn the_replies_to_a_message_are_found_with_who_wrote_them<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let asked = message(1, API, MAIN, None);
+    let more = reply(2, API, &asked);
+    let to_more = reply(3, MAIN, &more);
+    let aside = message(4, MAIN, API, Some(&asked));
+    let first = reply(5, MAIN, &asked);
+    let second = reply(6, ME, &asked);
+    let elsewhere = message(7, MAIN, API, None);
+    keep(
+        store,
+        &[&asked, &more, &to_more, &aside, &first, &second, &elsewhere],
+    )
+    .await;
+
+    let found = store.replies_to(&asked.id).await;
+    let expected = KeptReplies {
+        to: writer(API),
+        replies: vec![kept_reply(&more), kept_reply(&first), kept_reply(&second)],
+    };
+    assert_eq!(found, Ok(Some(expected)));
+    let none = KeptReplies {
+        to: writer(MAIN),
+        replies: Vec::new(),
+    };
+    assert_eq!(store.replies_to(&elsewhere.id).await, Ok(Some(none)));
+    assert_eq!(store.replies_to(&message_id(9)).await, Ok(None));
+}
+
+async fn a_damaged_message_may_be_a_reply_to_one_before_it<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let before = message(1, MAIN, API, None);
+    let asked = message(2, API, MAIN, Some(&before));
+    let to_another = message(3, MAIN, ME, Some(&asked));
+    let answer = reply(4, ME, &asked);
+    keep(store, &[&before, &asked, &to_another, &answer]).await;
+    // It is known still who sent the one that is asked about.
+    for damaged in [&before, &asked, &to_another] {
+        under_test.damage_message(&damaged.id).await;
+    }
+
+    let found = store.replies_to(&asked.id).await;
+    let unreadable = KeptReply::Unreadable {
+        id: to_another.id.clone(),
+        by: Some(writer(MAIN)),
+        holder: Some(Holder::Me),
+    };
+    let expected = KeptReplies {
+        to: writer(API),
+        replies: vec![unreadable, kept_reply(&answer)],
+    };
+    assert_eq!(found, Ok(Some(expected)));
+
+    // Its text is not needed to know that it is one.
+    under_test.damage_body(&answer.id).await;
+    let found = store.replies_to(&asked.id).await;
+    let found = found.expect("the store reads").expect("it is there");
+    let last = found.replies.last().map(|it| match it {
+        KeptReply::Reply { id, .. } | KeptReply::Unreadable { id, .. } => id,
+    });
+    assert_eq!(last, Some(&answer.id));
 }
 
 async fn a_mailbox_replaces_the_one_before_and_no_other<T: StoreUnderTest>() {

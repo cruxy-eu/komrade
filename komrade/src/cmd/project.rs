@@ -170,10 +170,14 @@ fn codes(texts: &[String]) -> Result<BTreeMap<Repository, RepositoryCode>, CmdEr
 fn absolute(directory: &Path) -> Result<PathBuf, CmdError> {
     let failed = || CmdError::failed(format!("`{}` is no directory", directory.display()));
     let path = std::path::absolute(directory).or_raise(failed)?;
-    if let Ok(there) = path.canonicalize() {
-        return Ok(there);
-    }
-    Ok(path)
+    // It is made when it is not there, below the nearest directory that is.
+    let there = path.ancestors().find_map(|around| {
+        let below = path.strip_prefix(around).ok()?.components();
+        let mut there = around.canonicalize().ok()?;
+        there.extend(below);
+        Some(there)
+    });
+    Ok(there.unwrap_or(path))
 }
 
 /// One line of a project: its name, its aliases, its directory, its repositories, and its default set and the codes
@@ -240,7 +244,7 @@ fn list(directory: &Directory) -> Vec<String> {
 }
 
 /// What is said when there is no project in `directory`: how I declare one, and a factory for it when there is none.
-fn none_yet(directory: &Directory) -> &'static str {
+pub fn none_yet(directory: &Directory) -> &'static str {
     match directory.factories.as_slice() {
         [] => {
             "No projects, and no factory for one. Declare a factory with `komrade factory add <name>`, and then a \
@@ -383,6 +387,17 @@ mod tests {
         assert!(repository("../cruxy-eu/komrade").is_err());
         let refused = repository("https://tom:hunter2@github.com/komrade").unwrap_err();
         assert!(!format!("{refused:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn a_directory_that_is_not_there_yet_is_found_from_one_that_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let here = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir(here.join("notes")).unwrap();
+
+        let made = absolute(&here.join("notes/../kp/docs")).unwrap();
+        assert_eq!(made, here.join("kp/docs"));
+        assert_eq!(absolute(&here.join("notes/..")).unwrap(), here);
     }
 
     /// What clap makes of `arguments`, as those of `T`.

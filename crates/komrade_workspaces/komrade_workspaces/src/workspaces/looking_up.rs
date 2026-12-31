@@ -166,9 +166,7 @@ impl Workspaces {
             }
         };
         if repositories.is_empty() {
-            return Err(StartWorkspaceError::NoRepository {
-                project: asked.project.clone(),
-            });
+            return Err(self.no_repository(&asked.project));
         }
         Ok(Question {
             number,

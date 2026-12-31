@@ -105,6 +105,7 @@ A session is named by its ID, and comes with the [address](../domains/workspaces
   An agent can leave its token out, and not whose child it is.
   The control server then takes the process at the other end of the socket, and asks `Proofs` whether an agent of a session is that process or one above it: such a request comes from that session.
   When that cannot be found out, the request is refused.
+  `ps` says which process is above which, and has ten seconds for that: after them it is not known, as when it fails.
   The [questions](../domains/questions.md) say so, because an agent would otherwise answer itself.
   Review says so too, because an agent would otherwise write [stamps](../domains/reviewing.md#stamps) for another one in my name.
   **It does not see everything**, so an answer without a token is likely to be mine, and is never proven to be:
@@ -971,7 +972,7 @@ It is the one operation of the feature `start`, which has no live state and whic
   Its `why` is the error of `start-workspace`.
 - **`no-directory` has the `workspace`, which stays**: this machine has no directory of it to start a session in.
 - **`session-not-started` has the `workspace`, which stays**, and its `why` is the error of the session.
-  After `command-not-started` and `agent-not-started` the session is there too.
+  After `command-not-started` and `agent-not-started` the session is there too, and after `not-known` it may be.
 - **The first message is what the client sends**, and not the prompt of the workspace: for an issue that is its title alone.
   The daemon keeps the message nowhere.
 - **Both steps go on when the client stops waiting.**
@@ -1287,7 +1288,7 @@ A change that I made in tmux without the daemon comes five seconds late at most:
 
 | Operation | Takes | Refuses with |
 |---|---|---|
-| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. The `command` that my shell runs first, as if I typed it, when there is one: one line of 16,000 bytes at most, with no control character. A daemon of before leaves the command out, and starts the shell alone. | `directory-unusable`, `not-started`, and `command-not-started` with the `id` of the session, which is there with my shell |
+| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. The `command` that my shell runs first, as if I typed it, when there is one: one line of 16,000 bytes at most, with no control character. A daemon of before leaves the command out, and starts the shell alone. | `directory-unusable`, `not-started`, `not-known` when tmux did not say in time whether the session started, and `command-not-started` with the `id` of the session, which is there with my shell |
 | `start-session-with-agent` | The `directory`, the `place` and the `name` as `start-session` takes them; without a name the session is called after the CLI, `claude`. The `agent` that my shell runs first: its `cli`, and the `model` and the first `message` when there are any. A message has 100,000 bytes at most, and one word that the CLI may take for a command of its own is refused with `not-started`. It answers once the command that becomes the agent took these. It is an operation of its own, and no field of `start-session`: an older daemon refuses it, where it would leave out a field without a word. | As `start-session`, with `agent-not-started` in place of `command-not-started` |
 | `take-agent-start` | The `session` that the caller runs in, the `ticket` that the daemon typed there, and the `cli` it is about to become, from `komrade agent --asked`. It answers the `agent` that `start-session-with-agent` was given, once, while that operation runs. With `refused`, which says why it cannot start, it answers none, and `start-session-with-agent` refuses with that. | `nothing-asked` |
 | `report-agent` | The `session`, the `cli`, the `run` that says which start of an agent it is, the `process` of the agent, when it happened as `at` and `order`, the `conversation`, what it `wants` to run when it waits for a permission, and the `event`. It answers `"changed"` or `"unchanged"`. | `not-taken` |
@@ -1376,16 +1377,17 @@ In the target, HQ shows a session in a [tab](../domains/hq.md#the-tabs-of-a-work
 | `directory-unreachable` | The directory of the session cannot be looked at, and may be there still. |
 | `directory-unusable` | No shell starts there: the directory is no absolute path, or is not there. |
 | `not-started` | Its tmux session, or the shell, was not there and could not be started, or tmux could not say what runs. |
+| `not-known` | tmux did not say in time whether it started its tmux session, or the shell, so that may run. |
 | `started-not-kept` | Its tmux session was started again and runs, but the record of the session could not be kept, and nothing shows it. |
 | `not-shown` | The tmux session runs, but the client is not there, or no terminal shows tmux. |
 
 `start-terminal` takes the `id` of a session, starts its tmux session again when that is gone, and shows it to nobody.
 It is for a caller in a terminal without tmux, who attaches to it themselves.
 It answers the `session`, whose `terminal` says what to attach to, and the `outcome`: `"ran"` or `"started"`.
-It refuses with `unknown-session`, `directory-gone`, `directory-unreachable`, `not-started` and `started-not-kept`.
+It refuses with `unknown-session`, `directory-gone`, `directory-unreachable`, `not-started`, `not-known` and `started-not-kept`.
 
 `start-shell` does the same for my shell in a `directory`, and answers what tmux calls it as `terminal`, with the `outcome`.
-It refuses with `directory-unusable` and `not-started`.
+It refuses with `directory-unusable`, `not-started` and `not-known`.
 
 ```json
 { "operation": "start-shell", "directory": "/home/me/git/komrade/main" }

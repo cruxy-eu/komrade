@@ -344,6 +344,7 @@ HQ asks for the rest in [one input](hq.md#the-smart-input).
   When it is not certain that something is as komrade made it, it stays, and then the workspace stays too, as unfinished, and the refusal says what is left.
   So a worktree stays with any file in it that git did not check out, also one that git ignores, as `.env`.
   A branch goes only when this start made it, it is at the same commit still, and no worktree has it checked out.
+  While a session is in the workspace, or when it is not known whether one is, none of its worktrees goes, and the refusal names them.
 - **A number is looked up by [review](changes.md)**, on the forge of each repository of the project, and nothing of the answer is kept.
   The number of a repository that I name, `gizmos#1234` or its code, is looked up there alone.
 - **Words of a title are looked for by review too**, in the open pull requests that it knows, and on the forges when the client asks for that.
@@ -578,6 +579,8 @@ stateDiagram-v2
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
   A rebase that is under way counts as such a change, also when it stopped with every file as it is committed: the files that `--autostash` put aside count, and at least one does.
   The commits of the branch that is rebased count too, though HEAD is not on it.
+  So does a changed file that I told git not to look at, with `git update-index --skip-worktree` or `--assume-unchanged`; one that a sparse checkout leaves out is not there, and does not.
+  Each of these counts in a submodule too, and so does a new file there, whatever git is set to say of them.
   It says what would be lost, worktree by worktree, and goes ahead once I agree to lose [exactly that](#what-was-cut-off).
   Forcing it skips the question, and covers only the paths that komrade just reported.
   Consent is per path: what changes later in a path that I named is covered, and a path that I did not name never is.

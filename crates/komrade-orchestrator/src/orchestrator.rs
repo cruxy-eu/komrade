@@ -170,7 +170,7 @@ where
                 if removal == Removal::Kept {
                     tracing::warn!(
                         issue = %number,
-                        "kept the worktree of deleted issue: it holds uncommitted or unpushed work"
+                        "kept the worktree of deleted issue: it holds uncommitted or unpushed work, or another repository"
                     );
                 }
                 self.remove_finalizer(number, finalizers::worktree()).await

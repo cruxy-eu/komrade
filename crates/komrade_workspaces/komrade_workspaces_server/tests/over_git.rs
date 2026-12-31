@@ -168,10 +168,22 @@ impl WorkspacesContext for Parts {
     }
 }
 
-/// Nothing runs in any workspace.
+/// The forges, which know nothing.
 struct Nobody;
 
-impl Occupants for Nobody {
+/// What komrade runs in any directory.
+type There = Result<BTreeSet<core::Occupant>, core::ReadOccupantsError>;
+
+struct Sessions(There);
+
+fn claude() -> core::Occupant {
+    core::Occupant {
+        id: "claude".into(),
+        name: "claude".to_owned(),
+    }
+}
+
+impl Occupants for Sessions {
     async fn enroll(&self, _: &WorkspaceAddress, _: &Path) -> Result<(), EnrollError> {
         Ok(())
     }
@@ -195,8 +207,8 @@ impl Occupants for Nobody {
         Ok(BTreeMap::new())
     }
 
-    async fn within(&self, _: &Path) -> Result<BTreeSet<core::Occupant>, core::ReadOccupantsError> {
-        Ok(BTreeSet::new())
+    async fn within(&self, _: &Path) -> There {
+        self.0.clone()
     }
 
     async fn end(
@@ -351,19 +363,32 @@ struct Served {
 impl Served {
     /// With the directory of the project at `project`, once that was searched.
     async fn over(root: &Path, project: &Path) -> Self {
-        Self::start(authz(), BTreeSet::new(), root, project).await
+        Self::with_sessions(Ok(BTreeSet::new()), root, project).await
+    }
+
+    /// The same while komrade runs what is `there`.
+    async fn with_sessions(there: There, root: &Path, project: &Path) -> Self {
+        Self::start(authz(), BTreeSet::new(), there, root, project).await
     }
 
     /// The same with `kept` as its workspace. The project has `github.com/acme/widgets` too, which is at `forge/widgets`
     /// below `root`.
     async fn with(kept: core::Workspace, root: &Path, project: &Path) -> Self {
         let widgets = "github.com/acme/widgets".parse().expect("a repository");
-        Self::start(kept, BTreeSet::from([widgets]), root, project).await
+        Self::start(
+            kept,
+            BTreeSet::from([widgets]),
+            Ok(BTreeSet::new()),
+            root,
+            project,
+        )
+        .await
     }
 
     async fn start(
         kept: core::Workspace,
         repositories: BTreeSet<NamedRepository>,
+        there: There,
         root: &Path,
         project: &Path,
     ) -> Self {
@@ -385,7 +410,7 @@ impl Served {
                     forge: root.join("forge"),
                 },
             },
-            Nobody,
+            Sessions(there),
             Nobody,
             MemoryOutside::default(),
             laptop(),
@@ -586,6 +611,62 @@ async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_t
     let made = made.expect("made");
     assert_eq!(made.address.to_string(), "kp/links");
     assert_eq!(made.worktrees.len(), 2);
+}
+
+#[tokio::test]
+async fn a_worktree_is_not_taken_back_while_a_session_is_in_its_workspace_or_may_be() {
+    let not_known = core::ReadOccupantsError {
+        reason: "tmux does not answer".to_owned(),
+    };
+    for (there, why) in [
+        (Ok(BTreeSet::from([claude()])), "`claude`"),
+        (Err(not_known), "tmux does not answer"),
+    ] {
+        let directory = TempDir::new().expect("a temporary directory");
+        let root = directory.path().canonicalize().expect("a path");
+        let project = root.join("kp");
+        clone_with_a_worktree(&project, "platform");
+        clone_with_a_worktree(&project, "docs");
+        // The last one that is made.
+        let hook = fails_to_check_out(&root, &project.join("platform"), ":");
+        let served = Served::with_sessions(there, &root, &project).await;
+        let branch = StartOn::New("fix/links".parse().expect("a branch"));
+
+        let failed = served.client.start_workspace(links(branch)).await;
+
+        let made = project.join("links/docs");
+        let Err(StartWorkspaceError::NotFinished { reason, .. }) = failed.expect("answered") else {
+            panic!("it stays as unfinished");
+        };
+        assert!(reason.contains(&made.display().to_string()), "{reason}");
+        assert!(reason.contains(why), "{reason}");
+        assert!(made.join(".git").exists());
+        assert!(!project.join("links/platform").exists());
+        fs::remove_file(&hook).expect("removed");
+    }
+}
+
+#[tokio::test]
+async fn the_directory_of_a_workspace_stays_under_a_session_also_when_no_worktree_was_made() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().canonicalize().expect("a path");
+    let project = root.join("kp");
+    clone_with_a_worktree(&project, "platform");
+    clone_with_a_worktree(&project, "docs");
+    // The first one that is made.
+    fails_to_check_out(&root, &project.join("docs"), ":");
+    let there = Ok(BTreeSet::from([claude()]));
+    let served = Served::with_sessions(there, &root, &project).await;
+    let branch = StartOn::New("fix/links".parse().expect("a branch"));
+
+    let failed = served.client.start_workspace(links(branch)).await;
+
+    let failed = failed.expect("answered");
+    assert!(
+        matches!(failed, Err(StartWorkspaceError::NotStarted { .. })),
+        "{failed:?}"
+    );
+    assert!(project.join("links").exists());
 }
 
 #[tokio::test]

@@ -1,4 +1,7 @@
+use std::path::PathBuf;
+
 use komrade_git::GitBackend;
+use komrade_git::command::other_repository_in;
 use komrade_session::{Answer, AskedBy, Caller, FindSessionError, Request, Session};
 
 use crate::client::Context;
@@ -29,6 +32,9 @@ pub enum RemoveSessionError {
     UncommittedChanges,
     #[error("the session has unpushed commits; use --force to remove it anyway")]
     UnpushedCommits,
+    /// Git ignores it, and would remove it without a word.
+    #[error("its worktree holds another git repository, `{}`, which would go with it", repository.display())]
+    HoldsRepository { repository: PathBuf },
     #[error(
         "other sessions live in its worktree: {}; end them first",
         names_of(sessions)
@@ -191,6 +197,10 @@ fn remove_worktree<C: Context>(
             .map_err(|error| failed(error.to_string()))?;
         if has_unpushed {
             return Err(RemoveSessionError::UnpushedCommits);
+        }
+        let other = other_repository_in(&session.path);
+        if let Some(repository) = other.map_err(|error| failed(error.to_string()))? {
+            return Err(RemoveSessionError::HoldsRepository { repository });
         }
     }
 

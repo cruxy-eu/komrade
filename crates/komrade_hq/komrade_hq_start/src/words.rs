@@ -577,7 +577,7 @@ impl NotTold {
 
 pub(crate) fn not_answered(reason: &str, not_told: Option<&NotTold>) -> String {
     let said = format!(
-        "Whether it was made is not known: {} When it was, it is offered above to be opened.",
+        "Whether it was made is not known: {} Create it again: the name stays, so no second one is made.",
         sentence(reason)
     );
     match not_told {

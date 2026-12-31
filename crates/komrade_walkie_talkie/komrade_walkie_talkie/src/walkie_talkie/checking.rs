@@ -9,13 +9,13 @@ use super::{
     LoadedMailbox, LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer,
 };
 use crate::addresses::{AddressBook, AddressesError};
-use crate::contracts::{MailChanges, MailOf};
+use crate::contracts::{KeptReplies, KeptReply, MailChanges, MailOf};
 use crate::delivery::Given;
 use crate::mailbox::{Mailbox, Wakes};
-use crate::message::{Holder, Message, Reader, Safehouse, Writer};
+use crate::message::{Holder, Message, Writer};
 use crate::requests::{
-    Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, Reference, Sought,
-    Then, WaitsForMain,
+    Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, Sought, Then,
+    WaitsForMain,
 };
 
 /// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
@@ -194,7 +194,9 @@ impl WalkieTalkie {
                 self.hand_over_these(checking, mailboxes, unread, Again::New)
             }
             Sought::RepliesTo(message) => {
-                let wanted = safehouse_of(message, &checking.by);
+                let wanted = Wanted::Replies {
+                    to: message.clone(),
+                };
                 let stage = Stage::ToHandOverReplies {
                     message: message.clone(),
                     checking,
@@ -207,12 +209,12 @@ impl WalkieTalkie {
 
     pub(super) fn hand_over_replies(
         &self,
-        message: &MessageId,
+        message: MessageId,
         checking: Checking,
         mailboxes: Mailboxes,
-        safehouse: Option<&Safehouse>,
+        kept: Option<KeptReplies>,
     ) -> Step {
-        match replies_to(message, &checking.by, safehouse) {
+        match replies_of_others(message, &checking.by, kept) {
             Ok(replies) => self.hand_over_these(checking, mailboxes, replies, Again::New),
             Err(refused) => Step::done(Answer::Checked(Err(refused))),
         }
@@ -415,22 +417,31 @@ pub(super) fn begin_check(
     Step::Load(Box::new(Stage::ToCheck(checking)), Wanted::Mailboxes { of })
 }
 
+/// Looks for what is `sought`. Nothing is unread in the mailboxes of `nothing_for`, which are not read again.
 pub(super) fn begin_look(
     actor: Actor,
     addresses: Result<AddressBook, AddressesError>,
     sought: Sought,
+    nothing_for: Option<&BTreeSet<Holder>>,
 ) -> Step {
     let Looks { by, holders, .. } = match looks(&actor, addresses) {
         Ok(looks) => looks,
         Err(refused) => return Step::done(Answer::LookedFor(Err(refused))),
     };
+    let is_known = |it: &Holder| nothing_for.is_some_and(|known| known.contains(it));
     match sought {
+        // They may read the mail of another workspace by now.
+        Sought::Unread if holders.iter().all(is_known) => {
+            Step::done(Answer::LookedFor(Ok(Arrived::NotYet)))
+        }
         Sought::Unread => {
             let of = MailOf::Holders(holders);
             Step::Load(Box::new(Stage::ToLook { by }), Wanted::Mailboxes { of })
         }
         Sought::RepliesTo(message) => {
-            let wanted = safehouse_of(&message, &by);
+            let wanted = Wanted::Replies {
+                to: message.clone(),
+            };
             Step::Load(Box::new(Stage::ToLookForReplies { message, by }), wanted)
         }
     }
@@ -460,43 +471,43 @@ pub(super) fn looked(
     })
 }
 
+/// A reply that cannot be read ends the wait too: it is there, and a check names it.
 pub(super) fn looked_for_replies(
-    message: &MessageId,
+    message: MessageId,
     by: &Writer,
-    safehouse: Option<&Safehouse>,
+    kept: Option<KeptReplies>,
 ) -> Result<Arrived, CheckError> {
-    let replies = replies_to(message, by, safehouse)?;
+    let replies = replies_of_others(message, by, kept)?;
     Ok(match replies.is_empty() {
         true => Arrived::NotYet,
         false => Arrived::Yes,
     })
 }
 
-/// The safehouse of a message that `by` sent.
-fn safehouse_of(message: &MessageId, by: &Writer) -> Wanted {
-    Wanted::Safehouse {
-        named: Reference::Message(message.clone()),
-        reader: Reader::These(vec![Holder::from(by)]),
-    }
-}
-
-/// The replies that `safehouse` has to a message that `by` sent, the first one first. What they add to it themselves is
-/// none.
-fn replies_to(
-    message: &MessageId,
+/// The replies to a `message` that `by` sent, the first one first. What they add to it themselves is none.
+///
+/// One that nobody can read may be the one that they wait for, when it went to them.
+fn replies_of_others(
+    message: MessageId,
     by: &Writer,
-    safehouse: Option<&Safehouse>,
+    kept: Option<KeptReplies>,
 ) -> Result<Vec<MessageId>, CheckError> {
-    let is_theirs = |it: &&Safehouse| it.message(message).is_some_and(|it| it.by == *by);
-    let Some(safehouse) = safehouse.filter(is_theirs) else {
-        return Err(CheckError::NotSentByYou {
-            message: message.clone(),
-        });
+    let Some(kept) = kept.filter(|it| it.to == *by) else {
+        return Err(CheckError::NotSentByYou { message });
     };
-    let is_reply =
-        |it: &&Message| it.replied_to().is_some_and(|it| it.message == *message) && it.by != *by;
-    let replies = safehouse.messages().filter(is_reply);
-    Ok(replies.map(|it| it.id.clone()).collect())
+    let theirs = Holder::from(by);
+    let replies = kept.replies.into_iter().filter_map(|it| match it {
+        KeptReply::Reply { id, by: from } => (from != *by).then_some(id),
+        KeptReply::Unreadable {
+            id,
+            by: from,
+            holder,
+        } => {
+            let may_be_one = from.as_ref() != Some(by) && holder.is_none_or(|it| it == theirs);
+            may_be_one.then_some(id)
+        }
+    });
+    Ok(replies.collect())
 }
 
 /// As many characters as a message takes at most in what is printed of a check.

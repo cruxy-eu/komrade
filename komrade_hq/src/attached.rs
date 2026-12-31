@@ -17,7 +17,7 @@ use tokio::sync::{Semaphore, mpsc as from_the_window};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::follow::{Arrived, Batch, FollowConfiguration, not_answered};
+use crate::follow::{Arrived, Batch, FollowConfiguration, START_THE_NEW_DAEMON, not_answered};
 use crate::hq::Input;
 
 /// What a terminal writes within this time reaches the window as one: it draws no more often.
@@ -437,8 +437,7 @@ fn reason(error: &SubjectStreamError) -> String {
     match error {
         SubjectStreamError::Unreachable => "the daemon does not answer".to_owned(),
         SubjectStreamError::NotServed { .. } => {
-            "the daemon is older than this app. After an update, `komrade daemon install` starts the new one."
-                .to_owned()
+            format!("the daemon is older than this app. {START_THE_NEW_DAEMON}")
         }
         SubjectStreamError::Closed { reason } => reason.clone(),
         error => error.to_string(),

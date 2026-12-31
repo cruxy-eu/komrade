@@ -14,6 +14,8 @@ use super::{TmuxPty, TmuxSession};
 /// server, so it shows up next to the user's own sessions.
 pub struct TmuxPtyBackend<C: Context> {
     pub(super) ctx: Arc<C>,
+    /// What a user is told to do when there is no tmux, after that it was not found.
+    when_missing: &'static str,
 }
 
 impl TmuxPtyBackend<TmuxContext> {
@@ -25,7 +27,37 @@ impl TmuxPtyBackend<TmuxContext> {
 
 impl<C: Context> TmuxPtyBackend<C> {
     pub fn new(ctx: Arc<C>) -> Self {
-        Self { ctx }
+        Self {
+            ctx,
+            when_missing: "",
+        }
+    }
+
+    /// The same, which tells a user to do `advice` when there is no tmux: that depends on who runs this.
+    pub fn advising_when_missing(self, advice: &'static str) -> Self {
+        Self {
+            when_missing: advice,
+            ..self
+        }
+    }
+
+    /// What a user is told to do when there is no tmux.
+    pub fn when_missing(&self) -> &'static str {
+        self.when_missing
+    }
+
+    /// What a user reads of a listing that failed: that tmux could not be run, when it could not.
+    fn listing_failed(&self, error: &TmuxError) -> String {
+        match error {
+            TmuxError::IoError(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let said = format!("tmux was not found on the `PATH`. {}", self.when_missing);
+                said.trim_end().to_owned()
+            }
+            TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
+            TmuxError::NotAvailable => "tmux could not be found".to_owned(),
+            TmuxError::NoAnswer { .. } | TmuxError::NotAsked => error.to_string(),
+            other => format!("tmux failed: {}", other.to_string().trim()),
+        }
     }
 
     pub(super) fn client(&self) -> Client<&C::Backend> {
@@ -39,7 +71,7 @@ impl<C: Context> TmuxPtyBackend<C> {
         created: Result<NewSessionOutput, TmuxError>,
         name: &PtyName,
         dir: &Path,
-        failed: impl FnOnce() -> SpawnError,
+        failed: impl FnOnce(String) -> SpawnError,
     ) -> exn::Result<TmuxPty<C>, SpawnError> {
         match created {
             Err(error @ TmuxError::NoAnswer { .. }) => {
@@ -57,7 +89,8 @@ impl<C: Context> TmuxPtyBackend<C> {
                     }),
                 }
             }
-            created => Ok(self.started(name, created.or_raise(failed)?.line, dir)),
+            Err(error) => bail!(failed(error.to_string().trim().to_owned())),
+            Ok(created) => Ok(self.started(name, created.line, dir)),
         }
     }
 
@@ -125,7 +158,10 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             .start_directory(&cwd.to_string_lossy())
             .shell_command(cmd)
             .execute();
-        self.came_to(created, name, cwd, || SpawnError::Failed(cmd.to_string()))
+        self.came_to(created, name, cwd, |reason| SpawnError::Failed {
+            command: cmd.to_string(),
+            reason,
+        })
     }
 
     /// No command is passed, so tmux starts its own `default-command` (or
@@ -139,7 +175,10 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             .session_name(name.as_str())
             .start_directory(&cwd.to_string_lossy())
             .execute();
-        self.came_to(created, name, cwd, || SpawnError::ShellFailed(name.clone()))
+        self.came_to(created, name, cwd, |reason| SpawnError::ShellFailed {
+            name: name.clone(),
+            reason,
+        })
     }
 
     /// The name is looked up in the list of the sessions: tmux itself takes a name for an ID, a client or a pattern
@@ -149,7 +188,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             Ok(sessions) => sessions,
             Err(error) if says_no_server(&error) => bail!(ConnectError::NotFound),
             Err(error) => bail!(ConnectError::NotListed {
-                reason: listing_failed(&error),
+                reason: self.listing_failed(&error),
             }),
         };
         let Some(found) = sessions
@@ -187,19 +226,9 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
                 .collect()),
             Err(error) if says_no_server(&error) => Ok(Vec::new()),
             Err(error) => bail!(ConnectError::NotListed {
-                reason: listing_failed(&error),
+                reason: self.listing_failed(&error),
             }),
         }
-    }
-}
-
-/// What a user reads of a listing that failed: that tmux could not be run, when it could not.
-fn listing_failed(error: &TmuxError) -> String {
-    match error {
-        TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
-        TmuxError::NotAvailable => "tmux could not be found".to_owned(),
-        TmuxError::NoAnswer { .. } | TmuxError::NotAsked => error.to_string(),
-        other => format!("tmux failed: {}", other.to_string().trim()),
     }
 }
 
@@ -271,7 +300,19 @@ mod tests {
     fn a_listing_that_failed_says_when_tmux_could_not_be_run() {
         let missing = TmuxError::IoError(std::io::Error::from(std::io::ErrorKind::NotFound));
 
-        assert!(listing_failed(&missing).starts_with("tmux could not be run: "));
+        let backend = mock_backend(MockBackend::new());
+        let listing_failed = |error: &TmuxError| backend.listing_failed(error);
+        assert_eq!(
+            listing_failed(&missing),
+            "tmux was not found on the `PATH`."
+        );
+        let advised = mock_backend(MockBackend::new()).advising_when_missing("Ask the cook");
+        assert_eq!(
+            advised.listing_failed(&missing),
+            "tmux was not found on the `PATH`. Ask the cook"
+        );
+        let denied = TmuxError::IoError(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(listing_failed(&denied).starts_with("tmux could not be run: "));
         assert_eq!(
             listing_failed(&TmuxError::NotAvailable),
             "tmux could not be found"
@@ -364,6 +405,18 @@ mod tests {
 
         let ended = TmuxPty::called(name, Arc::clone(&backend.ctx)).kill();
         assert!(matches!(*ended.unwrap_err(), KillError::NotKnown { .. }));
+    }
+
+    #[test]
+    fn a_session_that_tmux_refuses_says_what_tmux_said() {
+        let said = "no space for a new session";
+        let (name, at) = (PtyName::new("fix"), Path::new("/work/fix"));
+
+        let shell = mock_backend(MockBackend::new().with_refusal(said)).spawn_shell(&name, at);
+        let command = mock_backend(MockBackend::new().with_refusal(said)).spawn("vim", &name, at);
+        for error in [shell.unwrap_err(), command.unwrap_err()] {
+            assert!(error.to_string().ends_with(said), "{error}");
+        }
     }
 
     #[test]

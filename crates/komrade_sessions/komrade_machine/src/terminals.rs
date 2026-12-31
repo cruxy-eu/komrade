@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName};
+use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName, SpawnError};
 use komrade_session::{
     AttachTerminalError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
     RenameTerminalError, Runs, SessionId, Sizing, StartTerminal, StartTerminalError, StartedBy,
@@ -103,7 +103,7 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
     }
 
     async fn start(&self, start: &StartTerminal) -> Result<(), StartTerminalError> {
-        let failed = |reason: String| StartTerminalError {
+        let failed = |reason: String| StartTerminalError::NotStarted {
             name: start.name.clone(),
             reason,
         };
@@ -113,7 +113,13 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
             Runs::Shell => backend.spawn_shell(&name, &start.directory),
             Runs::Command { command } => backend.spawn(command, &name, &start.directory),
         };
-        started.map(drop).map_err(|error| failed(error.to_string()))
+        started.map(drop).map_err(|error| match &*error {
+            SpawnError::NotKnown { reason, .. } => StartTerminalError::Unclear {
+                name: start.name.clone(),
+                reason: reason.clone(),
+            },
+            SpawnError::Failed { .. } | SpawnError::ShellFailed { .. } => failed(error.to_string()),
+        })
     }
 
     async fn attach(

@@ -407,7 +407,7 @@ fn an_answer_that_never_left_is_told_when_its_question_ended_while_hq_was_cut_of
     assert!(events.contains(&QuestionsEvent::LooksUp {
         question: question.clone()
     }));
-    let said = komrade_hq_questions::LookedUp::IsOver;
+    let said = komrade_hq_questions::LookedUp::IsOver { counts: None };
     let events = questions.handle(QuestionsInput::LookedUp { question, said }, at(901));
     let told = events.iter().find_map(|it| match it {
         QuestionsEvent::NotAnswered { reason, .. } => Some(reason),

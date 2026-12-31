@@ -2079,6 +2079,47 @@ fn a_refusal_keeps_what_i_typed_and_is_gone_when_i_change_it() {
 }
 
 #[test]
+fn what_may_be_made_is_asked_for_again_by_the_same_name_and_not_by_a_new_one() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "Partition metrics");
+    let (question, first, _) = window.create();
+
+    // Not through the window, which answers at once.
+    let reason = "the daemon gave no answer".to_owned();
+    let outcome = Outcome::NotAnswered { reason };
+    let events = window.start.handle(StartInput::Ended { question, outcome });
+
+    let proposes = |it: &StartEvent| matches!(it, StartEvent::ProposalsAsked { .. });
+    assert!(!events.iter().any(proposes), "{events:?}");
+    let problem = window.form().problem.clone().expect("what is not known");
+    assert!(problem.contains("not known"), "{problem}");
+    let (_, second, _) = window.create();
+    assert_eq!(second, first, "the daemon refuses a name that is taken");
+}
+
+#[test]
+fn what_may_be_made_of_an_item_is_not_looked_up_again_on_a_forge_that_did_not_answer_yet() {
+    let mut start = without_proposals();
+    let at_once = typed(&mut start, "after a");
+    answer_from_the_fixtures(&mut start, &at_once);
+    start.handle(StartInput::Command(StartCommand::Next));
+    let events = create(&mut start);
+    let question = events.iter().find_map(|it| match it {
+        StartEvent::ItemTextAsked { question, .. } => Some(*question),
+        _ => None,
+    });
+    let question = question.expect("its text is read first");
+
+    let reason = "the daemon gave no answer".to_owned();
+    let outcome = Outcome::NotAnswered { reason };
+    let events = start.handle(StartInput::Ended { question, outcome });
+
+    // The same item may come back with a workspace of another name.
+    assert_eq!(events, []);
+    assert_eq!(form(&start).button, ButtonView::On("Create"));
+}
+
+#[test]
 fn everything_made_closes_the_dialog_and_goes_to_the_workspace() {
     let (mut window, question) = making("login");
     let workspace = address("platform/0.19/login");

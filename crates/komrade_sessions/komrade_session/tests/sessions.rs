@@ -586,7 +586,7 @@ fn a_session_whose_terminal_does_not_start_stays_kept_and_says_so() {
     let outputs = sessions.handle(
         Input::Started {
             ticket: TICKET,
-            result: Err(StartTerminalError {
+            result: Err(StartTerminalError::NotStarted {
                 name: name("fix-login"),
                 reason: "no server".to_owned(),
             }),
@@ -604,6 +604,60 @@ fn a_session_whose_terminal_does_not_start_stays_kept_and_says_so() {
         )))]
     );
     assert_eq!(sessions.records().len(), 1);
+}
+
+#[test]
+fn a_session_whose_terminal_may_have_started_stays_kept_and_says_that_it_is_not_known() {
+    let mut sessions = sessions(&[], &[], &[]);
+    ask(
+        &mut sessions,
+        Request::Start(Box::new(start("/work/fix-login"))),
+    );
+    saved(&mut sessions);
+    let reason = || "tmux hangs".to_owned();
+
+    let result = Err(StartTerminalError::Unclear {
+        name: name("fix-login"),
+        reason: reason(),
+    });
+    let ticket = TICKET;
+    let outputs = sessions.handle(Input::Started { ticket, result }, now());
+
+    let not_known = StartSessionError::StartUnclear {
+        name: name("fix-login"),
+        reason: reason(),
+    };
+    assert_eq!(outputs, [answer(Answer::Started(Err(not_known)))]);
+    assert_eq!(sessions.records().len(), 1);
+}
+
+#[test]
+fn a_shell_and_a_terminal_that_is_started_again_may_have_started_too() {
+    let mut sessions = with_terminals(&[session("abc123", "fix-login")], &[]);
+    let mut unclear = |request, terminal: &str| {
+        ask(&mut sessions, request);
+        let result = Err(StartTerminalError::Unclear {
+            name: name(terminal),
+            reason: "tmux hangs".to_owned(),
+        });
+        let ticket = TICKET;
+        sessions.handle(Input::Started { ticket, result }, now())
+    };
+
+    let shell = unclear(open_shell("/work/new", &["new"], None), "new");
+    let again = unclear(open("abc123", Show::LastUsed), "fix-login");
+
+    let reason = || "tmux hangs".to_owned();
+    let of_shell = OpenShellError::StartUnclear {
+        name: name("new"),
+        reason: reason(),
+    };
+    let of_session = OpenSessionError::StartUnclear {
+        name: name("fix-login"),
+        reason: reason(),
+    };
+    assert_eq!(shell, [answer(Answer::ShellOpened(Err(of_shell)))]);
+    assert_eq!(again, [answer(Answer::Opened(Err(of_session)))]);
 }
 
 #[test]
@@ -1575,7 +1629,7 @@ fn a_shell_that_does_not_start_or_is_not_shown_says_which() {
     let not_started = sessions.handle(
         Input::Started {
             ticket: TICKET,
-            result: Err(komrade_session::StartTerminalError {
+            result: Err(komrade_session::StartTerminalError::NotStarted {
                 name: name("new"),
                 reason: "no server".to_owned(),
             }),

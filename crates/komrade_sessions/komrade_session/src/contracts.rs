@@ -269,10 +269,12 @@ pub enum ReadTerminalError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the terminal `{name}` could not be started: {reason}")]
-pub struct StartTerminalError {
-    pub name: TerminalName,
-    pub reason: String,
+pub enum StartTerminalError {
+    #[error("the terminal `{name}` could not be started: {reason}")]
+    NotStarted { name: TerminalName, reason: String },
+    /// Nobody said in time how it went, so it may run.
+    #[error("whether the terminal `{name}` started is not known: {reason}")]
+    Unclear { name: TerminalName, reason: String },
 }
 
 /// Why a terminal was not attached to.

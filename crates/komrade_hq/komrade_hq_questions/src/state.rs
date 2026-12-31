@@ -282,13 +282,24 @@ pub struct QuestionsView {
     pub names: Names,
     /// How the question in the Briefing moves.
     pub motion: Motion,
-    /// What I have for the question that I am at, while I can answer it here.
+    /// What I have for the question that I am at, and `writing_is` says what that is.
     pub writing: Option<Writing>,
+    pub writing_is: WritingIs,
     pub field: Field,
     /// The question whose answer `⌘Z` takes back.
     pub answered_last: Option<ItemId>,
     /// What did not leave yet, and has no row that says so where I am.
     pub leaves: Option<Leaves>,
+}
+
+/// What it is that I have for the question that I am at.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WritingIs {
+    /// An answer that I can give.
+    #[default]
+    MyAnswer,
+    /// What I typed and did not send before the question ended. Nothing sends it any more.
+    NotSent,
 }
 
 /// An answer of mine that did not leave yet, for whoever does not see its question.
@@ -323,6 +334,7 @@ impl Default for QuestionsView {
             names: Names::default(),
             motion: Motion::Still,
             writing: None,
+            writing_is: WritingIs::default(),
             field: Field::HasNot,
             answered_last: None,
             leaves: None,
@@ -577,6 +589,9 @@ pub struct QuestionsState {
     not_sent: u64,
     /// What I have for each question that I did not answer. It is there for as long as the window.
     writing: BTreeMap<QuestionId, Writing>,
+    /// What I had typed for a question that ended, when I began to change its answer. It is there again when nothing
+    /// comes of that.
+    before_the_change: BTreeMap<QuestionId, Writing>,
     changing: Option<Changing>,
     field: Field,
     /// Until when no key answers, because the question came or changed under me.
@@ -774,16 +789,59 @@ impl QuestionsState {
         }
         // What I type stays in the field until I leave it, whatever becomes of its question: the rest of a sentence would
         // be commands otherwise, and could go to a terminal.
-        let is_typing = self.is_typing() && !is_another && self.filter == Filter::Open;
-        let writing = self
-            .selected()
-            .filter(|it| self.shows_the_question() && (it.takes_an_answer() || is_typing));
+        let is_typing = self.is_typing() && !is_another;
+        if is_another {
+            self.goes_to_what_was_not_sent();
+        }
+        let is_there = |it: &&RowView| {
+            let not_sent = self.not_sent_to(it);
+            it.takes_an_answer()
+                || is_typing && self.filter == Filter::Open
+                || not_sent.is_some_and(|it| is_typing || it.has_words())
+        };
+        let writing = self.selected().filter(|_| self.shows_the_question());
+        let writing = writing.filter(is_there);
+        let is = match writing.is_some_and(|it| !it.takes_an_answer()) {
+            true => WritingIs::NotSent,
+            false => WritingIs::MyAnswer,
+        };
         let writing = writing.and_then(|it| self.writing_to(&it.question));
         if is_another || writing.is_none() {
             self.field = Field::HasNot;
         }
         self.view.field = self.field;
         self.view.writing = writing;
+        self.view.writing_is = is;
+    }
+
+    /// What I have for the question of `row`, when that ended before I sent it.
+    fn not_sent_to(&self, row: &RowView) -> Option<&Writing> {
+        let is_over = match row.is {
+            RowIs::Left | RowIs::Decided(_) => !row.takes_an_answer(),
+            RowIs::Open { .. } => false,
+        };
+        let ItemId::Question(id) = &row.question.id else {
+            return None;
+        };
+        let is_answered = self.mine.to(id).is_some_and(is_under_way);
+        self.writing.get(id).filter(|_| is_over && !is_answered)
+    }
+
+    /// The question that I am at, when it ended before I sent what I typed.
+    fn has_what_was_not_sent(&self) -> Option<&Question> {
+        let row = self.selected().filter(|_| self.shows_the_question())?;
+        let has_words = self.not_sent_to(row).is_some_and(Writing::has_words);
+        has_words.then_some(&row.question)
+    }
+
+    /// No part of a question that ended is the next one to answer.
+    fn goes_to_what_was_not_sent(&mut self) {
+        let question = self.has_what_was_not_sent().map(|it| it.id.clone());
+        if let Some(ItemId::Question(id)) = question
+            && let Some(writing) = self.writing.get_mut(&id)
+        {
+            writing.goes_to_my_words();
+        }
     }
 
     fn is_typing(&self) -> bool {
@@ -901,7 +959,9 @@ impl QuestionsState {
                     let answer = self.mine.to(id);
                     answer.is_some_and(|it| it.is == AnswerIs::Sent)
                 };
-                self.writing.retain(|id, _| was_sent(id) || !is_sent(id));
+                let stays = |id: &QuestionId| was_sent(id) || !is_sent(id);
+                self.writing.retain(|id, _| stays(id));
+                self.before_the_change.retain(|id, _| stays(id));
                 self.answered
                     .retain(|id, _| mine.to(id).is_some() && !is_sent(id));
                 self.mine = mine;
@@ -938,7 +998,7 @@ impl QuestionsState {
                 given,
                 counts,
             } => {
-                self.writing.remove(&question);
+                self.forgets_the_change(&question);
                 let known = self.question(&question);
                 let reason = words::dropped(known.as_ref(), &given, counts.as_deref());
                 Some(self.not_answered(question, reason))
@@ -1088,7 +1148,7 @@ impl QuestionsState {
         if let Some(told) = changing.as_ref().and_then(|it| it.told.as_ref())
             && is_the_same(&given, told)
         {
-            self.forgets_what_i_wrote(&id);
+            self.forgets_the_change(&id);
             return None;
         }
         self.answered.insert(id.clone(), question);
@@ -1102,8 +1162,12 @@ impl QuestionsState {
         }))
     }
 
-    fn forgets_what_i_wrote(&mut self, id: &QuestionId) {
-        self.writing.remove(id);
+    /// Nothing comes of what I wrote for the change, and what I had typed before it is there again.
+    fn forgets_the_change(&mut self, id: &QuestionId) {
+        match self.before_the_change.remove(id) {
+            Some(before) => self.writing.insert(id.clone(), before),
+            None => self.writing.remove(id),
+        };
         self.parts.retain(|it| it.question != *id);
     }
 
@@ -1209,7 +1273,8 @@ impl QuestionsState {
                 return self.answers(now, |it, question| it.submit(question));
             }
             QuestionsCommand::GoToPart(part) => {
-                let question = self.takes_an_answer(now)?.clone();
+                let question = self.takes_an_answer(now);
+                let question = question.or_else(|| self.has_what_was_not_sent())?.clone();
                 let mut writing = self.writing_to(&question)?;
                 if let ItemId::Question(id) = question.id {
                     writing.go_to(part);
@@ -1221,12 +1286,17 @@ impl QuestionsState {
                 if row.another == Another::Offered
                     && let ItemId::Question(id) = row.question.id.clone()
                 {
+                    let before = self.writing.get(&id).filter(|it| it.has_words()).cloned();
+                    // With an empty field, what I had typed before an earlier change is still what comes back.
+                    if let Some(before) = before {
+                        self.before_the_change.insert(id.clone(), before);
+                    }
                     self.begins_to_change(&id);
                 }
             }
             QuestionsCommand::LeaveChange => {
                 let changing = self.changing.take()?;
-                self.forgets_what_i_wrote(&changing.question);
+                self.forgets_the_change(&changing.question);
             }
             // Its agent has an answer, so nothing waits for me until later.
             QuestionsCommand::Later if self.changing.is_some() => {}
@@ -1244,8 +1314,10 @@ impl QuestionsState {
             // A click has put the keys there already, so this waits for no rest: only sending does.
             QuestionsCommand::EnterField => {
                 let selected = self.selected().filter(|it| it.takes_an_answer());
-                selected.filter(|_| self.shows_the_question())?;
-                self.field = Field::HasTheKeys;
+                let selected = selected.filter(|_| self.shows_the_question());
+                if selected.is_some() || self.has_what_was_not_sent().is_some() {
+                    self.field = Field::HasTheKeys;
+                }
             }
             QuestionsCommand::LeaveField => self.field = Field::HasNot,
             // What I type is mine, also while no key answers.
@@ -1441,6 +1513,7 @@ impl QuestionsState {
             names: Names::new(&addresses, None),
             motion: Motion::Still,
             writing: None,
+            writing_is: WritingIs::default(),
             field: Field::HasNot,
             answered_last: self.mine.last().cloned().map(ItemId::Question),
             leaves: self.leaves_unseen(&rows),
