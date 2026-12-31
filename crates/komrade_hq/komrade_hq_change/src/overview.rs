@@ -316,11 +316,13 @@ pub struct Overview {
 impl Overview {
     /// The stream of the change begins, or begins again, with `content`.
     pub fn begin(&mut self, content: PullRequestContent, summary: &ChangeSummary) {
-        let last = match content.last {
-            Some(last) => LastSaid::Another(last),
-            None => LastSaid::Nothing,
-        };
         let state = content.state;
+        let last = match (content.last, &self.last) {
+            (Some(last), _) => LastSaid::Another(last),
+            // A daemon that just started still reads what the one before it knew.
+            (None, Some((at, _))) if state == ContentState::Reading => LastSaid::Same { at: *at },
+            (None, _) => LastSaid::Nothing,
+        };
         self.take(ContentNow { state, last }, summary);
     }
 
