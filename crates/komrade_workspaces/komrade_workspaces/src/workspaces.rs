@@ -137,6 +137,9 @@ pub struct Workspaces {
     /// Those that this daemon began to make or to end, or was asked to finish. What is unfinished and not among them
     /// was cut off before it started. They stay when their project goes, which may come back.
     begun: BTreeSet<WorkspaceAddress>,
+    /// Those that were not finished because a git of an earlier daemon was still at work. They count as cut off again
+    /// when the next search is due.
+    left_to_git: BTreeSet<WorkspaceAddress>,
     /// Who asked for each request that is not answered yet.
     asked_by: BTreeMap<RequestId, AskedBy>,
     /// The workspaces that are to be finished or to end, by the requests that are not answered yet.
@@ -1139,6 +1142,7 @@ impl Workspaces {
             cloning: BTreeMap::new(),
             held: Vec::new(),
             begun: BTreeSet::new(),
+            left_to_git: BTreeSet::new(),
             asked_by: BTreeMap::new(),
             asked_about: BTreeMap::new(),
             not_finished: BTreeMap::new(),
@@ -1248,7 +1252,10 @@ impl Workspaces {
                 self.search_outside().into_iter().collect()
             }
             Input::LookedAt => self.looked_at(),
-            Input::SearchDue => self.look_again(),
+            Input::SearchDue => {
+                self.finish_what_was_left_to_git();
+                self.look_again()
+            }
             Input::SearchNow => {
                 self.outdate_all();
                 self.search_all()

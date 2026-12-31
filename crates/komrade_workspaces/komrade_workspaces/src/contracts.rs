@@ -707,6 +707,9 @@ pub enum MakeWorktreeError {
     PathTaken { path: PathBuf },
     #[error("the worktree `{}` was not made: {reason}", path.display())]
     NotMade { path: PathBuf, reason: String },
+    /// A git that an earlier daemon started still works in its clone, and may be making it. That ends by itself.
+    #[error("the worktree `{}` is not made yet: git is still at work in its clone", path.display())]
+    GitAtWork { path: PathBuf },
     /// Something of it is there all the same: `error` says what.
     #[error("the worktree `{}` was not made whole: {reason}: {error}", path.display())]
     HalfMade {

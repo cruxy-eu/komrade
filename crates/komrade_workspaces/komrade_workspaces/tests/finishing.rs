@@ -2013,6 +2013,47 @@ fn what_was_cut_off_is_listed_once_its_directory_was_searched_and_until_it_was_t
     assert_eq!(unfinished(&hub), Vec::<String>::new());
 }
 
+/// A hub that was to finish `kp/fix-links`, which was not made because of `error`.
+fn hub_that_did_not_finish(error: MakeWorktreeError) -> Workspaces {
+    let mut hub = hub(&[links(&[PLATFORM], Some(Unfinished::Making))], vec![]);
+    finish(&mut hub, "kp/fix-links");
+    hears(&mut hub, taken(&["main"], &["main"]));
+    let left = vec![];
+    let made = Err(WorktreesNotMade { error, left });
+    hears(&mut hub, Input::WorktreesMade { id: ID, made });
+    hub
+}
+
+#[test]
+fn what_git_was_still_at_work_on_is_finished_when_the_next_search_is_due() {
+    let path = LINKS.into();
+    let mut hub = hub_that_did_not_finish(MakeWorktreeError::GitAtWork { path });
+    assert_eq!(unfinished(&hub), Vec::<String>::new());
+
+    hears(&mut hub, Input::SearchDue);
+
+    assert_eq!(unfinished(&hub), ["kp/fix-links"]);
+    let again = finish(&mut hub, "kp/fix-links");
+    assert!(
+        matches!(again.as_slice(), [Output::ReadTaken { .. }]),
+        "{again:?}"
+    );
+    hears(&mut hub, Input::SearchDue);
+    assert_eq!(unfinished(&hub), Vec::<String>::new(), "it is being tried");
+}
+
+#[test]
+fn what_failed_for_another_reason_waits_for_the_next_daemon() {
+    let mut hub = hub_that_did_not_finish(MakeWorktreeError::NotMade {
+        path: LINKS.into(),
+        reason: "the disk is full".into(),
+    });
+
+    hears(&mut hub, Input::SearchDue);
+
+    assert_eq!(unfinished(&hub), Vec::<String>::new());
+}
+
 #[test]
 fn a_request_that_comes_before_the_search_leaves_what_was_cut_off_to_be_finished_as_it_was_asked_for()
  {

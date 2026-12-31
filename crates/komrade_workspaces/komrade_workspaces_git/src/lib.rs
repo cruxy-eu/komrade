@@ -465,14 +465,14 @@ fn make(worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
             if let Some(link) = link_to(path, within) {
                 return Err(not_made(worktree, is_a_link(&link)));
             }
-            let at_work = AtWork::alone(&common).map_err(|error| not_made(worktree, error))?;
+            let at_work = AtWork::alone(&common).map_err(|error| not_held(worktree, error))?;
             if let Some(made) = clear_for(worktree, &common)? {
                 return Ok(made);
             }
             Ok(at_work)
         }
     }
-    .map_err(|error| not_made(worktree, error))?;
+    .map_err(|error| not_held(worktree, error))?;
     let in_clone = format!("refs/heads/{branch}");
     let on_origin = format!("refs/remotes/origin/{branch}");
 
@@ -1109,6 +1109,16 @@ fn not_made(worktree: &WorktreeToMake, reason: impl ToString) -> MakeWorktreeErr
     MakeWorktreeError::NotMade {
         path: worktree.path.clone(),
         reason: reason.to_string(),
+    }
+}
+
+/// That `worktree` was not made, because its clone could not be held.
+fn not_held(worktree: &WorktreeToMake, error: std::io::Error) -> MakeWorktreeError {
+    match error.kind() {
+        ErrorKind::ResourceBusy => MakeWorktreeError::GitAtWork {
+            path: worktree.path.clone(),
+        },
+        _ => not_made(worktree, error),
     }
 }
 
