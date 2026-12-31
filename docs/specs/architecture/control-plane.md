@@ -965,8 +965,10 @@ It is the one operation of the feature `start`, which has no live state and whic
   After `command-not-started` and `agent-not-started` the session is there too.
 - **The first message is what the client sends**, and not the prompt of the workspace: for an issue that is its title alone.
   The daemon keeps the message nowhere.
+- **Both steps go on when the client stops waiting.**
 - **Nothing is tried again**, also not by the next daemon when this one stops between the two steps.
 
+A `first_session` in `workspace` counts for nothing: one session starts.
 A workspace without a session is `start-workspace` alone.
 
 ### The live state of workspaces

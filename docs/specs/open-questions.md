@@ -248,6 +248,9 @@ By its documentation, Claude Code reads the instructions of a directory below th
 Until somebody tried that by hand, a first message of one word is refused before anything is made, and so is a brief of `komrade agent claude`.
 Empty lines after the word may do as well, which is to be tried in the same way.
 
+[`start-workspace-with-session`](architecture/control-plane.md#starting-a-workspace-with-its-session) refuses such a message only once the workspace is made, because the sessions say it and they are asked second.
+HQ and `komrade workspace start` send none: one word is a name to them, and the agent is told nothing.
+
 #### Blocked until a granted command ends
 
 Claude Code says when it asks for a permission, and when all the tools that it ran next to each other are through, and nothing when I grant one.

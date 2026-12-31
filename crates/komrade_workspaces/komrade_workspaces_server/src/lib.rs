@@ -459,7 +459,7 @@ impl WorkspacesServer {
     }
 
     /// Starts a workspace for the host itself, as `asked_by` whoever asked it to, and answers what a client gets that asks
-    /// for one. `None` when the workspaces do not run.
+    /// for one. `None` when the workspaces do not run, also when they broke off halfway: part of it may be there then.
     ///
     /// The workspace is made to the end, also when this is dropped.
     pub async fn start_workspace(

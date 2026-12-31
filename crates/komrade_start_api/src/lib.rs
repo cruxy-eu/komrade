@@ -40,7 +40,7 @@ impl AnyOperation for StartOperation {
 /// A workspace without a session is [`StartWorkspace`] alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartWorkspaceWithSession {
-    /// Its `first_session` stays empty: that one would start next to this session.
+    /// Its `first_session` counts for nothing here: that one would start next to this session.
     pub workspace: StartWorkspace,
     pub runs: Runs,
 }

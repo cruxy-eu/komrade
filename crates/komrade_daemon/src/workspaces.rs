@@ -12,7 +12,10 @@ use komrade_fleet::{FleetDirectory, FoundClone, ProjectWorkspaces, ProjectWorksp
 use komrade_kernel::{AskedBy, ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
 use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
-use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
+use komrade_sessions_api::{
+    self as sessions_api, Place, Session, SessionList, StartSession, StartSessionError,
+    StartSessionWithAgent, TerminalState,
+};
 use komrade_sessions_server::{
     AgentRuns, AskedAt, EndAllError, ListSessionsError, Rests, SessionAddresses,
     SessionOfWorkspace, SessionsContext, SessionsServer, Speaks, Waiting, WaitsSince,
@@ -280,6 +283,20 @@ pub(crate) trait ServedSessions: Send + Sync {
     /// Every agent, and every helper of one, that waits for me now.
     fn waiting(&self) -> Answered<'_, Result<Waiting, ListSessionsError>>;
 
+    /// Starts a session, for as long as somebody waits for the answer.
+    fn start(
+        &self,
+        asked_by: AskedBy,
+        start: StartSession,
+    ) -> Answered<'_, Result<Session, StartSessionError>>;
+
+    /// The same, with an agent in it.
+    fn start_with_agent(
+        &self,
+        asked_by: AskedBy,
+        start: StartSessionWithAgent,
+    ) -> Answered<'_, Result<Session, StartSessionError>>;
+
     /// Ends the session `id`, with something else that was `asked_by` somebody. Its directory stays.
     fn end(&self, asked_by: AskedBy, id: SessionId) -> Answered<'_, ()>;
 }
@@ -325,6 +342,22 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
 
     fn waiting(&self) -> Answered<'_, Result<Waiting, ListSessionsError>> {
         Box::pin(self.waiting())
+    }
+
+    fn start(
+        &self,
+        asked_by: AskedBy,
+        start: StartSession,
+    ) -> Answered<'_, Result<Session, StartSessionError>> {
+        Box::pin(self.start_session(asked_by, start))
+    }
+
+    fn start_with_agent(
+        &self,
+        asked_by: AskedBy,
+        start: StartSessionWithAgent,
+    ) -> Answered<'_, Result<Session, StartSessionError>> {
+        Box::pin(self.start_session_with_agent(asked_by, start))
     }
 
     fn end(&self, asked_by: AskedBy, id: SessionId) -> Answered<'_, ()> {
