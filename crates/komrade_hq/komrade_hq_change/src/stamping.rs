@@ -483,12 +483,17 @@ impl Stamping {
     /// Nothing was done, as what stands there in the file at `path` is on its way.
     fn is_on_its_way(&mut self, path: &FilePath, does: Option<&Does>) -> ChangeEvent {
         self.nothing_goes_from_the_list();
+        let button = does.and_then(copies_my_words);
         ChangeEvent::Say(Toast {
             about: self.about(does),
-            tone: ToastTone::Warning,
+            tone: match button {
+                // My words are nowhere else, and a warning goes by itself.
+                Some(_) => ToastTone::Failed,
+                None => ToastTone::Warning,
+            },
             title: words::IS_ON_ITS_WAY.to_owned(),
             reason: words::on_its_way(path),
-            button: does.and_then(copies_my_words),
+            button,
         })
     }
 
