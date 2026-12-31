@@ -266,7 +266,12 @@ impl AgentStanding {
     /// ended before the other said something: the start of that one is not left yet on a slow disk.
     pub fn later(held: Option<Self>, left: Option<Self>) -> Option<Self> {
         match (held, left) {
-            (Some(held), Some(left)) if held.run == left.run && left.last <= held.last => {
+            (Some(mut held), Some(left)) if held.run == left.run && left.last <= held.last => {
+                // What is left has only an end that was said, and that goes before one that was seen.
+                if left.ended.is_some() && left.ended != held.ended {
+                    held.ended = left.ended;
+                    held.leave_what_it_finished();
+                }
                 Some(held)
             }
             (Some(held), Some(left))
@@ -1491,6 +1496,18 @@ mod tests {
         let left = after(&[(1, AgentEvent::Started), (3, AgentEvent::Ended)]);
         let held = AgentStanding::after(left.clone(), of_two(4, AgentEvent::Started));
         assert_eq!(AgentStanding::later(held.clone(), left), held);
+    }
+
+    #[test]
+    fn an_end_that_was_said_goes_before_one_that_was_only_seen() {
+        let events = [(1, AgentEvent::Started), (2, own(AgentState::Working))];
+        let left = after(&[&events[..], &[(4, AgentEvent::Ended)]].concat());
+        for seen in [3, 6] {
+            let mut held = after(&events).unwrap();
+            held.end(moment(seen));
+            let known = AgentStanding::later(Some(held), left.clone()).unwrap();
+            assert_eq!(known.ended, Some(order_at(4)), "seen at {seen}");
+        }
     }
 
     #[test]
