@@ -24,6 +24,9 @@
 //!
 //! It does none of its own: it calls `komrade_control_client`.
 
+use std::time::Duration;
+
+use backon::ExponentialBuilder;
 use komrade_control_client::{
     ControlClient, LiveStream, SendError, StreamError, SubjectStream, SubjectStreamError,
 };
@@ -51,6 +54,19 @@ pub use komrade_workspaces_api::{
     BranchName, FolderName, MachineName, ProjectName, Repository, SessionId, WorkspaceAddress,
     WorkspaceName,
 };
+
+const READING_TRIES: usize = 10;
+const READING_FIRST_WAIT: Duration = Duration::from_millis(200);
+const READING_LONGEST_WAIT: Duration = Duration::from_secs(3);
+
+/// How often, and after which waits, a question is asked again that was refused with [`StartWorkspaceError::NotLoaded`]:
+/// the daemon reads the workspaces of a project when it starts.
+pub fn while_it_reads() -> ExponentialBuilder {
+    ExponentialBuilder::default()
+        .with_min_delay(READING_FIRST_WAIT)
+        .with_max_delay(READING_LONGEST_WAIT)
+        .with_max_times(READING_TRIES)
+}
 
 /// The live stream of workspaces: a snapshot of the tree, then what each part of it is now.
 pub type TreeStream = LiveStream<Workspaces>;

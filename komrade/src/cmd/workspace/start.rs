@@ -2,8 +2,10 @@
 //!
 //! The daemon reads my words and says what they would make, and just that is started, as every other client does.
 
+use std::mem;
 use std::path::Path;
 
+use backon::Retryable;
 use clap::Args;
 use komrade_agents::{TextTold, first_message, with_text};
 use komrade_control_client::SendError;
@@ -17,8 +19,9 @@ use komrade_start_api::{
 };
 use komrade_workspaces_client::{
     AskForge, BranchIn, BranchName, FolderName, ForgeItem, ItemKind, MachineName, Placement,
-    ProjectName, Proposal, ProposeWorkspace, Repository, Standing, StartOn, StartWorkspace,
-    StartWorkspaceError, Tree, Workspace, WorkspaceAddress, WorkspaceName,
+    ProjectName, ProjectStatus, ProjectTree, Proposal, Proposals, ProposeWorkspace, Repository,
+    Standing, StartOn, StartWorkspace, StartWorkspaceError, Tree, Workspace, WorkspaceAddress,
+    WorkspaceName, while_it_reads,
 };
 
 use crate::cmd::agent::{AgentArgs, not_started};
@@ -77,6 +80,81 @@ pub async fn workspace_start(args: WorkspaceStartArgs) -> Result<(), CmdError> {
     start_from(&daemon, &here, args).await
 }
 
+/// What the daemon would make of my words, with the tree that they were read by.
+struct Asked {
+    tree: Tree,
+    input: String,
+    proposals: Vec<Proposal>,
+}
+
+enum Unasked {
+    StillReading(StartWorkspaceError),
+    Failed(Exn<CmdError>),
+}
+
+/// Asks the daemon what `args` would be as a workspace, for a command that runs in `here`.
+async fn ask(
+    daemon: &ControlPlane,
+    here: &Path,
+    args: &WorkspaceStartArgs,
+    fleet: &Directory,
+) -> std::result::Result<Asked, Unasked> {
+    // It is read each time: which folder I am in is not known before the workspaces are.
+    let tree = daemon.tree().await.map_err(Unasked::Failed)?;
+    let (within, input) = read(&args.prompt, fleet, &tree, here).map_err(Unasked::Failed)?;
+    let project = &within.project.name;
+    let is_reading = |it: &ProjectTree| it.name == *project && it.status == ProjectStatus::Reading;
+    if tree.projects.iter().any(is_reading) {
+        let project = project.clone();
+        return Err(Unasked::StillReading(StartWorkspaceError::NotLoaded {
+            project,
+        }));
+    }
+    let repositories = args
+        .repositories
+        .iter()
+        .map(|wanted| repository_of(within.project, wanted))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Unasked::Failed)?;
+    let proposed = daemon
+        .workspaces()
+        .propose_workspace(ProposeWorkspace {
+            project: project.clone(),
+            folders: within.folders,
+            input: input.clone(),
+            name: args.name.clone(),
+            branch: None,
+            repositories,
+            base: args.base.clone(),
+            // Words are a name here, and nobody chooses one of the titles that have them.
+            ask: match input.parse::<ItemReference>() {
+                Ok(_) => AskForge::IfOn,
+                Err(_) => AskForge::Known,
+            },
+        })
+        .await
+        .map_err(|error| Unasked::Failed(daemon.unread_answer(&error).into()))?;
+    let refused = match proposed {
+        // The rest is only like my words, and here nobody asks me whether I mean it.
+        Ok(Proposals {
+            refused: Some(refused),
+            ..
+        }) => *refused,
+        Ok(Proposals { proposals, .. }) => {
+            return Ok(Asked {
+                tree,
+                input,
+                proposals,
+            });
+        }
+        Err(refused) => refused,
+    };
+    Err(match refused {
+        StartWorkspaceError::NotLoaded { .. } => Unasked::StillReading(refused),
+        _ => Unasked::Failed(CmdError::failed(refusal(&refused)).into()),
+    })
+}
+
 /// Starts what `args` ask for, for a command that runs in `here`.
 async fn start_from(
     daemon: &ControlPlane,
@@ -84,13 +162,25 @@ async fn start_from(
     args: WorkspaceStartArgs,
 ) -> Result<(), CmdError> {
     let fleet = daemon.fleet_directory().await?;
-    let tree = daemon.tree().await?;
-    let (within, input) = read(&args.prompt, &fleet, &tree, here)?;
-    let repositories = args
-        .repositories
-        .iter()
-        .map(|wanted| repository_of(within.project, wanted))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut is_told = false;
+    let asked = (|| ask(daemon, here, &args, &fleet))
+        .retry(while_it_reads())
+        .when(|error| matches!(error, Unasked::StillReading(_)))
+        .notify(|_, _| {
+            if !mem::replace(&mut is_told, true) {
+                eprintln!("The daemon still reads the workspaces of the project. Waiting for it.");
+            }
+        })
+        .await;
+    let Asked {
+        tree,
+        input,
+        proposals,
+    } = match asked {
+        Ok(asked) => asked,
+        Err(Unasked::StillReading(refused)) => bail!(CmdError::failed(refusal(&refused))),
+        Err(Unasked::Failed(error)) => return Err(error),
+    };
     let parent = match &args.parent {
         Some(words) => {
             let (Named::Exactly(parent) | Named::Loosely(parent)) =
@@ -102,33 +192,6 @@ async fn start_from(
             )
         }
         None => None,
-    };
-
-    let proposed = daemon
-        .workspaces()
-        .propose_workspace(ProposeWorkspace {
-            project: within.project.name.clone(),
-            folders: within.folders,
-            input: input.clone(),
-            name: args.name,
-            branch: None,
-            repositories,
-            base: args.base.clone(),
-            // Words are a name here, and nobody chooses one of the titles that have them.
-            ask: match input.parse::<ItemReference>() {
-                Ok(_) => AskForge::IfOn,
-                Err(_) => AskForge::Known,
-            },
-        })
-        .await
-        .map_err(|error| daemon.unread_answer(&error))?;
-    let proposals = match proposed {
-        // The rest is only like my words, and here nobody asks me whether I mean it.
-        Ok(proposed) => match proposed.refused {
-            Some(refused) => bail!(CmdError::failed(refusal(&refused))),
-            None => proposed.proposals,
-        },
-        Err(refused) => bail!(CmdError::failed(refusal(&refused))),
     };
     let chosen = Chosen::of(&proposals)?;
     if let (StartOn::Existing(branch), Some(_)) = (&chosen.on, &args.base) {
@@ -726,6 +789,62 @@ mod tests {
                 "runs": { "kind": "shell" },
             })
         );
+    }
+
+    #[tokio::test]
+    async fn while_the_workspaces_are_still_being_read_it_waits_and_then_starts_where_i_am() {
+        let proposed = Proposals {
+            proposals: vec![new("kp/0.19/partition-metrics")],
+            refused: None,
+        };
+        let daemon = FakeDaemon::with(Answers {
+            fleet: Some(fleet()),
+            proposed: Ok(proposed),
+            started: Some(Ok(workspace("kp/0.19/partition-metrics"))),
+            tree: tree_of(vec![workspace("kp/0.19/authz")]),
+            reads_for: 2,
+            ..Answers::default()
+        });
+        let args = WorkspaceStartArgs {
+            parent: Some("authz".to_owned()),
+            ..args(&["partition", "metrics"])
+        };
+        // Which folder this is in is not known before the workspaces are.
+        let here = Path::new("/git/kp/0.19/authz/src");
+
+        let done = soon(start_from(&daemon.plane, here, args)).await;
+
+        assert!(done.is_ok(), "{done:?}");
+        let asked = daemon.asked();
+        let asked = asked
+            .iter()
+            .map(|it| serde_json::from_str::<Value>(it).unwrap());
+        let asked: Vec<Value> = asked.collect();
+        let start = asked.last().unwrap();
+        let proposed = &asked[asked.len() - 2];
+        assert_eq!(proposed["folders"], json!(["0.19"]));
+        assert_eq!(start["workspace"]["parent"], json!("kp/0.19/authz"));
+        // Refused once more after the tree was there, then answered, then started once.
+        assert_eq!(asked.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn what_is_refused_for_another_reason_is_asked_once() {
+        let daemon = FakeDaemon::with(Answers {
+            fleet: Some(fleet()),
+            proposed: Err(StartWorkspaceError::Unavailable {
+                project: "kp".parse().unwrap(),
+                reason: "its directory is gone".to_owned(),
+            }),
+            tree: tree_of(vec![]),
+            ..Answers::default()
+        });
+
+        let args = args(&["kp", "partition", "metrics"]);
+        let done = soon(start_from(&daemon.plane, Path::new("/elsewhere"), args)).await;
+
+        assert!(done.is_err());
+        assert_eq!(daemon.asked().len(), 1);
     }
 
     fn with_claude(prompt: &[&str]) -> WorkspaceStartArgs {

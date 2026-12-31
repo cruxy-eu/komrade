@@ -5,9 +5,8 @@
 //! that failed.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use backon::{ExponentialBuilder, Retryable};
+use backon::Retryable;
 use komrade_control_client::{ControlClient, SendError, StreamError};
 use komrade_fleet_client::FleetClient;
 use komrade_hq_shell::{Failure, NewSession, StartAnswer};
@@ -22,15 +21,10 @@ use komrade_start_api::{
 };
 use komrade_workspaces_client::{
     BranchesToStartFrom, ListBranches, Proposals, ProposeWorkspace, StartWorkspace,
-    StartWorkspaceError, WorkspaceAddress, WorkspacesClient,
+    StartWorkspaceError, WorkspaceAddress, WorkspacesClient, while_it_reads,
 };
 
 use crate::follow::not_answered;
-
-/// How often a question is asked again while the daemon reads the workspaces of a project, as it does when it starts.
-const READING_TRIES: usize = 10;
-const READING_FIRST_WAIT: Duration = Duration::from_millis(200);
-const READING_LONGEST_WAIT: Duration = Duration::from_secs(3);
 
 /// The features of the daemon that starting work takes.
 #[derive(Clone)]
@@ -318,13 +312,6 @@ fn what_starts(runs: &Runs) -> &'static str {
         Runs::Shell | Runs::Command { .. } => "start a session",
         Runs::Agent { .. } => "start an agent",
     }
-}
-
-fn while_it_reads() -> ExponentialBuilder {
-    ExponentialBuilder::default()
-        .with_min_delay(READING_FIRST_WAIT)
-        .with_max_delay(READING_LONGEST_WAIT)
-        .with_max_times(READING_TRIES)
 }
 
 fn is_reading(error: &Unasked) -> bool {

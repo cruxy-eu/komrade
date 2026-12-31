@@ -1,6 +1,7 @@
 //! A daemon with one session, which answers what a test tells it to, and says what it was asked.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use komrade_control_api::{Actor, Feature, OperationRequest, Revision, RunId, Snapshot, Token};
@@ -31,9 +32,9 @@ use komrade_walkie_talkie_api::{
     SendError, Sent, TakeDelivery, WaitToWake, Wake, WalkieTalkie, WalkieTalkieOperation,
 };
 use komrade_workspaces_api::{
-    ArchiveWorkspace, Consent, EndWorkspaceError, Ended, Proposals, ProposeWorkspace,
-    RemoveWorkspace, RenameWorkspace, RenameWorkspaceError, StartWorkspaceError, Tree, TreeChange,
-    Workspace, WorkspaceAddress, Workspaces, WorkspacesOperation,
+    ArchiveWorkspace, Consent, Contents, EndWorkspaceError, Ended, ProjectStatus, Proposals,
+    ProposeWorkspace, RemoveWorkspace, RenameWorkspace, RenameWorkspaceError, StartWorkspaceError,
+    Tree, TreeChange, Workspace, WorkspaceAddress, Workspaces, WorkspacesOperation,
 };
 use tokio::net::UnixListener;
 
@@ -113,6 +114,8 @@ pub struct Answers {
     /// None when the daemon does not say its projects.
     pub fleet: Option<Directory>,
     pub tree: Tree,
+    /// How many times the tree is read while the workspaces of its projects are not known yet.
+    pub reads_for: usize,
     pub proposed: Result<Proposals, StartWorkspaceError>,
     /// None when no workspace is to be started.
     pub started: Option<Result<Workspace, StartWorkspaceError>>,
@@ -166,6 +169,7 @@ impl Default for Answers {
             others: Vec::new(),
             fleet: Some(empty_fleet()),
             tree: Tree::default(),
+            reads_for: 0,
             proposed: Ok(Proposals::default()),
             started: None,
             terminals: Terminals::Start,
@@ -188,6 +192,8 @@ struct Exchange {
     with_worktree: Mutex<VecDeque<Result<(), EndSessionError>>>,
     of_workspace: Mutex<VecDeque<Result<Ended, EndWorkspaceError>>>,
     asked: Mutex<Vec<String>>,
+    /// How often the tree was read.
+    tree_read: AtomicUsize,
     reported_as: Mutex<Vec<&'static str>>,
     wakes: Mutex<VecDeque<Result<Wake, DeliveryError>>>,
 }
@@ -411,7 +417,21 @@ impl FeatureServer for FakeWorkspaces {
             }
             WorkspacesOperation::ProposeWorkspace(propose) => {
                 self.0.ask(serde_json::to_string(&propose).unwrap());
-                Reply::of::<ProposeWorkspace>(self.0.answers.proposed.clone())
+                let Answers {
+                    reads_for,
+                    proposed,
+                    ..
+                } = &self.0.answers;
+                // One time longer than the tree says so: the two are asked one after the other.
+                let is_reading =
+                    *reads_for > 0 && self.0.tree_read.load(Ordering::SeqCst) <= reads_for + 1;
+                Reply::of::<ProposeWorkspace>(if is_reading {
+                    Err(StartWorkspaceError::NotLoaded {
+                        project: propose.project,
+                    })
+                } else {
+                    proposed.clone()
+                })
             }
             other => panic!("the fake daemon has no answer to {other:?}"),
         }
@@ -422,10 +442,17 @@ impl FeatureServer for FakeWorkspaces {
     }
 
     async fn snapshot(&self) -> exn::Result<Snapshot<Tree>, SnapshotError> {
+        let mut tree = self.0.answers.tree.clone();
+        if self.0.tree_read.fetch_add(1, Ordering::SeqCst) < self.0.answers.reads_for {
+            for project in &mut tree.projects {
+                project.status = ProjectStatus::Reading;
+                project.contents = Contents::default();
+            }
+        }
         Ok(Snapshot {
             run: RunId::from_random_bits(1),
             revision: Revision::INITIAL,
-            state: self.0.answers.tree.clone(),
+            state: tree,
         })
     }
 
@@ -681,6 +708,7 @@ impl FakeDaemon {
             with_worktree: Mutex::new(with_worktree.into_iter().collect()),
             of_workspace: Mutex::new(of_workspace.into_iter().collect()),
             asked: Mutex::default(),
+            tree_read: AtomicUsize::new(0),
             reported_as: Mutex::default(),
         });
         let directory = tempfile::tempdir().unwrap();

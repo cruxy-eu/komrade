@@ -112,6 +112,7 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
   Words are a name here: no forge is asked which titles have them.
   `workspace start` starts the best of what `propose-workspace` answers, and asks nothing.
   Before it does, it says the name, the branch, and what that starts from in each repository.
+  While the daemon still reads the workspaces of the project, as it does when it starts, the command says so and waits, for some twenty seconds at most.
 - **It starts nothing that is only like my words.**
   When `fix/offset` cannot be made, because there is a branch `fix`, it says so, also when there is a `hotfix/offset`.
 - **It starts nothing, and says why, when that is no new workspace**: one that is there already, a branch that a worktree has checked out, a number that several repositories have, or one that no pull request and no issue has.
