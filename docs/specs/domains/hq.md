@@ -1063,7 +1063,8 @@ One dialog starts a workspace.
   When the workspace is made and its session did not start, the button starts the session again, and another one goes to the workspace.
   When the session runs and [its command](sessions.md#what-the-feature-serves) could not be typed in it, the dialog says so, and the session is there as a plain shell.
   The same goes for [an agent that did not start](../architecture/agents.md#starting-an-agent): the dialog says why, and how I start it there by hand, in the words that the CLI uses, and its button goes to that session.
-  When it is not known whether the session started, only the workspace is offered: a second try could make two.
+  The daemon does both steps, so when it does not say how it went, neither is known, and the dialog says so.
+  When it is not known whether a session started that I asked for once more, only the workspace is offered: another try could make two.
 - **Runs on names a machine only when I choose one.**
   It is drawn once there is a second machine, with [step F3](../plan.md#f3-machines-report-and-reconcile).
 - **The keys**: `⇥` and `⇧⇥` go from field to field, `↑` and `↓` through the lines of a list or of what the input was read as, `⏎` chooses the line or opens the list, and `esc` closes the list, and then the dialog.

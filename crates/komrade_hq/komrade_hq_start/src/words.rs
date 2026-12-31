@@ -458,10 +458,7 @@ pub(crate) fn half_way(outcome: &Outcome, not_told: Option<&NotTold>) -> Option<
         Outcome::SessionNotAnswered { workspace, reason } => Some(HalfWay {
             title: format!("{workspace} is made, and it is not known whether its session started"),
             reason: match not_told {
-                Some(NotTold { starts, why }) => format!(
-                    "{} If Claude started, it did so {starts}. {why}",
-                    sentence(reason)
-                ),
+                Some(not_told) => format!("{} {}", sentence(reason), not_told.if_it_started()),
                 None => sentence(reason),
             },
             go_on: "Go to the workspace: its card says which sessions it has.".to_owned(),
@@ -502,7 +499,10 @@ pub(crate) fn toast(
         Outcome::NotAnswered { reason } => (
             ToastTone::Failed,
             format!("It is not known whether {workspace} was made"),
-            sentence(reason),
+            match not_told {
+                Some(not_told) => format!("{} {}", sentence(reason), not_told.if_it_started()),
+                None => sentence(reason),
+            },
         ),
         Outcome::Unfinished { .. }
         | Outcome::SessionNotStarted { .. }
@@ -557,6 +557,12 @@ impl NotTold {
         }
     }
 
+    /// While it is not known whether the agent started.
+    fn if_it_started(&self) -> String {
+        let Self { starts, why } = self;
+        format!("If Claude started, it did so {starts}. {why}")
+    }
+
     /// Once the agent started in `workspace`.
     pub(crate) fn toast(self, workspace: &WorkspaceAddress) -> Toast {
         Toast {
@@ -569,11 +575,15 @@ impl NotTold {
     }
 }
 
-pub(crate) fn not_answered(reason: &str) -> String {
-    format!(
+pub(crate) fn not_answered(reason: &str, not_told: Option<&NotTold>) -> String {
+    let said = format!(
         "Whether it was made is not known: {} When it was, it is offered above to be opened.",
         sentence(reason)
-    )
+    );
+    match not_told {
+        Some(not_told) => format!("{said} {}", not_told.if_it_started()),
+        None => said,
+    }
 }
 
 #[cfg(test)]
