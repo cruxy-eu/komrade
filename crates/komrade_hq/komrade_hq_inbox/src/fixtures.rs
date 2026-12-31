@@ -499,6 +499,7 @@ fn gadgets() -> Group {
                 }],
                 // Its stamps have somebody to go to.
                 full_title: Some("gadgets/operations".to_owned()),
+                answered: 1,
                 ..operations.in_session("operations", "a1b2c3d4", four(1))
             },
             selection.in_session("keep-selection", "c3d4e5f6", None),

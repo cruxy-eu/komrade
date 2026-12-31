@@ -681,6 +681,11 @@ pub fn new_commits(new: u32) -> String {
     format!("{new} new")
 }
 
+/// How many stamps on a change an agent answered.
+pub fn answered(count: u32) -> String {
+    format!("{count} answered")
+}
+
 /// A value of the line "Changed in" of Display options.
 pub fn changed_in(changed_in: ChangedIn) -> &'static str {
     match changed_in {

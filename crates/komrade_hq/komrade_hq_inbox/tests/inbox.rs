@@ -5525,3 +5525,21 @@ fn a_change_without_a_row_says_so_and_leaves_the_selection() {
     assert_eq!(gone, &change);
     assert_eq!(toast.title, "`gone` is not in the list");
 }
+
+#[test]
+fn a_card_says_how_many_stamps_were_answered_in_all_its_repositories() {
+    let answered = |repository, answered| Row {
+        answered,
+        ..repository_of_links(repository, None, READ)
+    };
+    let inbox = |children| {
+        let inbox = holding_links(links(children));
+        let links = tiles(inbox.view()).find(|tile| tile.title == "links");
+        let links = links.expect("the workspace");
+        (links.answered, links.dot)
+    };
+    let (of_none, dot) = inbox(vec![answered("gizmos", 0), answered("widgets", 0)]);
+    assert_eq!(of_none, 0);
+    let of_both = inbox(vec![answered("gizmos", 2), answered("widgets", 1)]);
+    assert_eq!(of_both, (3, dot), "they make nothing unread");
+}
