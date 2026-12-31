@@ -30,6 +30,7 @@ It brings its own operations, its own errors and its own live state.
 - **The plumbing is shared, and knows no feature.**
   `komrade_control_api`, `komrade_control_server` and `komrade_control_client` carry any feature the same way.
 - **A feature is three crates of its own**: its `api` holds its operations and its live state as types, its `server` binds them to its logic, and its `client` is a typed facade.
+  `start` is one crate alone, because it only [puts two operations together](#starting-a-workspace-with-its-session).
 - **A daemon serves the features it mounts.**
   A request to a feature that is not mounted is answered the same way for every feature: [`501`](#operations-over-http).
 
@@ -940,6 +941,33 @@ The stream carries review's state to its clients, and the bus carries what happe
 ```json
 { "error": "not-ended", "workspace": "platform/0.19/fix-inbox", "reason": "…", "worktrees": ["/git/platform/0.19/fix-inbox/docs"] }
 ```
+
+### Starting a workspace with its session
+
+`start-workspace-with-session` makes a workspace and then starts a session in it, so that no client does the two steps itself.
+It is the one operation of the feature `start`, which has no live state and which nobody may follow.
+
+| Key | Holds |
+|---|---|
+| `workspace` | What `start-workspace` takes. |
+| `runs` | What the session runs: `shell`, a `command`, or an `agent` with its model and its first message. |
+
+```json
+{ "operation": "start-workspace-with-session",
+  "workspace": { "project": "kp", "prompt": "Inbox stays empty" },
+  "runs": { "kind": "agent", "agent": { "cli": "claude", "message": "github.com/acme/platform#12: Inbox stays empty" } } }
+```
+
+- **The answer has both**: the `workspace` and the `session`.
+- **`not-made` says why there is no workspace**, or why it is not finished, and no session was started.
+  Its `why` is the error of `start-workspace`.
+- **`session-not-started` has the `workspace`, which stays**, and its `why` is the error of the session.
+  After `command-not-started` and `agent-not-started` the session is there too.
+- **The first message is what the client sends**, and not the prompt of the workspace: for an issue that is its title alone.
+  The daemon keeps the message nowhere.
+- **Nothing is tried again**, also not by the next daemon when this one stops between the two steps.
+
+A workspace without a session is `start-workspace` alone.
 
 ### The live state of workspaces
 
