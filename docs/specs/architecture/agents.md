@@ -2,7 +2,7 @@
 
 *Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list`, `komrade workspace list`, [the picker](../domains/sessions.md#the-picker) and [HQ](../domains/hq.md#cards) are there, with [step B1](../plan.md#b1-hooks-and-status).
 So are the token and the address, [the skills](#the-skills) for mail, for a question to me and for adding a repository, and `komrade radio`, with [step B2](../plan.md#b2-mail).
-So is [mail that reaches an agent by itself](#how-mail-reaches-an-agent) at a tool boundary, at the end of a turn and with my prompt, with a part of [step B3](../plan.md#b3-delivery).
+So is [mail that reaches an agent by itself](#how-mail-reaches-an-agent) at a tool boundary, at the end of a turn, with my prompt and by waking it, with [step B3](../plan.md#b3-delivery).
 The rest is the target: its own send-message tool.
 
 An agent is an agent CLI, such as Claude Code, with a model and a brief, running in a [session](../domains/sessions.md#session).
@@ -511,13 +511,9 @@ sequenceDiagram
   participant D as the machine's daemon
   participant W as Walkie Talkie
   Note over W: yuri's answer arrives, kept first
-  A->>H: PreToolUse, Bash "cargo check"
-  H->>D: event, with the session's token
-  D-->>H: nothing to answer
-  H-->>A: go on
   A->>A: runs cargo check
   A->>H: PostToolBatch
-  H->>D: event
+  H->>D: event, with the session's token
   D->>W: mail for this session?
   W-->>D: message 813 from yuri, a reply
   D-->>H: the message, as text for the model
@@ -609,7 +605,7 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
   | None of these | As me. |
 
 - **Every other command looks in the same order, and asks as me where it finds no session that is proven.**
-  `komrade radio`, `komrade ask`, `komrade questions`, `komrade answer` and `komrade journal` refuse there, as `komrade whoami` does, because they speak for whoever runs them.
+  `komrade radio`, `komrade ask`, `komrade questions`, `komrade answer`, `komrade stamp` and `komrade journal` refuse there, as `komrade whoami` does, because they speak for whoever runs them.
   The others, such as `komrade workspace start`, do for an agent what they do for me.
   So an agent that komrade did not start, and one whose session has ended, can still run them, and [the journal](../domains/journal.md#actor) then says that I did it.
   Such a command first asks the daemon who it is, and leaves out a token that the daemon refuses.
