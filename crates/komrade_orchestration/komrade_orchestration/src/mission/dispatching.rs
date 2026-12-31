@@ -1,6 +1,6 @@
 //! Handing a task to a worker, and what becomes of the attempt.
 
-use komrade_kernel::{DispatchId, MissionId, TaskId};
+use komrade_kernel::{DispatchId, MissionId, SessionId, TaskId};
 
 use super::{Mission, MissionState};
 use crate::actor::Actor;
@@ -32,6 +32,18 @@ pub enum NotOpenError {
     },
     #[error("the dispatch `{dispatch}` is over")]
     Over { dispatch: DispatchId },
+}
+
+/// Why an agent that runs is not the worker of a dispatch.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StartedError {
+    #[error("the session `{session}` works on the dispatch `{dispatch}` already")]
+    AnotherWorks {
+        dispatch: DispatchId,
+        session: SessionId,
+    },
+    #[error("{error}")]
+    NotOpen { error: NotOpenError },
 }
 
 /// Why a dispatch was not stopped.
@@ -83,12 +95,25 @@ impl Mission {
         Ok(())
     }
 
-    /// The agent of `dispatch` runs, as `worker`. Said again of one that works, it changes nothing.
-    pub fn started(&mut self, dispatch: &DispatchId, worker: Worker) -> Result<(), NotOpenError> {
-        let (_, at) = self.open_dispatch(dispatch)?;
-        match at {
-            DispatchState::Starting => *at = DispatchState::Working { worker },
-            DispatchState::Working { .. } | DispatchState::Stopped { .. } => {}
+    /// The agent of `dispatch` runs, as `worker`. Said again of the same one, it changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`StartedError`] when no dispatch has this worker, as when it was stopped meanwhile. The caller then ends that agent,
+    /// because nothing here names it.
+    pub fn started(&mut self, dispatch: &DispatchId, worker: Worker) -> Result<(), StartedError> {
+        let (at_work, at) = self
+            .open_dispatch(dispatch)
+            .map_err(|error| StartedError::NotOpen { error })?;
+        match at_work {
+            None => *at = DispatchState::Working { worker },
+            Some(at_work) if at_work == worker => {}
+            Some(at_work) => {
+                return Err(StartedError::AnotherWorks {
+                    dispatch: dispatch.clone(),
+                    session: at_work.session,
+                });
+            }
         }
         Ok(())
     }
@@ -134,16 +159,25 @@ impl Mission {
 }
 
 impl Task {
+    /// Whether it waits for another task. Nothing makes one done yet, so whatever depends on one does.
+    pub(super) fn waits(&self) -> bool {
+        !self.after.is_empty()
+    }
+
     pub(super) fn is_worked_on(&self) -> bool {
         self.dispatches.last().is_some_and(Dispatch::is_open)
     }
 
-    /// Where it was worked on the last time, or a new workspace when it was nowhere.
+    /// Where the last attempt was, or was to be, as far as that is known, and else a new workspace.
     fn last_place(&self) -> Place {
         let mut before = self.dispatches.iter().rev();
-        let worker = before.find_map(Dispatch::worker);
-        worker.map_or(Place::New, |worker| Place::In {
-            workspace: worker.workspace.clone(),
+        let known = before.find_map(|it| match (it.worker(), &it.place) {
+            (Some(worker), _) => Some(&worker.workspace),
+            (None, Place::In { workspace }) => Some(workspace),
+            (None, Place::New) => None,
+        });
+        known.map_or(Place::New, |workspace| Place::In {
+            workspace: workspace.clone(),
         })
     }
 }

@@ -4,7 +4,7 @@ mod dispatching;
 
 use std::collections::BTreeSet;
 
-pub use dispatching::{DispatchError, NotOpenError, StopError};
+pub use dispatching::{DispatchError, NotOpenError, StartedError, StopError};
 use komrade_kernel::{DispatchId, FactoryName, MissionId, TaskId};
 
 use crate::actor::{Actor, Coordinator};
@@ -59,8 +59,8 @@ pub enum MissionError {
     NotBefore { task: TaskId, dependency: TaskId },
     #[error("the dispatch `{dispatch}` is in it twice")]
     DispatchTwice { dispatch: DispatchId },
-    /// Another one came after it, or its task or the whole mission is over.
-    #[error("the dispatch `{dispatch}` cannot be open any more")]
+    /// Another one came after it, its task waits for others, or that or the whole mission is over.
+    #[error("the dispatch `{dispatch}` cannot be open")]
     StillOpen { dispatch: DispatchId },
 }
 
@@ -165,9 +165,8 @@ impl Mission {
         Some(match task.pursuit {
             Pursuit::GivenUp => TaskStatus::Failed,
             Pursuit::Pursued if task.is_worked_on() => TaskStatus::Working,
-            // Nothing makes a task done yet, so whatever depends on one waits.
-            Pursuit::Pursued if task.after.is_empty() => TaskStatus::Ready,
-            Pursuit::Pursued => TaskStatus::Pending,
+            Pursuit::Pursued if task.waits() => TaskStatus::Pending,
+            Pursuit::Pursued => TaskStatus::Ready,
         })
     }
 
@@ -301,11 +300,12 @@ fn fits(before: &[Task], id: &TaskId, after: &BTreeSet<TaskId>) -> Result<(), Mi
     }
 }
 
-/// Whether no dispatch is there twice, and only the last one of a task that is pursued is open.
+/// Whether no dispatch is there twice, and only the last one of a task that can be worked on is open.
 fn dispatches_fit(parts: &MissionParts) -> Result<(), MissionError> {
     let mut seen = BTreeSet::new();
     for task in &parts.tasks {
         let may_be_open = match (parts.state, task.pursuit) {
+            (MissionState::Open, Pursuit::Pursued) if task.waits() => None,
             (MissionState::Open, Pursuit::Pursued) => task.dispatches.last().map(|it| &it.id),
             (MissionState::Closed, _) | (_, Pursuit::GivenUp) => None,
         };

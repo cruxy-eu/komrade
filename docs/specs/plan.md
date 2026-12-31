@@ -953,6 +953,9 @@ Delivers:
 
 - `komrade_orchestration` and `komrade_orchestration_conformance`: [missions, tasks, dispatches and gates](domains/orchestration.md), with the brief of a worker and the project of each task.
 
+*Built*, in `komrade_orchestration`: a mission with its tasks and their dependencies, who coordinates it and handing it over, giving a task up and opening it again, and handing a task to a worker and stopping that.
+Still to come: what a worker reports, so that a task is done or in review, failed attempts and the breaker, gates, the store with `komrade_orchestration_conformance`, the requests and events, the worker's brief as text, and the board.
+
 Depends on: B3.
 
 ### D2. The feature

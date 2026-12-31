@@ -107,6 +107,7 @@ stateDiagram-v2
   working --> review: done, with changes
   working --> done: done, with no change
   working --> ready: the attempt failed, under three
+  working --> ready: stopped, which does not count
   working --> failed: the third attempt failed
   review --> done: I approve every change
   review --> working: I request changes

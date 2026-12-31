@@ -6,7 +6,7 @@ use common::{coordinator, id, mission_id, session, with_two};
 use komrade_kernel::{DispatchId, SessionId};
 use komrade_orchestration::{
     Actor, CloseMissionError, DispatchError, DispatchState, GiveUpError, Mission, MissionError,
-    MissionState, NotOpenError, Place, Pursuit, StopError, TaskStatus, Worker,
+    MissionState, NotOpenError, Place, Pursuit, StartedError, StopError, TaskStatus, Worker,
 };
 
 fn dispatch(letter: char) -> DispatchId {
@@ -46,8 +46,17 @@ fn a_task_is_worked_on_from_its_dispatch_until_that_is_over() {
         .started(&dispatch('a'), worker("komrade/search"))
         .unwrap();
     assert_eq!(status(&mission), TaskStatus::Working);
-    let again = worker("komrade/other");
-    mission.started(&dispatch('a'), again).unwrap();
+    let again = mission.started(&dispatch('a'), worker("komrade/search"));
+    assert_eq!(again, Ok(()));
+    let another = Worker {
+        session: SessionId::from("d1d1d1d1"),
+        ..worker("komrade/search")
+    };
+    let error = StartedError::AnotherWorks {
+        dispatch: dispatch('a'),
+        session: SessionId::from("c0c0c0c0"),
+    };
+    assert_eq!(mission.started(&dispatch('a'), another), Err(error));
     let at = mission.task(&id('a')).unwrap().dispatches[0].worker();
     assert_eq!(at, Some(&worker("komrade/search")));
 
@@ -58,7 +67,10 @@ fn a_task_is_worked_on_from_its_dispatch_until_that_is_over() {
         dispatch: dispatch('a'),
     };
     let late = mission.started(&dispatch('a'), worker("komrade/search"));
-    assert_eq!(late, Err(error.clone()));
+    let over = StartedError::NotOpen {
+        error: error.clone(),
+    };
+    assert_eq!(late, Err(over));
     let again = mission.stop(&dispatch('a'), &Actor::Me);
     assert_eq!(again, Err(StopError::NotOpen { error }));
 }
@@ -144,13 +156,17 @@ fn the_next_attempt_is_where_the_last_worker_was_unless_somebody_names_a_place()
     let handed = mission.dispatch(&id('a'), dispatch('d'), named, &Actor::Me);
     handed.unwrap();
     assert_eq!(place(&mission), within("komrade/other"));
+    // The place that somebody named is kept, although no agent ever ran there.
+    mission.stop(&dispatch('d'), &Actor::Me).unwrap();
+    let mut mission = handed_out(mission, 'e');
+    assert_eq!(place(&mission), within("komrade/other"));
 
     mission
-        .started(&dispatch('d'), worker("komrade/other"))
+        .started(&dispatch('e'), worker("komrade/third"))
         .unwrap();
-    mission.stop(&dispatch('d'), &Actor::Me).unwrap();
-    let mission = handed_out(mission, 'e');
-    assert_eq!(place(&mission), within("komrade/other"));
+    mission.stop(&dispatch('e'), &Actor::Me).unwrap();
+    let mission = handed_out(mission, 'f');
+    assert_eq!(place(&mission), within("komrade/third"));
 }
 
 #[test]
@@ -178,6 +194,11 @@ fn what_was_kept_has_no_dispatch_twice_and_none_open_that_cannot_be() {
     assert_eq!(first, open('a'));
     let given_up = refused(&|it| it.tasks[0].pursuit = Pursuit::GivenUp);
     assert_eq!(given_up, open('b'));
+    let waits = refused(&|it| {
+        let last = it.tasks[0].dispatches.pop();
+        it.tasks[1].dispatches.extend(last);
+    });
+    assert_eq!(waits, open('b'));
     let closed = refused(&|it| it.state = MissionState::Closed);
     assert_eq!(closed, open('b'));
 }

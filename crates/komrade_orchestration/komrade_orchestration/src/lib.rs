@@ -20,7 +20,8 @@ pub use actor::{Actor, Coordinator};
 pub use dispatch::{Dispatch, DispatchState, Place, Worker};
 pub use mission::{
     AddTaskError, CloseMissionError, DispatchError, GiveUpError, HandOverError, Mission,
-    MissionError, MissionParts, MissionState, NewMission, NotOpenError, ReopenError, StopError,
+    MissionError, MissionParts, MissionState, NewMission, NotOpenError, ReopenError, StartedError,
+    StopError,
 };
 pub use task::{NewTask, Pursuit, Task, TaskStatus};
 pub use text::{Brief, BriefError, Objective, ObjectiveError};
