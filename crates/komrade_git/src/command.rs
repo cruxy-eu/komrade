@@ -547,7 +547,9 @@ mod tests {
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
-        run_git_at(dir, &[&identity[..], args].concat()).unwrap()
+        // Its upkeep would go on in the background, in a directory that the test removes.
+        let no_upkeep = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+        run_git_at(dir, &[&identity[..], &no_upkeep, args].concat()).unwrap()
     }
 
     /// An origin with one commit on `main`, a clone of it, and a second

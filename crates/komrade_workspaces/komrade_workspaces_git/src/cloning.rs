@@ -378,6 +378,11 @@ mod tests {
                 "user.name=test",
                 "-c",
                 "user.email=test@example.com",
+                // Its upkeep would go on in the background, in a directory that the test removes.
+                "-c",
+                "maintenance.auto=false",
+                "-c",
+                "gc.auto=0",
                 "commit",
                 "--quiet",
                 "--allow-empty",
