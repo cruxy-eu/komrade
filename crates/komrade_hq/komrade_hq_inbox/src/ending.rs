@@ -198,7 +198,10 @@ pub struct AnswerView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Stage {
     /// It asks whether the workspace ends.
-    Asks,
+    Asks {
+        /// Since when the inbox has no row for the workspace, while it has none.
+        missing_since: Option<Timestamp>,
+    },
     /// The daemon was asked, and did not answer yet.
     Runs,
     /// It asks whether this may be given up.
@@ -212,6 +215,8 @@ pub(crate) struct Holding {
     agreed: Agreed,
     /// How it began to end before, when that is not finished.
     unfinished: Option<WorkspaceEnd>,
+    /// Since when the inbox has no row for the workspace, while it has none.
+    missing_since: Option<Timestamp>,
 }
 
 /// What I agreed to give up before the daemon held the workspace back this time.
@@ -382,8 +387,6 @@ struct Question {
     end: WorkspaceEnd,
     stage: Stage,
     at: Answer,
-    /// Since when the inbox has no row for the workspace, while it has none and nothing ends it.
-    missing_since: Option<Timestamp>,
 }
 
 impl Question {
@@ -394,13 +397,12 @@ impl Question {
             end,
             stage,
             at: Answer::Close,
-            missing_since: None,
         }
     }
 
     fn answers(&self) -> &'static [Answer] {
         match self.stage {
-            Stage::Asks | Stage::Holds(_) => &[Answer::Close, Answer::End],
+            Stage::Asks { .. } | Stage::Holds(_) => &[Answer::Close, Answer::End],
             Stage::Runs => &[Answer::Close],
         }
     }
@@ -447,7 +449,10 @@ impl Endings {
         workspace: WorkspaceAddress,
         end: WorkspaceEnd,
     ) -> Vec<InboxEvent> {
-        self.question = Some(Question::at_stage(workspace, end, Stage::Asks));
+        let asks = Stage::Asks {
+            missing_since: None,
+        };
+        self.question = Some(Question::at_stage(workspace, end, asks));
         vec![
             InboxEvent::QuestionOpened,
             InboxEvent::QuestionScrolled(Toward::Top),
@@ -494,7 +499,7 @@ impl Endings {
             return Vec::new();
         };
         let asked = match std::mem::replace(&mut question.stage, Stage::Runs) {
-            Stage::Asks => Asked::Plainly,
+            Stage::Asks { .. } => Asked::Plainly,
             Stage::Holds(holding) => Asked::Again(holding.now),
             Stage::Runs => return Vec::new(),
         };
@@ -554,6 +559,7 @@ impl Endings {
                         now,
                         agreed,
                         unfinished,
+                        missing_since: None,
                     });
                     self.question = Some(Question::at_stage(workspace, end, holds));
                     return vec![InboxEvent::QuestionScrolled(Toward::Top)];
@@ -604,20 +610,27 @@ impl Endings {
         now: Timestamp,
     ) -> Vec<InboxEvent> {
         let has_a_row = |it: &WorkspaceAddress| adding::row_of(inbox, it).is_some();
+        // An end is done only when its row is gone.
         let over = self.said.settle(|_| false, has_a_row, settling, now);
         let unsay = over.iter().map(|it| InboxEvent::Unsay(subject(it)));
         let mut events: Vec<_> = unsay.collect();
         if let Some(question) = &mut self.question {
-            question.missing_since = match question.stage {
-                Stage::Asks | Stage::Holds(_) if !has_a_row(&question.workspace) => {
-                    question.missing_since.or(Some(now))
+            let is_gone = match &mut question.stage {
+                Stage::Asks { missing_since } | Stage::Holds(Holding { missing_since, .. }) => {
+                    match has_a_row(&question.workspace) {
+                        true => {
+                            *missing_since = None;
+                            false
+                        }
+                        false => settling.is_gone(*missing_since.get_or_insert(now), now),
+                    }
                 }
                 // What comes of the end closes it.
-                Stage::Asks | Stage::Holds(_) | Stage::Runs => None,
+                Stage::Runs => false,
             };
-            let missing = question.missing_since;
-            if missing.is_some_and(|since| settling.is_gone(since, now)) {
-                events.extend(self.close());
+            if is_gone {
+                self.question = None;
+                events.push(InboxEvent::QuestionClosedByItself);
             }
         }
         events
@@ -625,7 +638,11 @@ impl Endings {
 
     /// When the first of those that the inbox has no more is gone.
     pub(crate) fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
-        let missing = self.question.as_ref().and_then(|it| it.missing_since);
+        let missing = self.question.as_ref().and_then(|it| match &it.stage {
+            Stage::Asks { missing_since } => *missing_since,
+            Stage::Holds(holding) => holding.missing_since,
+            Stage::Runs => None,
+        });
         let question = missing.and_then(|since| settling.gone_at(since));
         self.said
             .wakes_at(settling)
@@ -659,7 +676,7 @@ pub(crate) fn view(inbox: &InboxState) -> Option<QuestionView> {
         .map(|row| view::tile_sessions(row, inbox.listing(&[]).sessions))
         .unwrap_or_default();
     let (sessions, holds) = match &question.stage {
-        Stage::Asks => (known_before(sessions), Vec::new()),
+        Stage::Asks { .. } => (known_before(sessions), Vec::new()),
         Stage::Holds(holding) => (holding.sessions(sessions), holding.held()),
         Stage::Runs => (Vec::new(), Vec::new()),
     };

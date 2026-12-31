@@ -5369,11 +5369,12 @@ fn the_question_whether_a_workspace_ends_closes_once_that_is_gone_but_not_while_
             group("project:platform", "platform", vec![]),
         );
         let events = inbox.handle(InboxInput::Review(without), morning());
-        assert!(!events.contains(&InboxEvent::QuestionClosed));
+        assert!(!events.contains(&InboxEvent::QuestionClosedByItself));
         assert!(inbox.question().is_some(), "it may only be on its way");
         let later = morning() + chrono::TimeDelta::seconds(1);
         let events = inbox.handle(InboxInput::TimePassed, later);
-        assert_eq!(events.contains(&InboxEvent::QuestionClosed), closes);
+        let closed = events.contains(&InboxEvent::QuestionClosedByItself);
+        assert_eq!(closed, closes);
         assert_eq!(inbox.question().is_none(), closes);
         assert_eq!(inbox.wakes_at(), None);
     }

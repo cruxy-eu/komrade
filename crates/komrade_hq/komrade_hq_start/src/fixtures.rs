@@ -1,5 +1,7 @@
 //! What a daemon would answer the dialog, made up, for a window that follows none.
 
+use std::collections::BTreeSet;
+
 use komrade_kernel::{
     BranchName, FactoryName, ItemNumber, ItemReference, ProjectName, Repository, SessionId,
     WorkspaceAddress, WorkspaceName,
@@ -78,7 +80,7 @@ fn repository(name: &str) -> Option<Repository> {
 /// The projects of the fixtures of the inbox, each in a factory of its own, `platform` with two repositories and folders.
 pub fn places() -> Places {
     let factory = |name: &str| FactoryName::new(name).ok();
-    let project = |name: &str, of: &str, repositories: &[&str], folders: &[&str]| {
+    let project = |name: &str, of: &str, repositories: &[&str]| {
         Some(ProjectPlace {
             name: ProjectName::new(name).ok()?,
             factory: factory(of)?,
@@ -87,31 +89,30 @@ pub fn places() -> Places {
                 .filter_map(|it| repository(it))
                 .collect(),
             default_repositories: Vec::new(),
-            folders: folders
-                .iter()
-                .filter_map(|it| crate::places::folders(it).ok())
-                .collect(),
         })
     };
+    let folders = ["0.19", "0.20", "0.20/fixes"]
+        .into_iter()
+        .filter_map(|it| crate::places::folders(it).ok());
     Places {
         factories: ["acme", "workshop"]
             .into_iter()
             .filter_map(factory)
             .collect(),
         projects: [
-            project("gadgets", "acme", &["gadgets"], &[]),
-            project(
-                "platform",
-                "workshop",
-                &["gizmos", "widgets"],
-                &["0.19", "0.20", "0.20/fixes"],
-            ),
+            project("gadgets", "acme", &["gadgets"]),
+            project("platform", "workshop", &["gizmos", "widgets"]),
         ]
         .into_iter()
         .flatten()
         .collect(),
-        searched: std::collections::BTreeSet::new(),
-        folders: FoldersAre::Said,
+        folders: FoldersAre::Said {
+            folders: ProjectName::new("platform")
+                .map(|it| (it, folders.collect()))
+                .into_iter()
+                .collect(),
+            searched: BTreeSet::new(),
+        },
     }
 }
 

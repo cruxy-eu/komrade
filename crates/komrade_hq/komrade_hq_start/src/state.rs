@@ -942,7 +942,7 @@ impl StartState {
             return;
         };
         let is_free = dialog.asked_places.is_none() && dialog.no_places.is_none();
-        let was_searched = places.searched.contains(&form.place.project);
+        let was_searched = places.is_searched(&form.place.project);
         if dialog.stage != Stage::Filling || !is_free || !was_searched {
             return;
         }

@@ -295,6 +295,8 @@ pub enum InboxEvent {
     /// The question whether a workspace ends is open, and has the keys until it closes.
     QuestionOpened,
     QuestionClosed,
+    /// The workspace was gone before I answered, so its question closed by itself.
+    QuestionClosedByItself,
     /// I chose to end a workspace, and agreed to lose what `consent` names. What comes of it is taken in as
     /// [`InboxInput::WorkspaceEnded`].
     EndChosen {

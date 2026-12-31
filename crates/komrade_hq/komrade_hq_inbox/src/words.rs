@@ -277,8 +277,8 @@ pub(crate) enum SessionsAreSaid {
 /// The question whether `workspace` ends, or that it is being ended.
 pub(crate) fn asks(workspace: &WorkspaceAddress, stage: &Stage, end: WorkspaceEnd) -> String {
     match (stage, end) {
-        (Stage::Asks, WorkspaceEnd::Archive) => format!("Archive {workspace}?"),
-        (Stage::Asks, WorkspaceEnd::Remove) => format!("Remove {workspace}?"),
+        (Stage::Asks { .. }, WorkspaceEnd::Archive) => format!("Archive {workspace}?"),
+        (Stage::Asks { .. }, WorkspaceEnd::Remove) => format!("Remove {workspace}?"),
         (Stage::Holds(held), WorkspaceEnd::Archive) if held.loses_work() => {
             format!("Archive {workspace}, and lose this?")
         }
@@ -310,11 +310,11 @@ pub(crate) fn becomes(stage: &Stage, end: WorkspaceEnd, sessions: SessionsAreSai
             }
             Because::ItHolds => vec!["It did not end yet."],
         },
-        (Stage::Asks, WorkspaceEnd::Archive) => vec![
+        (Stage::Asks { .. }, WorkspaceEnd::Archive) => vec![
             "Its worktrees go, with the files that git ignores. Its branches stay, and komrade keeps its record.",
             "When work would be lost, or an agent works, you are asked about that before anything goes.",
         ],
-        (Stage::Asks, WorkspaceEnd::Remove) => vec![
+        (Stage::Asks { .. }, WorkspaceEnd::Remove) => vec![
             "Its worktrees go, with the files that git ignores, and so does its record. Its branches stay, and its \
              name stays taken.",
             "When work would be lost, or an agent works, you are asked about that before anything goes.",
@@ -392,11 +392,11 @@ pub(crate) fn answer(answer: Answer, stage: &Stage, end: WorkspaceEnd, holds: us
     };
     match (answer, stage) {
         (Answer::Close, Stage::Runs) => "Close".to_owned(),
-        (Answer::Close, Stage::Asks | Stage::Holds(_)) => "Keep it".to_owned(),
+        (Answer::Close, Stage::Asks { .. } | Stage::Holds(_)) => "Keep it".to_owned(),
         (Answer::End, Stage::Holds(_)) if holds > 1 => format!("{ends} and lose all {holds}"),
         (Answer::End, Stage::Holds(_)) if holds == 1 => format!("{ends} and lose this"),
         (Answer::End, Stage::Holds(_)) => format!("{ends} all the same"),
-        (Answer::End, Stage::Asks | Stage::Runs) => ends.to_owned(),
+        (Answer::End, Stage::Asks { .. } | Stage::Runs) => ends.to_owned(),
     }
 }
 
