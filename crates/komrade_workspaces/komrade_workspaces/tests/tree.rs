@@ -6,11 +6,11 @@ use std::path::Path;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{AskedBy, Repository, WorkspaceAddress};
 use komrade_workspaces::{
-    AdoptError, AgentIs, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError,
-    FoundCheckouts, FoundWorktree, HubProject, Input, KeptWorkspaces, Occupant, Output,
-    OutsideWorktree, Premises, ProjectStatus, ProjectUnavailable, RemoveWorktreeError, Request,
-    RequestId, Tree, Unfinished, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    AdoptError, AgentIs, Answer, BranchNaming, CloneInProject, Consent, Contents, End,
+    EndWorkspaceError, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, Input,
+    KeptWorkspaces, Occupant, Output, OutsideWorktree, Premises, ProjectStatus, ProjectUnavailable,
+    RemoveWorktreeError, Request, RequestId, Tree, Unfinished, VacateError, WorkAt, WorkToLose,
+    Workspace, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -604,4 +604,59 @@ fn an_alias_of_a_project_finds_it_in_a_request() {
             workspace: authz(),
         }]
     );
+}
+
+#[test]
+fn the_clones_of_a_project_are_told_once_it_was_searched_and_not_while_its_disk_is_away() {
+    let main = FoundWorktree {
+        kind: WorktreeKind::Clone,
+        ..worktree("/git/kp/main", "main")
+    };
+    let bare = FoundBareClone {
+        path: "/git/kp/docs.git".into(),
+        origin: "git@github.com:acme/docs.git".parse().expect("a URL"),
+    };
+    let checkouts = |checkouts| Input::Found {
+        directory: "/git/kp".into(),
+        checkouts,
+    };
+    let both = FoundCheckouts {
+        worktrees: vec![main.clone()],
+        bare_clones: vec![bare],
+        ..FoundCheckouts::default()
+    };
+    let away = FoundCheckouts {
+        unreadable: BTreeMap::from([("/git/kp".into(), "it is not there".into())]),
+        ..FoundCheckouts::default()
+    };
+    let emptied = FoundCheckouts {
+        empty: BTreeSet::from(["/git/kp".into()]),
+        ..FoundCheckouts::default()
+    };
+    let told = |clones: &[(&str, &str)]| {
+        let clones = clones.iter().map(|(path, repository)| CloneInProject {
+            path: path.into(),
+            repository: repository.parse().expect("a repository"),
+        });
+        BTreeMap::from([("kp".parse().expect("a project name"), clones.collect())])
+    };
+    let main_alone = [("/git/kp/main", "github.com/acme/platform")];
+
+    let mut hub = hub();
+    hub.handle(kp(), now());
+    hub.handle(loaded(vec![]), now());
+    assert_eq!(hub.tree().clones, BTreeMap::new());
+    hub.handle(checkouts(both), now());
+    assert_eq!(
+        hub.tree().clones,
+        told(&[("/git/kp/docs.git", "github.com/acme/docs"), main_alone[0]])
+    );
+    hub.handle(found(vec![main.clone()]), now());
+    assert_eq!(hub.tree().clones, told(&main_alone));
+    for nothing in [away, emptied] {
+        hub.handle(checkouts(nothing), now());
+        assert_eq!(hub.tree().clones, BTreeMap::new());
+        hub.handle(found(vec![main.clone()]), now());
+        assert_eq!(hub.tree().clones, told(&main_alone));
+    }
 }

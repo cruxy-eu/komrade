@@ -925,7 +925,7 @@ impl Workspaces {
 
     /// Every place below the directory of `project` that a worktree can be made from, with its `origin`: the
     /// clones, and the worktrees of one, which may be elsewhere.
-    fn clones(
+    pub(super) fn clones(
         &self,
         project: &ProjectName,
     ) -> impl Iterator<Item = (&Path, WorktreeKind, &RemoteUrl)> {
