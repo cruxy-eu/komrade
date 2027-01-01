@@ -1,10 +1,14 @@
 //! A mission with its tasks: what holds between them, and who may change them.
 
+mod dispatching;
+
 use std::collections::BTreeSet;
 
-use komrade_kernel::{FactoryName, MissionId, TaskId};
+pub use dispatching::{DispatchError, NotOpenError, StartedError, StopError};
+use komrade_kernel::{DispatchId, FactoryName, MissionId, TaskId};
 
 use crate::actor::{Actor, Coordinator};
+use crate::dispatch::Dispatch;
 use crate::task::{NewTask, Pursuit, Task, TaskStatus};
 use crate::text::Objective;
 
@@ -53,6 +57,11 @@ pub enum MissionError {
     /// So it is of another mission, or the two depend on each other.
     #[error("the task `{task}` depends on `{dependency}`, which does not come before it")]
     NotBefore { task: TaskId, dependency: TaskId },
+    #[error("the dispatch `{dispatch}` is in it twice")]
+    DispatchTwice { dispatch: DispatchId },
+    /// Another one came after it, its task waits for others, or that or the whole mission is over.
+    #[error("the dispatch `{dispatch}` cannot be open")]
+    StillOpen { dispatch: DispatchId },
 }
 
 /// Why a task was not added.
@@ -75,6 +84,8 @@ pub enum GiveUpError {
     Closed { mission: MissionId },
     #[error("the mission `{mission}` has no task `{task}`")]
     NoSuchTask { mission: MissionId, task: TaskId },
+    #[error("the task `{task}` is being worked on: stop its dispatch first")]
+    Working { task: TaskId },
 }
 
 /// Why a task was not opened again.
@@ -87,6 +98,8 @@ pub enum ReopenError {
     Closed { mission: MissionId },
     #[error("the mission `{mission}` has no task `{task}`")]
     NoSuchTask { mission: MissionId, task: TaskId },
+    #[error("the task `{task}` did not fail: it is {status}")]
+    NotFailed { task: TaskId, status: TaskStatus },
 }
 
 /// Why a mission was not closed.
@@ -94,6 +107,8 @@ pub enum ReopenError {
 pub enum CloseMissionError {
     #[error("only its coordinator and the user close the mission `{mission}`")]
     NotYours { mission: MissionId },
+    #[error("somebody works on {}: stop that first", listed(tasks))]
+    AtWork { tasks: Vec<TaskId> },
 }
 
 /// Why a mission was not handed over.
@@ -128,6 +143,7 @@ impl Mission {
         for (at, task) in parts.tasks.iter().enumerate() {
             fits(&parts.tasks[..at], &task.id, &task.after)?;
         }
+        dispatches_fit(&parts)?;
         Ok(Self { parts })
     }
 
@@ -148,9 +164,9 @@ impl Mission {
         let task = self.task(id)?;
         Some(match task.pursuit {
             Pursuit::GivenUp => TaskStatus::Failed,
-            // Nothing makes a task done yet, so whatever depends on one waits.
-            Pursuit::Pursued if task.after.is_empty() => TaskStatus::Ready,
-            Pursuit::Pursued => TaskStatus::Pending,
+            Pursuit::Pursued if task.is_worked_on() => TaskStatus::Working,
+            Pursuit::Pursued if task.waits() => TaskStatus::Pending,
+            Pursuit::Pursued => TaskStatus::Ready,
         })
     }
 
@@ -171,6 +187,7 @@ impl Mission {
             brief: new.brief,
             after: new.after,
             pursuit: Pursuit::Pursued,
+            dispatches: Vec::new(),
         });
         Ok(())
     }
@@ -199,15 +216,19 @@ impl Mission {
             MissionState::Open => {}
             MissionState::Closed => return Err(GiveUpError::Closed { mission }),
         }
-        let task = self.task_mut(id).ok_or_else(|| GiveUpError::NoSuchTask {
-            mission,
-            task: id.clone(),
-        })?;
-        task.pursuit = Pursuit::GivenUp;
+        let task = id.clone();
+        match self.status_of(id) {
+            None => return Err(GiveUpError::NoSuchTask { mission, task }),
+            Some(TaskStatus::Working) => return Err(GiveUpError::Working { task }),
+            Some(TaskStatus::Pending | TaskStatus::Ready) => {
+                self.pursue(id, Pursuit::GivenUp);
+            }
+            Some(TaskStatus::Failed) => {}
+        }
         Ok(())
     }
 
-    /// The task `id`, which failed, is to be done after all. One that did not fail stays as it is.
+    /// The task `id`, which failed, is to be done after all.
     pub fn reopen(&mut self, id: &TaskId, by: &Actor) -> Result<(), ReopenError> {
         let mission = self.parts.id.clone();
         match by {
@@ -218,19 +239,27 @@ impl Mission {
             MissionState::Open => {}
             MissionState::Closed => return Err(ReopenError::Closed { mission }),
         }
-        let task = self.task_mut(id).ok_or_else(|| ReopenError::NoSuchTask {
-            mission,
-            task: id.clone(),
-        })?;
-        task.pursuit = Pursuit::Pursued;
+        let task = id.clone();
+        match self.status_of(id) {
+            None => return Err(ReopenError::NoSuchTask { mission, task }),
+            Some(TaskStatus::Failed) => self.pursue(id, Pursuit::Pursued),
+            Some(status @ (TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Working)) => {
+                return Err(ReopenError::NotFailed { task, status });
+            }
+        }
         Ok(())
     }
 
-    /// Closes it for good. One that is closed stays so.
+    /// Closes it for good, once nobody works on it. One that is closed stays so.
     pub fn close(&mut self, by: &Actor) -> Result<(), CloseMissionError> {
         if !self.is_run_by(by) {
             let mission = self.parts.id.clone();
             return Err(CloseMissionError::NotYours { mission });
+        }
+        let tasks = self.parts.tasks.iter().filter(|task| task.is_worked_on());
+        let tasks: Vec<_> = tasks.map(|task| task.id.clone()).collect();
+        if !tasks.is_empty() {
+            return Err(CloseMissionError::AtWork { tasks });
         }
         self.parts.state = MissionState::Closed;
         Ok(())
@@ -241,6 +270,12 @@ impl Mission {
         match by {
             Actor::Me => true,
             Actor::Session { .. } => self.parts.coordinator.is(by),
+        }
+    }
+
+    fn pursue(&mut self, id: &TaskId, pursuit: Pursuit) {
+        if let Some(task) = self.task_mut(id) {
+            task.pursuit = pursuit;
         }
     }
 
@@ -263,4 +298,33 @@ fn fits(before: &[Task], id: &TaskId, after: &BTreeSet<TaskId>) -> Result<(), Mi
         }),
         None => Ok(()),
     }
+}
+
+/// Whether no dispatch is there twice, and only the last one of a task that can be worked on is open.
+fn dispatches_fit(parts: &MissionParts) -> Result<(), MissionError> {
+    let mut seen = BTreeSet::new();
+    for task in &parts.tasks {
+        let may_be_open = match (parts.state, task.pursuit) {
+            (MissionState::Open, Pursuit::Pursued) if task.waits() => None,
+            (MissionState::Open, Pursuit::Pursued) => task.dispatches.last().map(|it| &it.id),
+            (MissionState::Closed, _) | (_, Pursuit::GivenUp) => None,
+        };
+        for Dispatch { id, .. } in &task.dispatches {
+            if !seen.insert(id) {
+                let dispatch = id.clone();
+                return Err(MissionError::DispatchTwice { dispatch });
+            }
+        }
+        let mut open = task.dispatches.iter().filter(|it| it.is_open());
+        if let Some(it) = open.find(|it| Some(&it.id) != may_be_open) {
+            let dispatch = it.id.clone();
+            return Err(MissionError::StillOpen { dispatch });
+        }
+    }
+    Ok(())
+}
+
+fn listed(tasks: &[TaskId]) -> String {
+    let tasks: Vec<_> = tasks.iter().map(|task| format!("`{task}`")).collect();
+    tasks.join(", ")
 }
