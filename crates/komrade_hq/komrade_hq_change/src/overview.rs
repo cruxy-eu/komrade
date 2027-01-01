@@ -834,7 +834,7 @@ fn each_once(places: Vec<Place>) -> Vec<Place> {
 }
 
 /// The beginning of `commit`, which is enough to know it by.
-fn short(commit: &str) -> String {
+pub(crate) fn short(commit: &str) -> String {
     commit.chars().take(SHORT_COMMIT).collect()
 }
 

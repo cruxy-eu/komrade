@@ -9,11 +9,12 @@ use std::collections::{BTreeSet, VecDeque};
 use komrade_hq_shell::{ChangeRef, FilePath, Goes, RowId, StepId, StepOutcome};
 use komrade_kernel::{Address, MessageId};
 use komrade_review_api::{
-    AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, Given, NamedThread,
-    OnThePlace, Place, ReopenThread, ResolveThread, RestoreComment, Says, Sending, Sits, StampKind,
-    Stands, Thread, ThreadNow, Threads, Words, WrittenText,
+    AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, FinishedReview,
+    Given, NamedThread, OnThePlace, Place, ReopenThread, ResolveThread, RestoreComment, Says,
+    Sending, Sits, StampKind, Stands, Thread, ThreadNow, Threads, Words, WrittenText,
 };
 
+use crate::finishing::Finish;
 use crate::sending::{CannotSend, Comes, Sends};
 use crate::stamps::{self, Standing};
 use crate::undoing::{
@@ -33,6 +34,8 @@ pub enum Write {
     Take(Take),
     Mail(Mailing),
     End(EndSending),
+    /// Finish the review of what I wrote before this.
+    Finish(Box<Finish>),
 }
 
 /// Take what was not sent of `change`, to send it to `to`.
@@ -69,6 +72,8 @@ pub enum Wrote {
     Mailed(Mailed),
     /// The sending ended, and its threads stand so now.
     Ended(Vec<Thread>),
+    /// The review is kept.
+    Finished(Box<FinishedReview>),
 }
 
 /// Since when something is on its way.
@@ -148,6 +153,11 @@ pub(crate) enum Intent {
     },
     /// Send what was not sent.
     Send(Box<Sends>),
+    /// Finish a review. Once it is kept, `along` goes.
+    Finish {
+        finish: Box<Finish>,
+        along: Box<Sends>,
+    },
     /// Take something back, or do it again.
     ForHistory {
         history: ForHistory,
@@ -201,6 +211,16 @@ pub(crate) struct Heard {
     times: u64,
     /// The threads with the answers that came after the stream had said something, until it says more.
     with_answers: Option<Threads>,
+    /// What the stream says of other code than is on the screen.
+    of_newer_code: Option<OfNewerCode>,
+}
+
+/// What I wrote on a change, as it is on code that waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OfNewerCode {
+    threads: Threads,
+    /// The same with every answer that came after it. It is never shown, as the stream may have said something later.
+    with_answers: Threads,
 }
 
 impl Heard {
@@ -209,6 +229,27 @@ impl Heard {
         self.threads = threads;
         self.times += 1;
         self.with_answers = None;
+        self.of_newer_code = None;
+    }
+
+    /// The stream says `threads`, which are on code that is not on the screen yet.
+    pub(crate) fn hear_of_newer_code(&mut self, threads: Threads) {
+        self.of_newer_code = Some(OfNewerCode {
+            with_answers: threads.clone(),
+            threads,
+        });
+    }
+
+    /// The code that waited is on the screen.
+    pub(crate) fn newer_code_shows(&mut self) {
+        if let Some(OfNewerCode {
+            threads,
+            with_answers,
+        }) = self.of_newer_code.take()
+        {
+            self.hear(threads);
+            self.with_answers = Some(with_answers);
+        }
     }
 
     /// What the window shows.
@@ -221,9 +262,20 @@ impl Heard {
         self.with_answers.as_ref().unwrap_or(&self.threads)
     }
 
+    /// What review has, also on code that waits. A sending takes all of it.
+    pub(crate) fn to_send(&self) -> &Threads {
+        match &self.of_newer_code {
+            Some(newer) => &newer.with_answers,
+            None => self.latest(),
+        }
+    }
+
     /// Review did `wrote` at what `asked` names.
     pub(crate) fn answered(&mut self, asked: &Asked, wrote: &Wrote) {
         let intent = &asked.intent;
+        if let Some(newer) = &mut self.of_newer_code {
+            lay_in(&mut newer.with_answers, intent, wrote);
+        }
         if self.times != asked.heard {
             let latest = self
                 .with_answers
@@ -277,7 +329,10 @@ impl Drafting {
                 self.news.push(StepNews::Began(step));
                 Some(step)
             }
-            Intent::Send(_) | Intent::ForHistory { .. } | Intent::TakeBack { .. } => None,
+            Intent::Send(_)
+            | Intent::Finish { .. }
+            | Intent::ForHistory { .. }
+            | Intent::TakeBack { .. } => None,
         };
         self.waiting.push_back(Waits { intent, step });
     }
@@ -378,7 +433,8 @@ impl Drafting {
                 Intent::Send(sends) => {
                     let change = sends.change().clone();
                     let cannot = |why| Step::CannotSend { change, why };
-                    match (*sends).comes(latest, &mut self.requests) {
+                    let to_send = heard.map_or(&Threads::Loading, Heard::to_send);
+                    match (*sends).comes(to_send, &mut self.requests) {
                         Comes::Asks(sends, write) => {
                             (Intent::Send(Box::new(sends)), Some(Step::Ask(write)))
                         }
@@ -439,7 +495,11 @@ impl Drafting {
                 self.gives_up_what_goes(change, &sending.comments);
             }
             (
-                Intent::Send(_) | Intent::At { .. } | Intent::With { .. } | Intent::TakeBack { .. },
+                Intent::Send(_)
+                | Intent::Finish { .. }
+                | Intent::At { .. }
+                | Intent::With { .. }
+                | Intent::TakeBack { .. },
                 _,
             ) => {}
         }
@@ -477,6 +537,21 @@ impl Drafting {
         }
     }
 
+    /// Whether something that I did on `change` before I finished its review waits for an answer still.
+    pub(crate) fn waits_before_the_review(&self, change: &ChangeRef) -> bool {
+        let asked = self.asked.iter().map(|it| &it.intent);
+        let all = asked.chain(self.waiting.iter().map(|it| &it.intent));
+        let mut before = all.take_while(|it| match it {
+            Intent::Finish { finish, .. } => finish.change != *change,
+            Intent::At { .. }
+            | Intent::With { .. }
+            | Intent::Send(_)
+            | Intent::ForHistory { .. }
+            | Intent::TakeBack { .. } => true,
+        });
+        before.any(|it| it.changes().any(|it| it == change))
+    }
+
     /// Whether the last thing I did is sending what is on the changes of `row`, and that goes on still.
     pub(crate) fn sends_last(&self, row: &RowId) -> bool {
         let asked = self.asked.as_ref().map(|it| &it.intent);
@@ -485,6 +560,7 @@ impl Drafting {
             Some(
                 Intent::At { .. }
                 | Intent::With { .. }
+                | Intent::Finish { .. }
                 | Intent::ForHistory { .. }
                 | Intent::TakeBack { .. },
             )
@@ -500,6 +576,7 @@ impl Drafting {
             Intent::At { .. }
             | Intent::With { .. }
             | Intent::Send(_)
+            | Intent::Finish { .. }
             | Intent::ForHistory { .. }
             | Intent::TakeBack { .. } => None,
         })
@@ -516,6 +593,7 @@ impl Drafting {
             Intent::At { .. }
             | Intent::With { .. }
             | Intent::Send(_)
+            | Intent::Finish { .. }
             | Intent::ForHistory { .. }
             | Intent::TakeBack { .. } => None,
         })
@@ -552,6 +630,7 @@ impl Drafting {
                 Intent::At { .. }
                 | Intent::With { .. }
                 | Intent::Send(_)
+                | Intent::Finish { .. }
                 | Intent::ForHistory { .. } => {}
             }
         }
@@ -618,6 +697,7 @@ impl Intent {
             Self::Send(sends) => (None, Some(sends.changes())),
             Self::At { .. }
             | Self::With { .. }
+            | Self::Finish { .. }
             | Self::ForHistory { .. }
             | Self::TakeBack { .. } => (Some(self.change()), None),
         };
@@ -631,6 +711,7 @@ impl Intent {
             | Self::ForHistory { change, .. }
             | Self::TakeBack { change, .. } => change,
             Self::Send(sends) => sends.change(),
+            Self::Finish { finish, .. } => &finish.change,
         }
     }
 
@@ -679,6 +760,7 @@ impl Intent {
                     ) => None,
                 }
             }
+            Self::Finish { finish, .. } => ask(Write::Finish(finish.clone())),
             Self::ForHistory { asks, .. } => asks.clone().writes().and_then(ask),
             Self::Send(_) | Self::TakeBack { .. } => None,
         }
@@ -910,7 +992,7 @@ fn lay_in(threads: &mut Threads, intent: &Intent, wrote: &Wrote) {
                     let it = threads.iter().find(|it| Some(it.thread.id) == of);
                     it.map(|it| it.sits.clone())
                 }
-                Intent::Send(_) | Intent::TakeBack { .. } => None,
+                Intent::Send(_) | Intent::Finish { .. } | Intent::TakeBack { .. } => None,
             };
             if let Some(before) = before {
                 threads.retain(|it| it.thread.id != before.id || it.thread.id == thread.id);
@@ -935,6 +1017,6 @@ fn lay_in(threads: &mut Threads, intent: &Intent, wrote: &Wrote) {
                 it.thread.stands = Stands::OnItsWay;
             }
         }
-        Wrote::Mailed(_) => {}
+        Wrote::Mailed(_) | Wrote::Finished(_) => {}
     }
 }

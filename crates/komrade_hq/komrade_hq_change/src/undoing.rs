@@ -320,9 +320,11 @@ pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operatio
             }
         }
         Wrote::Deleted(gone) => (delete(gone), restore(gone, OnThePlace::Nothing)),
-        Wrote::Resolved(_) | Wrote::Taken { .. } | Wrote::Mailed(_) | Wrote::Ended(_) => {
-            return None;
-        }
+        Wrote::Resolved(_)
+        | Wrote::Taken { .. }
+        | Wrote::Mailed(_)
+        | Wrote::Ended(_)
+        | Wrote::Finished(_) => return None,
     };
     Some(Step { sets, puts_back })
 }

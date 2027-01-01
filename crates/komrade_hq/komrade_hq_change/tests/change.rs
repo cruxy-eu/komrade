@@ -651,8 +651,8 @@ fn caps(change: &ChangeState) -> Vec<String> {
 }
 
 /// What can be done with a file at the root whose code is at its size and has nothing selected.
-const AT_THE_ROOT: [&str; 12] = [
-    "⌥F", "X", "W", "⌥A", "", "R", "V", "⌘+", "⌘−", "⌘A", "I", "⇧T",
+const AT_THE_ROOT: [&str; 13] = [
+    "⌥F", "X", "W", "⌥A", "", "R", "⇧R", "V", "⌘+", "⌘−", "⌘A", "I", "⇧T",
 ];
 
 #[test]

@@ -6,9 +6,11 @@ use std::sync::PoisonError;
 
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_hq::hq::Pressed;
-use komrade_hq_change::{CodePoint, DiffStyle, ListCommand, ListRow, Press, RowStands, Side};
+use komrade_hq_change::{
+    CodePoint, DiffStyle, FinishingCommand, ListCommand, ListRow, Press, RowStands, Side,
+};
 use komrade_kernel::MailMark;
-use komrade_review_client::{NamedThread, ResolveThread, ReviewClient};
+use komrade_review_client::{NamedThread, ResolveThread, ReviewAsText, ReviewClient, WrittenText};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, AgentRuns, Agents, KnownProject,
     KnownWorkspace, KnownWorkspaces, MailStores, MemoryMailStore, Placed, Rests, Speaks, Stands,
@@ -415,4 +417,49 @@ async fn a_stamp_whose_mail_was_sent_without_an_answer_arrives_once() {
 #[tokio::test]
 async fn a_stamp_goes_once_the_mail_is_back() {
     arrives_once_though_the_mail_is(Is::Gone).await;
+}
+
+#[tokio::test]
+async fn a_review_that_i_finish_is_kept_with_my_words_and_the_stamps_go_to_the_agent() {
+    let daemon = Daemon::start();
+    let mut app = daemon.app().await;
+    app.stamps(1, "w", 1).await;
+    app.stamps(2, "b", 2).await;
+    app.presses("shift-r");
+    app.presses("r");
+    let words = WrittenText::new("The name first, please.");
+    let typed = FinishingCommand::WordsTyped { words };
+    app.does(ChangeCommand::Finishing(typed));
+    app.presses("enter");
+    app.until(|view| view.finishing.is_none() && view.stamps.not_sent == 0)
+        .await;
+    app.presses("shift-r");
+    app.until(|view| {
+        view.finishing
+            .as_ref()
+            .is_some_and(|it| it.before.is_some())
+    })
+    .await;
+    app.presses("escape");
+    app.does(ChangeCommand::InTheList(ListCommand::Toggle));
+    app.until_they_stand(&[(1, RowStands::Sent), (2, RowStands::Sent)])
+        .await;
+
+    let read = daemon.the_agent_reads("check-000001").await;
+    let [message] = &read[..] else {
+        panic!("one message for the change, and not {}", read.len());
+    };
+    let (repository, branch) = change_in(message);
+    let me = ControlClientConfiguration::new(daemon.dir.path().join("daemon.sock"));
+    let review = ReviewClient::new(ControlClient::new(me).unwrap());
+    let read = ReviewAsText {
+        repository,
+        branch,
+        review: Some(1),
+    };
+    let text = review.review_as_text(read).await.unwrap().unwrap();
+    let text = text.as_str();
+    assert!(text.contains("I request changes."), "{text}");
+    assert!(text.contains("The name first, please."), "{text}");
+    assert!(text.contains("| notes"), "the stamps are of it: {text}");
 }

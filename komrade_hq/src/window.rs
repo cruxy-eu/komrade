@@ -691,7 +691,9 @@ impl HqWindow {
         self.mail.show(view.mail, window, cx);
         self.journal.show(view.journal);
         self.questions.show(view.questions, window, cx);
-        self.change.show_words(view.change, view.stamps, window, cx);
+        let review = view.finishing.as_ref();
+        self.change
+            .show_words(view.change, view.stamps, review, window, cx);
         if let Some(palette) = view.palette {
             self.palette.show(palette, window, cx);
         }
@@ -956,9 +958,10 @@ impl HqWindow {
         if view.focus == Focus::Menu {
             return;
         }
+        let review = view.finishing.as_ref();
         let command = self
             .change
-            .command_of(event, view.change, view.stamps, window, cx);
+            .command_of(event, view.change, view.stamps, review, window, cx);
         if let Some(command) = command {
             self.command(Command::Change(command), window, cx);
         }
@@ -1175,6 +1178,7 @@ impl Render for HqWindow {
                     clock,
                     overview: view.overview.as_ref(),
                     overview_layout: view.overview_layout,
+                    finishing: view.finishing.as_ref(),
                     width: self.code_width,
                 };
                 let run = &run_in_the_change;
@@ -4026,6 +4030,64 @@ mod tests {
     ) -> komrade_hq_change::StampsView {
         cx.run_until_parked();
         cx.update(|_, cx| hq.read(cx).hq.view().stamps.clone())
+    }
+
+    #[gpui::test]
+    fn the_strip_of_a_review_is_under_the_code_and_takes_its_verdict_and_my_words(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::FinishingStage;
+
+        let (hq, mut cx) = with_the_code(cx);
+        let strip = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| hq.read(cx).hq.view().finishing)
+        };
+        let focus = |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.focus());
+        let button = cx.debug_bounds("review").expect("it is in the head");
+        click(&mut cx, button.center(), 1);
+        assert!(strip(&mut cx).is_some());
+        assert_eq!(focus(&mut cx), Focus::Tab);
+        let drawn = cx.debug_bounds("finishing").expect("the strip is drawn");
+        let line = cx.debug_bounds("numbers:1").expect("the code is drawn");
+        assert!(line.bottom() < drawn.top());
+        assert!(drawn.bottom() <= px(900.));
+
+        let words = cx.debug_bounds("words-of-the-review").expect("drawn");
+        let letter = cx.debug_bounds("letter:A").expect("it is drawn");
+        assert_eq!(letter.left(), words.left(), "they are in line");
+
+        cx.simulate_keystrokes("r");
+        assert_eq!(focus(&mut cx), Focus::TextInPlace);
+        let while_i_write = cx.debug_bounds("finishing").expect("it is drawn");
+        assert_eq!(while_i_write, drawn, "the strip does not jump");
+        cx.simulate_input("The name first");
+        let written = strip(&mut cx).expect("it is open").words;
+        assert_eq!(written.as_str(), "The name first");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(focus(&mut cx), Focus::Tab);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(strip(&mut cx), None);
+        assert!(cx.debug_bounds("finishing").is_none());
+
+        cx.simulate_keystrokes("shift-r c");
+        cx.simulate_input(", please");
+        let written = strip(&mut cx).expect("it is open").words;
+        assert_eq!(written.as_str(), "The name first, please");
+        // The press takes the keys from the words, and the click finishes all the same.
+        let finish = cx.debug_bounds("finish-the-review").expect("it is drawn");
+        click(&mut cx, finish.center(), 1);
+        assert_eq!(strip(&mut cx), None, "it is kept");
+        assert_eq!(focus(&mut cx), Focus::Tab);
+        assert_eq!(stamps_in(&hq, &mut cx).not_sent, 0, "they went along");
+        cx.simulate_keystrokes("shift-r");
+        let again = strip(&mut cx).expect("it opens for the next one");
+        assert_eq!(again.words.as_str(), "");
+        let to_choose = FinishingStage::Choosing {
+            chosen: None,
+            refused: None,
+        };
+        assert_eq!(again.stage, to_choose);
     }
 
     #[gpui::test]

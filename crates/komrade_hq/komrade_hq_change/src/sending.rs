@@ -108,6 +108,18 @@ impl Sends {
         })
     }
 
+    /// Sends what goes along with a review of `change`. I am not told when that is nothing.
+    pub(crate) fn along(row: RowId, change: ChangeRef, to: Option<Address>) -> Self {
+        Self {
+            row,
+            change,
+            rest: VecDeque::new(),
+            to,
+            next: Next::Take,
+            so_far: SoFar::Something,
+        }
+    }
+
     pub(crate) fn change(&self) -> &ChangeRef {
         &self.change
     }
@@ -119,6 +131,11 @@ impl Sends {
 
     pub(crate) fn row(&self) -> &RowId {
         &self.row
+    }
+
+    /// Whether somebody is there to send more to.
+    pub(crate) fn has_somebody(&self) -> bool {
+        self.to.is_some()
     }
 
     /// How many had no room in the message that the mail is asked to take. None are said of one that was on its way from

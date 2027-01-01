@@ -8,6 +8,7 @@ mod answer;
 mod code;
 mod diff;
 mod files;
+mod finishing;
 mod head;
 mod list;
 mod overview;
@@ -31,6 +32,8 @@ use komrade_review_api::WrittenText;
 
 use crate::all_files::HEAD_ROWS;
 use crate::answers::OpenAnswer;
+use crate::finishing::words::A_FEW_WORDS;
+use crate::finishing::{FinishingCommand, FinishingStage, FinishingView};
 use crate::gap::{DrawnRows, Scrolled};
 use crate::list::StampsView;
 use crate::options::OverviewLayout;
@@ -82,6 +85,8 @@ pub struct Shown<'a> {
     /// The overview of that change while it is open, and where it stands.
     pub overview: Option<&'a OverviewView>,
     pub overview_layout: OverviewLayout,
+    /// The strip in which I finish a review, while it is open.
+    pub finishing: Option<&'a FinishingView>,
     /// How wide the pane of Changes is.
     pub width: Pixels,
 }
@@ -229,10 +234,11 @@ impl ChangePane {
         event: &InputEvent,
         view: &ChangeView,
         stamps: &StampsView,
+        review: Option<&FinishingView>,
         window: &Window,
         cx: &App,
     ) -> Option<ChangeCommand> {
-        let (key, words) = words_field(view, stamps)?;
+        let Filled { key, words, of } = words_field(view, stamps, review)?;
         // Until it is filled, what is in it is from the field before.
         if self.filled.get() != Some(key) {
             return None;
@@ -242,12 +248,22 @@ impl ChangePane {
                 let now = self.field.read(cx).value();
                 let is_new = now.as_ref() != words.as_str();
                 let words = WrittenText::new(now.to_string());
-                is_new.then_some(ChangeCommand::WordsTyped { words })
+                let typed = match of {
+                    FieldOf::TheCode => ChangeCommand::WordsTyped { words },
+                    FieldOf::TheReview => {
+                        ChangeCommand::Finishing(FinishingCommand::WordsTyped { words })
+                    }
+                };
+                is_new.then_some(typed)
             }
             // Behind another window I am where I was.
-            InputEvent::Blur => window
-                .is_window_active()
-                .then_some(ChangeCommand::KeepWords),
+            InputEvent::Blur => {
+                let left = match of {
+                    FieldOf::TheCode => ChangeCommand::KeepWords,
+                    FieldOf::TheReview => ChangeCommand::Finishing(FinishingCommand::LeaveWords),
+                };
+                window.is_window_active().then_some(left)
+            }
             InputEvent::Focus | InputEvent::PressEnter { .. } => None,
         }
     }
@@ -265,10 +281,11 @@ impl ChangePane {
         &self,
         view: &ChangeView,
         stamps: &StampsView,
+        review: Option<&FinishingView>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some((key, words)) = words_field(view, stamps) else {
+        let Some(Filled { key, words, of }) = words_field(view, stamps, review) else {
             return;
         };
         if self.filled.get() == Some(key) {
@@ -276,6 +293,11 @@ impl ChangePane {
         }
         let words = words.as_str().to_owned();
         self.field.update(cx, |field, cx| {
+            let asks = match of {
+                FieldOf::TheCode => words::MY_WORDS,
+                FieldOf::TheReview => A_FEW_WORDS,
+            };
+            field.set_placeholder(asks, window, cx);
             field.set_value("", window, cx);
             // The caret is after what is inserted, and before what is set.
             field.insert(words, window, cx);
@@ -418,6 +440,7 @@ impl ChangePane {
             clock,
             overview,
             overview_layout: layout,
+            finishing: review,
             width,
         } = shown;
         let (open, rows) = self.open.clone().unzip();
@@ -508,6 +531,7 @@ impl ChangePane {
             .flex_col()
             .child(head::head(head, view, stamps, clock, theme, run))
             .child(body)
+            .children(review.map(|it| finishing::strip(it, &self.field, clock, theme, run)))
             .children(
                 list.map(|list| list::list(list, &self.field, &self.list, &self.mouse, theme, run)),
             )
@@ -604,14 +628,50 @@ fn in_sight(handle: &ScrollHandle) -> InSight {
     }
 }
 
-/// The key of the field for my own words and what it has, while there is one: next to the code or in the list.
-fn words_field<'a>(view: &'a ChangeView, stamps: &'a StampsView) -> Option<(u64, &'a WrittenText)> {
+/// What the field for my own words has, while there is one.
+struct Filled<'a> {
+    key: u64,
+    words: &'a WrittenText,
+    of: FieldOf,
+}
+
+/// What my words are about.
+#[derive(Clone, Copy)]
+enum FieldOf {
+    /// A place of it: the field is next to that or in the list.
+    TheCode,
+    /// The change as a whole: the field is in the strip.
+    TheReview,
+}
+
+fn words_field<'a>(
+    view: &'a ChangeView,
+    stamps: &'a StampsView,
+    review: Option<&'a FinishingView>,
+) -> Option<Filled<'a>> {
+    if let Some(review) = review
+        && let FinishingStage::Writing { field, .. } = &review.stage
+    {
+        return Some(Filled {
+            key: *field,
+            words: &review.words,
+            of: FieldOf::TheReview,
+        });
+    }
+    let on_the_code = |key, words| Filled {
+        key,
+        words,
+        of: FieldOf::TheCode,
+    };
     let in_the_list = stamps.list.as_ref().and_then(|list| list.words.as_ref());
     if let Some(field) = in_the_list {
-        return Some((field.key, &field.words));
+        return Some(on_the_code(field.key, &field.words));
     }
     match view {
-        ChangeView::Files(files) => files.words.as_ref().map(|it| (it.key, &it.words)),
+        ChangeView::Files(files) => {
+            let field = files.words.as_ref();
+            field.map(|it| on_the_code(it.key, &it.words))
+        }
         ChangeView::NoSelection
         | ChangeView::NoBranch
         | ChangeView::Waiting

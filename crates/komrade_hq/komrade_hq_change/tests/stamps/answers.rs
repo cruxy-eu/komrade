@@ -6,8 +6,9 @@ use komrade_hq_change::{
     AnswerCommand, ListCommand, OpenAnswer, RowStands, SaidBy, Strength, Talk, words,
 };
 use komrade_kernel::SessionId;
-use komrade_review_api::{Reply, ReplyBy, ReplyStands, ResolvedBy};
+use komrade_review_api::{Reply, ReplyBy, ReplyStands, ResolvedBy, Verdict};
 
+use super::finishing::press;
 use super::list::agents;
 use super::*;
 
@@ -135,6 +136,30 @@ fn enter_goes_round_the_answers_of_a_line_and_one_is_open_at_a_time() {
         opened.push(number(&hq));
     }
     assert_eq!(opened, [Some(2), Some(3), Some(1), Some(2)]);
+}
+
+#[test]
+fn enter_and_escape_are_of_the_strip_while_i_finish_a_review_and_the_answer_stays_open() {
+    let mut hq = with(&[answered(1, new(lines(5, 2))), answered(2, new(lines(5, 1)))]);
+    hq.clicks(unified(3, 7));
+    hq.key("enter");
+    assert_eq!(number(&hq), Some(2));
+
+    press(&mut hq, &["shift-r", "enter"]);
+    assert_eq!(number(&hq), Some(2), "no other answer opens");
+    press(&mut hq, &["escape"]);
+    assert_eq!(hq.change.finishing(), None);
+    assert_eq!(number(&hq), Some(2), "only the strip closes");
+
+    let events = press(&mut hq, &["shift-r", "a", "enter"]);
+    let [Write::Finish(finish)] = &asked(&events)[..] else {
+        panic!("the review is finished");
+    };
+    assert_eq!(finish.verdict, Verdict::Approve);
+    assert_eq!(number(&hq), Some(2));
+
+    press(&mut hq, &["escape", "escape"]);
+    assert_eq!(number(&hq), None, "without the strip it is of the answer");
 }
 
 #[test]

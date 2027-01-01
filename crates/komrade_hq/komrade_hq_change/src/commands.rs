@@ -1,11 +1,12 @@
 //! The commands of a change by their names, with their keys, and what the palette offers of them.
 
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Page, Symbol, Then, Zoom, command_for};
-use komrade_review_api::StampKind;
+use komrade_review_api::{StampKind, Verdict};
 use komrade_review_diff::FileStatus;
 
 use crate::answers::AnswerCommand;
 use crate::finding::{Found, FoundFile};
+use crate::finishing::{FinishingCommand, FinishingStage};
 use crate::list::ListCommand;
 use crate::options::FileTree;
 use crate::overview::OverviewView;
@@ -92,6 +93,14 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         |change: &ChangeState| code_in_front(change).is_some(),
     )
     .with_keys("R", &["r"]),
+    Named::new(
+        "Finish the review",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::Finishing(FinishingCommand::Open),
+        ChangeState::can_be_reviewed,
+    )
+    .with_keys("⇧R", &["shift-r"]),
     Named::new(
         "File viewed or not",
         Group::Changes,
@@ -310,6 +319,48 @@ pub(crate) fn in_the_overview(key: &str, overview: &OverviewView) -> Option<Chan
             Some(ChangeCommand::InTheOverview(command))
         }
     }
+}
+
+/// The command that `key` runs while the strip that finishes a review is open and the keys are not in its words. The rest of
+/// the keys do what they do without it, so I can go on reading.
+pub(crate) fn in_the_review(key: &str, stage: &FinishingStage) -> Option<ChangeCommand> {
+    let choose = |verdict| match stage {
+        FinishingStage::Choosing { .. } | FinishingStage::Writing { .. } => {
+            FinishingCommand::Choose { verdict }
+        }
+        FinishingStage::OnItsWay { .. } | FinishingStage::NotKnown { .. } => {
+            FinishingCommand::Nothing
+        }
+    };
+    let command = match key {
+        "a" => choose(Verdict::Approve),
+        "r" => choose(Verdict::RequestChanges),
+        "c" => choose(Verdict::Comment),
+        "escape" => FinishingCommand::Close,
+        // What it does elsewhere is not what I mean by it here.
+        "enter" => match stage {
+            FinishingStage::Choosing {
+                chosen: Some(_), ..
+            }
+            | FinishingStage::Writing { .. }
+            | FinishingStage::NotKnown { .. } => FinishingCommand::Finish,
+            FinishingStage::Choosing { chosen: None, .. } | FinishingStage::OnItsWay { .. } => {
+                FinishingCommand::Nothing
+            }
+        },
+        _ => return None,
+    };
+    Some(ChangeCommand::Finishing(command))
+}
+
+/// The command that `key` runs in the field for the words of a review.
+pub(crate) fn in_the_words_of_a_review(key: &str) -> Option<ChangeCommand> {
+    let command = match key {
+        "enter" => FinishingCommand::Finish,
+        "escape" => FinishingCommand::LeaveWords,
+        _ => return None,
+    };
+    Some(ChangeCommand::Finishing(command))
 }
 
 /// The command that `key` runs in the field for my own words.
