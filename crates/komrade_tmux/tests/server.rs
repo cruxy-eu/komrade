@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
-    Pty, PtyBackend, PtyName, PtySize, PtyStream, Sizing, StreamEnd, Streamed, TypeError,
+    Pty, PtyBackend, PtyName, PtySize, PtyStream, RenameError, Sizing, StreamEnd, Streamed,
+    TypeError,
 };
 use komrade_session::{
     Question, QuestionAnswer, Seat as _, SeatError, SeatName, Show, Sits, TerminalName,
@@ -461,6 +462,22 @@ fn a_renamed_session_says_whom_it_was_renamed_for() {
         .find(|pty| pty.name.as_str() == "komrade/fix/claude");
     let whom = found.expect("it is there").renamed_for.as_deref();
     assert_eq!(whom, Some("a1b2"));
+}
+
+#[test]
+fn a_session_that_ended_before_its_rename_is_said_to_be_gone() {
+    let server = Server::with(&["fix", "login", "notes"]);
+    let session = server.session("fix");
+    server.run(&["kill-session", "-t", "=fix:"]);
+
+    let gone = session.rename(&PtyName::new("other"), "a1b2").unwrap_err();
+    let taken = server
+        .session("login")
+        .rename(&PtyName::new("notes"), "a1b2")
+        .unwrap_err();
+
+    assert!(matches!(*gone, RenameError::NotThere), "{gone}");
+    assert!(matches!(*taken, RenameError::Failed(_)), "{taken}");
 }
 
 /// Names as somebody may give them, with what tmux reads as a format elsewhere.

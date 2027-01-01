@@ -44,7 +44,7 @@ fn does(hq: &mut Desktop, command: FinishingCommand) -> Vec<ChangeEvent> {
 }
 
 /// Presses `keys` one after the other, and answers nothing.
-fn press(hq: &mut Desktop, keys: &[&str]) -> Vec<ChangeEvent> {
+pub(super) fn press(hq: &mut Desktop, keys: &[&str]) -> Vec<ChangeEvent> {
     let mut events = Vec::new();
     for key in keys {
         let focus = match hq.change.finishing().map(|it| it.stage) {

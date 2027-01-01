@@ -12,6 +12,7 @@ use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_review_diff::Layout;
 
 use crate::files::ReadFiles;
+use crate::gap::DrawnRows;
 use crate::selection::{
     SharedLine, Side, first_shared_line as line_that_both_have, line_from, same_lines,
 };
@@ -295,15 +296,17 @@ impl AllFiles {
     }
 
     /// The head that stays at the top while the code, of lines that are `line` high, is scrolled down by `scrolled`: that
-    /// of the file whose rows are there.
-    pub fn stuck_head(&self, scrolled: f32, line: f32) -> Option<StuckHead> {
-        let file = self.row(row_at(scrolled, line))?.file()?;
+    /// of the file whose rows are there. The rows are drawn as `drawn`.
+    pub fn stuck_head(&self, drawn: DrawnRows, scrolled: f32, line: f32) -> Option<StuckHead> {
+        let file = self.row(drawn.at_the_top(scrolled, line))?.file()?;
         let rows = self.rows_of(file)?;
         // The head of the next file pushes it out.
-        let lowest = line * (rows.end - HEAD_ROWS) as f32;
+        let lowest = line * (drawn.place_of(rows.end) - HEAD_ROWS) as f32;
         Some(StuckHead {
             file,
-            top: scrolled.min(lowest).max(line * rows.start as f32),
+            top: scrolled
+                .min(lowest)
+                .max(line * drawn.place_of(rows.start) as f32),
         })
     }
 
@@ -617,6 +620,8 @@ impl AllFiles {
     /// my last look. A collapsed file has no lines to lay out.
     pub fn lay_out(&self, file: usize) -> Option<DiffView> {
         let listed = self.files.file(file)?;
+        #[cfg(test)]
+        crate::every::steps::take_one();
         Some(view::diff_view(
             listed,
             self.files.news_of(file),

@@ -10,12 +10,12 @@ use komrade_kernel::{
 use komrade_workspaces::{
     AgentIs, Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End,
     EndWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HubProject, IfOneFails, IfWorkIsLost,
-    Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MayEnd, MergedAt, Nested, Occupant,
-    Output, Placement, Premises, ProjectUnavailable, ReadOccupantsError, ReadWorktreeError,
-    RemoveWorktreeError, Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp,
-    Unfinished, Unknown, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, WorkspaceTitle, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MayEnd, MergedAt, Nested,
+    NestedNotKnown, Occupant, Output, Placement, Premises, ProjectUnavailable, ReadOccupantsError,
+    ReadWorktreeError, RemoveWorktreeError, Request, RequestId, StartWorkspace,
+    StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt, WorkToLose,
+    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, WorkspaceTitle, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -777,6 +777,272 @@ fn no_consent_ends_a_workspace_with_another_one_in_it() {
     );
 }
 
+/// The worktree of `kp/fix-links`, with a folder at [`NESTED`] that was a worktree of `workspace`.
+fn links_with_a_folder_of(workspace: &str) -> WorkAt {
+    let workspace = at(workspace);
+    WorkAt {
+        nested: vec![Nested {
+            path: NESTED.into(),
+            work: Err(NestedNotKnown::IsFolder { workspace }),
+        }],
+        ..work_at_links("fix/links", 0)
+    }
+}
+
+#[test]
+fn a_folder_of_any_workspace_goes_only_when_it_is_named_and_is_no_workspace_any_more() {
+    let inner = changed(links(&[PLATFORM], None), |it| {
+        it.address = at("kp/inner");
+        it.directory =
+            WorkspaceDir::new(Path::new("fix-links/.claude/worktrees/one")).expect("a directory");
+    });
+    // One workspace has two worktrees in each other only when the disk was changed by hand.
+    for of in ["kp/inner", "kp/fix-links"] {
+        let mut hub = hub(
+            &[links(&[PLATFORM], None), inner.clone()],
+            vec![links_worktree(PLATFORM, "fix/links")],
+        );
+        let read = || vec![links_with_a_folder_of(of)];
+
+        remove_links(&mut hub, to_lose(&[LINKS]));
+        let refused = work_read(&mut hub, read());
+        remove_links(&mut hub, to_lose(&[NESTED]));
+        let marking = work_read(&mut hub, read());
+
+        let needed = needs(ToGiveUp {
+            nested: links_with_a_folder_of(of).nested,
+            ..ToGiveUp::default()
+        });
+        assert!(needed.to_string().contains(&format!("`{of}`")), "{needed}");
+        assert_eq!(refused, [answer(Answer::Ended(Err(needed)))]);
+        assert!(
+            matches!(marking.as_slice(), [Output::Save { .. }]),
+            "{marking:?}"
+        );
+    }
+}
+
+#[test]
+fn an_end_that_goes_on_by_itself_loses_no_folder_of_a_workspace() {
+    let mut hub = hub(
+        &[going(IfWorkIsLost::LoseIt)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+
+    finish(&mut hub, "kp/fix-links");
+    let refused = work_read(&mut hub, vec![links_with_a_folder_of("kp/inner")]);
+
+    let [Output::Save { workspace, .. }] = refused.as_slice() else {
+        panic!("that work may be lost is taken back: {refused:?}");
+    };
+    assert_eq!(*workspace, going(IfWorkIsLost::Refuse));
+    let refused = saved(&mut hub);
+    let needed = [answer(Answer::Ended(Err(needs(ToGiveUp {
+        nested: links_with_a_folder_of("kp/inner").nested,
+        ..ToGiveUp::default()
+    }))))];
+    assert_eq!(refused, while_unfinished(needed));
+}
+
+/// `docs`, whose directory is at [`NESTED`], is declared next to `kp`, and its workspaces are being read.
+fn declares_docs_in_links(hub: &mut Workspaces) {
+    let docs = HubProject {
+        name: ProjectName::new("docs").expect("a project name"),
+        ..kp_in(Some(NESTED))
+    };
+    hears(
+        hub,
+        Input::ProjectsStated {
+            projects: vec![kp_in(Some("/git/kp")), docs],
+            elsewhere: BTreeMap::new(),
+        },
+    );
+}
+
+fn docs_is_loaded() -> Input {
+    Input::Loaded {
+        project: ProjectName::new("docs").expect("a project name"),
+        loaded: Ok(KeptWorkspaces::default()),
+    }
+}
+
+fn docs_is_not_loaded() -> [Output; 1] {
+    let project = ProjectName::new("docs").expect("a project name");
+    [answer(Answer::Ended(Err(EndWorkspaceError::NotLoaded {
+        project,
+    })))]
+}
+
+#[test]
+fn a_project_that_is_loaded_while_the_worktree_is_read_stops_the_end_too() {
+    let mut hub = hub_of_links();
+    declares_docs_in_links(&mut hub);
+
+    remove_links(&mut hub, Consent::default());
+    hears(&mut hub, docs_is_loaded());
+    let read = work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
+    let refused = resolved(&mut hub, read, &[]);
+
+    assert_eq!(
+        refused,
+        docs_is_not_loaded(),
+        "nobody looked for its folders"
+    );
+}
+
+#[test]
+fn an_end_that_was_cut_off_waits_for_a_project_that_is_not_loaded_and_still_loses_the_work() {
+    let mut hub = hub(
+        &[going(IfWorkIsLost::LoseIt)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+    declares_docs_in_links(&mut hub);
+    let read = || vec![work_at_links("fix/links", 2)];
+
+    finish(&mut hub, "kp/fix-links");
+    let refused = work_read(&mut hub, read());
+    let refused = resolved(&mut hub, refused, &[]);
+    let while_it_loads = unfinished(&hub);
+    hears(&mut hub, docs_is_loaded());
+    let once_it_is = unfinished(&hub);
+    finish(&mut hub, "kp/fix-links");
+    let goes_on = work_read(&mut hub, read());
+
+    assert_eq!(refused, docs_is_not_loaded());
+    assert_eq!(while_it_loads, Vec::<String>::new());
+    assert_eq!(once_it_is, ["kp/fix-links"]);
+    assert!(
+        !matches!(goes_on.as_slice(), [Output::Answer { .. }]),
+        "{goes_on:?}"
+    );
+}
+
+#[test]
+fn an_end_that_was_cut_off_waits_no_longer_for_a_project_that_cannot_be_read() {
+    let mut hub = hub(
+        &[going(IfWorkIsLost::LoseIt)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+    declares_docs_in_links(&mut hub);
+    let read = || vec![work_at_links("fix/links", 2)];
+    let error = WorkspaceStoreError {
+        reason: "the disk failed".into(),
+    };
+    finish(&mut hub, "kp/fix-links");
+    let waits = work_read(&mut hub, read());
+    resolved(&mut hub, waits, &[]);
+
+    let failed = Input::Loaded {
+        project: ProjectName::new("docs").expect("a project name"),
+        loaded: Err(error),
+    };
+    hears(&mut hub, failed);
+    let once_it_failed = unfinished(&hub);
+    finish(&mut hub, "kp/fix-links");
+    let refused = work_read(&mut hub, read());
+    let gives_up = resolved(&mut hub, refused, &[]);
+    let answered = saved(&mut hub);
+    hears(&mut hub, docs_is_loaded());
+
+    assert_eq!(once_it_failed, ["kp/fix-links"]);
+    let [Output::Save { workspace, .. }] = gives_up.as_slice() else {
+        panic!("it is kept that no work is lost any more: {gives_up:?}");
+    };
+    assert_eq!(*workspace, going(IfWorkIsLost::Refuse));
+    assert!(
+        matches!(
+            answered.as_slice(),
+            [Output::Answer {
+                answer: Answer::Ended(Err(EndWorkspaceError::Unavailable { .. })),
+                ..
+            }]
+        ),
+        "{answered:?}"
+    );
+    assert_eq!(unfinished(&hub), Vec::<String>::new(), "I am to ask again");
+}
+
+#[test]
+fn an_end_after_a_git_at_work_goes_on_once_a_project_is_loaded_and_ends_nothing_new() {
+    let mut hub = hub(
+        &[links(&[PLATFORM], None)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+    let path = LINKS.into();
+    end_that_fails(&mut hub, RemoveWorktreeError::GitAtWork { path });
+    hears(&mut hub, Input::SearchDue);
+    declares_docs_in_links(&mut hub);
+
+    finish(&mut hub, "kp/fix-links");
+    let waits = work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
+    let waits = resolved(&mut hub, waits, &[]);
+    let while_it_loads = unfinished(&hub);
+    hears(&mut hub, docs_is_loaded());
+    let once_it_is = unfinished(&hub);
+    finish(&mut hub, "kp/fix-links");
+    let work = vec![Ok(work_at_links("fix/links", 0))];
+    hears_of_occupants(&mut hub, Input::WorkRead { id: ID, work });
+    let shell = Occupant {
+        id: "shell".into(),
+        name: "zsh".into(),
+    };
+    let occupants = Ok([(shell, AgentIs::NotWorking)].into());
+    let stopped = hears(&mut hub, Input::OccupantsOfRead { id: ID, occupants });
+
+    assert_eq!(waits, docs_is_not_loaded());
+    assert_eq!(while_it_loads, Vec::<String>::new());
+    assert_eq!(once_it_is, ["kp/fix-links"]);
+    assert!(
+        matches!(
+            stopped.as_slice(),
+            [Output::Answer {
+                answer: Answer::Ended(Err(EndWorkspaceError::Occupied { .. })),
+                ..
+            }]
+        ),
+        "{stopped:?}"
+    );
+}
+
+/// Hands `input` in, after which it is asked who is in `kp/fix-links`.
+fn hears_of_occupants(hub: &mut Workspaces, input: Input) {
+    let asks = hub.handle(input, now());
+    assert!(
+        matches!(asks.as_slice(), [Output::ReadOccupantsOf { .. }]),
+        "{asks:?}"
+    );
+}
+
+#[test]
+fn a_project_that_is_declared_after_the_look_stops_the_end_until_the_first_file_goes() {
+    let is_refused = |outputs: &[Output]| {
+        let [Output::Answer { answer, .. }] = outputs else {
+            panic!("not refused: {outputs:?}");
+        };
+        let Answer::Ended(Err(error)) = answer else {
+            panic!("not refused: {answer:?}");
+        };
+        assert!(error.to_string().contains("the project `docs`"), "{error}");
+    };
+    let declares = |hub: &mut Workspaces| {
+        declares_docs_in_links(hub);
+        hears(hub, docs_is_loaded());
+    };
+    let read = || vec![work_at_links("fix/links", 0)];
+
+    let mut while_it_is_read = hub_of_links();
+    remove_links(&mut while_it_is_read, Consent::default());
+    declares(&mut while_it_is_read);
+    is_refused(&work_read(&mut while_it_is_read, read()));
+
+    let mut while_sessions_end = hub_of_links();
+    remove_links(&mut while_sessions_end, Consent::default());
+    work_read(&mut while_sessions_end, read());
+    saved(&mut while_sessions_end);
+    declares(&mut while_sessions_end);
+    is_refused(&vacated(&mut while_sessions_end, Ok(())));
+}
+
 /// A worktree of the repository at [`NESTED`].
 const LIB_FIX: &str = "/git/kp/lib-fix";
 
@@ -788,8 +1054,18 @@ fn reads_a_clone_of_lib_fix(hub: &mut Workspaces, links: &[(&str, &str)]) -> Vec
         ..links_with_nested()
     };
     let asks = work_read(hub, vec![at]);
-    let [Output::Resolve { paths, .. }] = asks.as_slice() else {
-        panic!("not asked where they are: {asks:?}");
+    assert!(
+        matches!(asks.as_slice(), [Output::Resolve { .. }]),
+        "not asked where they are: {asks:?}"
+    );
+    resolved(hub, asks, links)
+}
+
+/// What comes after `outputs`, once it is said where the paths really are that they ask for: each is what it says, but
+/// for those of `links`.
+fn resolved(hub: &mut Workspaces, outputs: Vec<Output>, links: &[(&str, &str)]) -> Vec<Output> {
+    let [Output::Resolve { paths, .. }] = outputs.as_slice() else {
+        return outputs;
     };
     let real = |path: &PathBuf| {
         let mut links = links.iter();
@@ -866,12 +1142,12 @@ fn no_consent_ends_a_workspace_with_the_clone_of_another_one_in_it() {
 #[test]
 fn a_workspace_with_another_repository_in_it_stays_while_a_project_is_not_loaded() {
     let docs = || ProjectName::new("docs").expect("a project name");
-    let ends = |loaded: Option<Input>, at: WorkAt| {
+    let ends_near = |directory: &str, loaded: Option<Input>, at: WorkAt| {
         let mut hub = hub_of_links();
         let of_docs = HubProject {
             codes: BTreeMap::new(),
             name: docs(),
-            ..kp_in(Some("/work"))
+            ..kp_in(Some(directory))
         };
         let projects = vec![kp_in(Some("/git/kp")), of_docs];
         hears(
@@ -885,8 +1161,10 @@ fn a_workspace_with_another_repository_in_it_stays_while_a_project_is_not_loaded
             hears(&mut hub, loaded);
         }
         remove_links(&mut hub, to_lose(&[NESTED]));
-        work_read(&mut hub, vec![at])
+        let read = work_read(&mut hub, vec![at]);
+        resolved(&mut hub, read, &[("/link", LINKS)])
     };
+    let ends = |loaded, at| ends_near("/work", loaded, at);
     let error = WorkspaceStoreError {
         reason: "the disk failed".into(),
     };
@@ -898,12 +1176,18 @@ fn a_workspace_with_another_repository_in_it_stays_while_a_project_is_not_loaded
     let loading = ends(None, links_with_nested());
     let unavailable = ends(Some(failed), links_with_nested());
     let with_nothing_in_it = ends(None, work_at_links("fix/links", 0));
+    // Folders of its workspaces may be in the worktree, and nobody knows their places.
+    let in_it = ends_near(NESTED, None, work_at_links("fix/links", 0));
+    let around_it = ends_near("/git", None, work_at_links("fix/links", 0));
+    let through_a_link = ends_near("/link/docs", None, work_at_links("fix/links", 0));
 
     let refused = |error| [answer(Answer::Ended(Err(error)))];
-    assert_eq!(
-        loading,
-        refused(EndWorkspaceError::NotLoaded { project: docs() })
-    );
+    for near in [loading, in_it, around_it, through_a_link] {
+        assert_eq!(
+            near,
+            refused(EndWorkspaceError::NotLoaded { project: docs() })
+        );
+    }
     assert_eq!(
         unavailable,
         refused(EndWorkspaceError::Unavailable {
@@ -992,6 +1276,7 @@ fn a_forced_removal_that_was_cut_off_leaves_what_cannot_be_read() {
             id: ID,
             worktrees: vec![LINKS.into()],
             within: "/git/kp".into(),
+            places: [(LINKS.into(), at("kp/fix-links"))].into(),
         }]
     );
     let needed = [answer(Answer::Ended(Err(needs(ToGiveUp {
@@ -1787,6 +2072,7 @@ fn a_removal_that_was_cut_off_never_touches_the_worktree_of_another_repository()
             id: ID,
             worktrees: vec![],
             within: "/git/kp".into(),
+            places: [(LINKS.into(), at("kp/fix-links"))].into(),
         }]
     );
 }

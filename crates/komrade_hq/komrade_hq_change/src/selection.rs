@@ -489,7 +489,43 @@ impl Kind {
 
 #[cfg(test)]
 mod tests {
+    use komrade_hq_shell::{RowId, SelectedBy};
+
     use super::*;
+    use crate::every::steps;
+    use crate::{
+        ChangeCommand, ChangeInput, ChangeOptions, ChangeState, ChangeView, DiffScope, Subject,
+        fixtures,
+    };
+
+    #[test]
+    fn copying_every_line_of_a_large_change_lays_out_each_file_once() {
+        let mut change = ChangeState::with_options(ChangeOptions {
+            scope: DiffScope::AllFiles,
+            ..ChangeOptions::default()
+        });
+        let of = fixtures::changes().remove(0).change;
+        change.handle(ChangeInput::Show {
+            subject: Subject::one(RowId::new("worktree:/work/acme/widgets"), of.clone()),
+            by: SelectedBy::Me,
+        });
+        let large = fixtures::large(fixtures::LARGE_FILES, fixtures::LARGE_LINES_PER_FILE);
+        change.handle(ChangeInput::Content {
+            change: of,
+            message: Box::new(large),
+        });
+        change.handle(ChangeInput::Command(ChangeCommand::SelectAll));
+
+        let ChangeView::Files(files) = change.view() else {
+            panic!("the files of the change are shown");
+        };
+        let selection = files.selection.expect("every line is selected");
+        let laid_out = steps::of(|| {
+            selection.text(&files.code);
+        });
+
+        assert_eq!(laid_out, fixtures::LARGE_FILES);
+    }
 
     fn point(row: usize, column: usize) -> CodePoint {
         CodePoint {

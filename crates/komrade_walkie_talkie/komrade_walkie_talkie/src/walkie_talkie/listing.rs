@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use komrade_kernel::{Address, SafehouseId};
 
 use super::sending::workspace_of;
-use super::{LoadedMailbox, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer};
+use super::{LoadedMailbox, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of};
 use crate::addresses::{AddressBook, AddressesError, FindAddressError};
 use crate::contracts::{Among, InList, KeptSafehouse, LastOf, ListFilter, ListOf, MailOf};
 use crate::mailbox::Mailbox;
@@ -82,7 +82,7 @@ impl WalkieTalkie {
             NoSender::NoAddress => ListError::NoAddress,
             NoSender::AddressesNotKnown { reason } => ListError::AddressesNotKnown { reason },
         })?;
-        let by = writer(&actor);
+        let by = Writer::from(&actor);
         // A session proves its own address, so it has its own mail whatever else is not known.
         let (holders, workspace_not_known) = match &addresses {
             Ok(book) => {
@@ -268,11 +268,11 @@ pub(super) fn begin_read(
             return Step::done(Answer::Read(Err(ReadError::NoAddress)));
         }
         (Actor::Session { .. }, Ok(addresses)) => {
-            let reads = addresses.read_by(&writer(&actor));
+            let reads = addresses.read_by(&Writer::from(&actor));
             (Reader::These(reads.holders), reads.not_known)
         }
         (Actor::Session { .. }, Err(error)) => {
-            let own = Holder::from(&writer(&actor));
+            let own = Holder::from(&Writer::from(&actor));
             (Reader::These(vec![own]), Some(error.reason))
         }
     };

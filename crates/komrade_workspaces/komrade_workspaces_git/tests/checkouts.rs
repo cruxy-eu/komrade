@@ -1,6 +1,6 @@
 //! The worktrees of a machine, over repositories in a temporary directory.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, Permissions};
 use std::os::unix::ffi::OsStrExt;
@@ -15,8 +15,9 @@ use komrade_kernel::BranchName;
 use komrade_workspaces::{
     AtPath, BranchOfMade, BranchStart, BuildDirectory, Checkouts, Cleaned, CloneToRemove,
     FoundBareClone, FoundWorktree, HeadAt, IfWorkIsLost, MadeWorktree, MakeCloneError,
-    MakeWorktreeError, Nested, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError,
-    Taken, WorkAt, WorkToLose, WorktreeIndex, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    MakeWorktreeError, Nested, NestedNotKnown, ReadWorktreeError, RemoveWorktreeError, Standing,
+    TakeBackError, Taken, WorkAt, WorkToLose, WorktreeIndex, WorktreeKind, WorktreeToMake,
+    WorktreeToRemove,
 };
 use komrade_workspaces_git::GitCheckouts;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -174,7 +175,9 @@ async fn a_worktree_whose_rebase_stops_is_still_on_its_branch() {
     let mut worktrees = found.worktrees.into_iter();
     let found = worktrees.find(|it| it.path == path).expect("found");
     assert_eq!(found.branch, its_branch);
-    let work = GitCheckouts.work_in(&path, &machine.project).await;
+    let work = GitCheckouts
+        .work_in(&path, &machine.project, &BTreeMap::new())
+        .await;
     assert_eq!(work.expect("read").branch, its_branch);
 }
 
@@ -283,7 +286,7 @@ async fn a_worktree_that_git_was_cut_off_while_making_is_found_as_that_and_made_
     assert_eq!(git(&path, &["branch", "--show-current"]), "feat/authz");
     assert_eq!(
         GitCheckouts
-            .work_in(&path, &slow.machine.project)
+            .work_in(&path, &slow.machine.project, &BTreeMap::new())
             .await
             .map(|at| at.work),
         Ok(WorkToLose::default())
@@ -433,7 +436,7 @@ async fn a_removal_that_was_killed_leaves_a_worktree_for_as_long_as_it_leaves_a_
     assert!(path.join(".git").exists() || !path.join("files").exists());
     assert_eq!(
         GitCheckouts
-            .work_in(&path, &machine.project)
+            .work_in(&path, &machine.project, &BTreeMap::new())
             .await
             .map(|at| at.work),
         Ok(WorkToLose::default())
@@ -520,7 +523,9 @@ async fn a_removal_that_was_cut_off_is_not_done_while_its_disk_or_its_clone_is_m
     stop_removing(&machine, &path).await;
     let away = machine.project.with_file_name("away");
     let look_and_remove = async || {
-        let work = GitCheckouts.work_in(&path, &machine.project).await;
+        let work = GitCheckouts
+            .work_in(&path, &machine.project, &BTreeMap::new())
+            .await;
         let removed = GitCheckouts
             .remove(&to_remove(&path, IfWorkIsLost::LoseIt), &machine.project)
             .await;
@@ -646,7 +651,7 @@ async fn a_change_in_a_submodule_is_work_also_when_its_removal_stopped_half_way(
     fs::write(lib.join("file"), "text").expect("written");
     stop_removing(&machine, &path).await;
     let left = GitCheckouts
-        .work_in(&path, &machine.project)
+        .work_in(&path, &machine.project, &BTreeMap::new())
         .await
         .map(|at| at.work);
     if lib.exists() {
@@ -791,7 +796,7 @@ async fn a_repository_in_an_ignored_directory_is_only_removed_when_it_is_named()
         fs::create_dir_all(path.join("ignored/build")).expect("a directory");
         fs::write(path.join("ignored/build/file"), "text").expect("written");
         let before = GitCheckouts
-            .work_in(&path, &machine.project)
+            .work_in(&path, &machine.project, &BTreeMap::new())
             .await
             .map(|at| at.nested);
         let nested = path.join("ignored/worktrees/one");
@@ -805,7 +810,7 @@ async fn a_repository_in_an_ignored_directory_is_only_removed_when_it_is_named()
         };
 
         let at = GitCheckouts
-            .work_in(&path, &machine.project)
+            .work_in(&path, &machine.project, &BTreeMap::new())
             .await
             .expect("read");
         let refused = GitCheckouts
@@ -878,7 +883,7 @@ async fn every_nested_repository_is_told_with_its_own_work_and_each_has_to_be_na
     fs::create_dir_all(broken.join(".git")).expect("a directory");
 
     let at = GitCheckouts
-        .work_in(&path, &machine.project)
+        .work_in(&path, &machine.project, &BTreeMap::new())
         .await
         .expect("read");
     let all = [&seen, &first, &second, &deeper, &linked, &broken].map(PathBuf::as_path);
@@ -954,7 +959,7 @@ async fn commits_are_no_work_while_the_commit_that_was_merged_is_checked_out() {
     commit(&path, "first");
     commit(&path, "second");
     let at = GitCheckouts
-        .work_in(&path, &machine.project)
+        .work_in(&path, &machine.project, &BTreeMap::new())
         .await
         .expect("read");
     let merged = head(&path);
@@ -1043,7 +1048,9 @@ async fn a_rebase_that_stopped_on_a_merged_commit_is_work_with_the_commits_of_it
     stop_a_rebase(&path, &[]);
     let merged = head(&path);
     let work_now = async || {
-        let at = GitCheckouts.work_in(&path, &machine.project).await;
+        let at = GitCheckouts
+            .work_in(&path, &machine.project, &BTreeMap::new())
+            .await;
         at.expect("read")
     };
 
@@ -1117,7 +1124,9 @@ async fn a_rebase_in_a_whole_clone_is_work_too() {
     commit(&clone, "on no remote");
 
     stop_a_rebase(&clone, &[]);
-    let at = GitCheckouts.work_in_clone(&clone, &machine.project).await;
+    let at = GitCheckouts
+        .work_in_clone(&clone, &machine.project, &BTreeMap::new())
+        .await;
 
     assert_eq!(at.expect("read").work, work(1, 1));
 }
@@ -1139,7 +1148,7 @@ async fn a_removal_of_a_merged_branch_that_stopped_half_way_goes_on_at_the_same_
 
     stop_removing_this(&machine, &merged).await;
     let at = GitCheckouts
-        .work_in(&path, &machine.project)
+        .work_in(&path, &machine.project, &BTreeMap::new())
         .await
         .expect("read");
     let not_known = GitCheckouts
@@ -1178,7 +1187,7 @@ async fn commits_that_only_a_tag_holds_are_told_of_a_nested_repository() {
     let origin = machine.origin.to_str().expect("a path");
     git(&path, &["clone", "--quiet", origin, target]);
     let before = GitCheckouts
-        .work_in(&path, &machine.project)
+        .work_in(&path, &machine.project, &BTreeMap::new())
         .await
         .expect("read");
     for repository in [&alone, &cloned] {
@@ -1186,7 +1195,7 @@ async fn commits_that_only_a_tag_holds_are_told_of_a_nested_repository() {
     }
 
     let after = GitCheckouts
-        .work_in(&path, &machine.project)
+        .work_in(&path, &machine.project, &BTreeMap::new())
         .await
         .expect("read");
 
@@ -1242,7 +1251,7 @@ async fn a_stash_and_a_commit_that_only_a_tag_holds_in_a_submodule_are_work_of_i
         }
 
         let at = GitCheckouts
-            .work_in(&path, &machine.project)
+            .work_in(&path, &machine.project, &BTreeMap::new())
             .await
             .expect("read");
         let removed = GitCheckouts
@@ -1269,7 +1278,7 @@ async fn a_repository_that_was_added_without_a_submodule_is_told_and_its_worktre
     git(&path, &["add", "inner"]);
 
     let at = GitCheckouts
-        .work_in(&path, &machine.project)
+        .work_in(&path, &machine.project, &BTreeMap::new())
         .await
         .expect("read");
     let refused = GitCheckouts
@@ -1314,7 +1323,9 @@ async fn a_nested_repository_is_told_and_kept_also_when_the_clone_of_its_worktre
     repository_at(&nested);
     fs::rename(machine.at("main"), machine.at("moved")).expect("moved");
 
-    let read = GitCheckouts.work_in(&path, &machine.project).await;
+    let read = GitCheckouts
+        .work_in(&path, &machine.project, &BTreeMap::new())
+        .await;
     let refused = GitCheckouts
         .remove(&to_remove(&path, IfWorkIsLost::LoseIt), &machine.project)
         .await;
@@ -1387,7 +1398,7 @@ async fn a_removal_that_stopped_half_way_goes_on_and_keeps_a_file_that_came_sinc
         let _ = fs::remove_file(path.join(file));
     }
     let ignored = GitCheckouts
-        .work_in(&path, &machine.project)
+        .work_in(&path, &machine.project, &BTreeMap::new())
         .await
         .map(|at| at.work);
     fs::write(path.join("mine"), "text").expect("written");
@@ -1435,7 +1446,9 @@ async fn a_worktree_is_never_removed_through_a_symbolic_link() {
     symlink(&machine.project, &folder).expect("a link");
 
     for path in [path, folder.join("moved")] {
-        let work = GitCheckouts.work_in(&path, &machine.project).await;
+        let work = GitCheckouts
+            .work_in(&path, &machine.project, &BTreeMap::new())
+            .await;
         let removed = GitCheckouts
             .remove(&to_remove(&path, IfWorkIsLost::LoseIt), &machine.project)
             .await;
@@ -1524,7 +1537,9 @@ async fn a_worktree_that_the_user_locked_is_whole_and_stays() {
     git(&machine.at("main"), &["worktree", "lock", "../locked"]);
 
     let found = GitCheckouts.find(&machine.project, &[]).await.worktrees;
-    let work = GitCheckouts.work_in(&locked, &machine.project).await;
+    let work = GitCheckouts
+        .work_in(&locked, &machine.project, &BTreeMap::new())
+        .await;
     let forced = GitCheckouts
         .remove(&to_remove(&locked, IfWorkIsLost::LoseIt), &machine.project)
         .await;
@@ -2037,7 +2052,7 @@ async fn a_worktree_with_work_that_is_nowhere_else_is_only_removed_when_told_to_
 
     assert_eq!(
         GitCheckouts
-            .work_in(&path, &machine.project)
+            .work_in(&path, &machine.project, &BTreeMap::new())
             .await
             .map(|at| at.work),
         Ok(work)
@@ -2071,7 +2086,7 @@ async fn a_worktree_whose_work_is_pushed_is_removed_and_its_branch_stays() {
 
     assert_eq!(
         GitCheckouts
-            .work_in(&path, &machine.project)
+            .work_in(&path, &machine.project, &BTreeMap::new())
             .await
             .map(|at| at.work),
         Ok(WorkToLose::default())
@@ -2086,7 +2101,7 @@ async fn a_worktree_whose_work_is_pushed_is_removed_and_its_branch_stays() {
     assert_eq!((removed, again), (Ok(()), Ok(())));
     assert_eq!(
         GitCheckouts
-            .work_in(&path, &machine.project)
+            .work_in(&path, &machine.project, &BTreeMap::new())
             .await
             .map(|at| at.work),
         Ok(WorkToLose::default())
@@ -2116,7 +2131,7 @@ async fn neither_a_clone_nor_a_directory_that_is_no_worktree_is_removed() {
         })
     );
     let work = GitCheckouts
-        .work_in(&plain, &machine.project)
+        .work_in(&plain, &machine.project, &BTreeMap::new())
         .await
         .map(|at| at.work);
     let removed = GitCheckouts
@@ -2316,7 +2331,7 @@ async fn a_whole_clone_goes_with_what_was_named_and_leaves_nothing_of_it_behind(
     repository_at(&nested);
 
     let read = GitCheckouts
-        .work_in_clone(&main, &machine.project)
+        .work_in_clone(&main, &machine.project, &BTreeMap::new())
         .await
         .expect("it is read");
     let remove = |clone: CloneToRemove| {
@@ -2365,7 +2380,9 @@ async fn only_a_clone_is_removed_as_one() {
         let clone = whole(path, IfWorkIsLost::LoseIt, &[]);
         let removed = GitCheckouts.remove_clone(&clone, &machine.project).await;
         assert!(removed.is_err(), "{}", path.display());
-        let read = GitCheckouts.work_in_clone(path, &machine.project).await;
+        let read = GitCheckouts
+            .work_in_clone(path, &machine.project, &BTreeMap::new())
+            .await;
         assert!(read.is_err(), "{}", path.display());
     }
     assert_eq!(names_in(&machine.project), ["authz", "link", "main"]);
@@ -2495,7 +2512,9 @@ async fn a_build_directory_with_a_repository_in_it_stays_and_is_told() {
 
 async fn read_clone(machine: &Machine) -> Result<WorkAt, ReadWorktreeError> {
     let main = machine.at("main");
-    GitCheckouts.work_in_clone(&main, &machine.project).await
+    GitCheckouts
+        .work_in_clone(&main, &machine.project, &BTreeMap::new())
+        .await
 }
 
 #[tokio::test]
@@ -2752,9 +2771,13 @@ async fn the_worktrees_of_a_submodule_are_told_and_have_to_be_named() {
 /// Reads the clone or the linked worktree at `path`.
 async fn read_either(machine: &Machine, path: &Path) -> Result<WorkAt, ReadWorktreeError> {
     if path.join(".git").is_dir() {
-        GitCheckouts.work_in_clone(path, &machine.project).await
+        GitCheckouts
+            .work_in_clone(path, &machine.project, &BTreeMap::new())
+            .await
     } else {
-        GitCheckouts.work_in(path, &machine.project).await
+        GitCheckouts
+            .work_in(path, &machine.project, &BTreeMap::new())
+            .await
     }
 }
 
@@ -2902,7 +2925,7 @@ async fn the_files_of_a_worktree_that_lost_its_git_link_stay_and_git_goes_on_lis
     // Within the directory of its project, and within one from which its clone is not found.
     let elsewhere = machine.at("main");
     for within in [&around, &elsewhere] {
-        let work = GitCheckouts.work_in(&left, within).await;
+        let work = GitCheckouts.work_in(&left, within, &BTreeMap::new()).await;
         let removed = GitCheckouts
             .remove(&to_remove(&left, IfWorkIsLost::LoseIt), within)
             .await;
@@ -3139,7 +3162,9 @@ async fn a_change_that_git_was_told_not_to_look_at_is_work() {
         assert_eq!(git(&path, &["status", "--porcelain"]), "", "{mark}");
         let marks = git(&path, &["ls-files", "-v"]);
 
-        let read = GitCheckouts.work_in(&path, &machine.project).await;
+        let read = GitCheckouts
+            .work_in(&path, &machine.project, &BTreeMap::new())
+            .await;
         let refused = GitCheckouts
             .remove(&to_remove(&path, IfWorkIsLost::Refuse), &machine.project)
             .await;
@@ -3176,7 +3201,9 @@ async fn a_change_that_git_was_told_not_to_look_at_is_work_in_a_nested_worktree_
         assert_eq!(git(checkout, &["status", "--porcelain"]), "");
     }
 
-    let read = GitCheckouts.work_in(&path, &machine.project).await;
+    let read = GitCheckouts
+        .work_in(&path, &machine.project, &BTreeMap::new())
+        .await;
 
     let read = read.expect("read");
     assert_eq!(
@@ -3184,7 +3211,7 @@ async fn a_change_that_git_was_told_not_to_look_at_is_work_in_a_nested_worktree_
         "git names a repository as one file"
     );
     let mut of_nested = read.nested.into_iter().map(|it| (it.path, it.work));
-    let has = |(path, work): (PathBuf, Result<WorkToLose, String>)| {
+    let has = |(path, work): (PathBuf, Result<WorkToLose, NestedNotKnown>)| {
         (path, work.map(|work| work.uncommitted))
     };
     assert_eq!(of_nested.next().map(has), Some((nested, Ok(1))));
@@ -3199,7 +3226,9 @@ async fn what_a_sparse_checkout_leaves_out_is_no_work() {
     git(&path, &["sparse-checkout", "set", "kept"]);
     assert!(!path.join("left-out").exists());
 
-    let read = GitCheckouts.work_in(&path, &machine.project).await;
+    let read = GitCheckouts
+        .work_in(&path, &machine.project, &BTreeMap::new())
+        .await;
     let removed = GitCheckouts
         .remove(&to_remove(&path, IfWorkIsLost::Refuse), &machine.project)
         .await;
@@ -3246,7 +3275,9 @@ async fn with_a_checked_out_submodule(machine: &Machine) -> (PathBuf, PathBuf) {
 /// How many files are not committed in the worktree at `path`, of which `git status` says nothing.
 async fn uncommitted_unseen_by_git(machine: &Machine, path: &Path) -> usize {
     assert_eq!(git(path, &["status", "--porcelain"]), "");
-    let read = GitCheckouts.work_in(path, &machine.project).await;
+    let read = GitCheckouts
+        .work_in(path, &machine.project, &BTreeMap::new())
+        .await;
     read.expect("read").work.uncommitted
 }
 
@@ -3326,12 +3357,16 @@ async fn a_change_that_shows_in_no_size_and_no_time_is_work_next_to_a_marked_fil
     fs::write(&other, "OTHER\n").expect("written");
     make_old(&[&marked, &other, &of_git.join("index")]);
 
-    let read = GitCheckouts.work_in(&path, &machine.project).await;
+    let read = GitCheckouts
+        .work_in(&path, &machine.project, &BTreeMap::new())
+        .await;
     assert_eq!(read.expect("read").work.uncommitted, 2);
 
     // Git writes its index anew, and what it kept of the marked file is older than that then.
     git(&path, &["add", "other"]);
-    let read = GitCheckouts.work_in(&path, &machine.project).await;
+    let read = GitCheckouts
+        .work_in(&path, &machine.project, &BTreeMap::new())
+        .await;
     assert_eq!(read.expect("read").work.uncommitted, 2);
 }
 

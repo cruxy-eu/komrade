@@ -1,12 +1,12 @@
 //! The adoptions that I asked for on the page of the worktrees that are not adopted, until each is answered and the
 //! inbox lists its worktree as the workspace it became.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use komrade_hq_shell::{Timestamp, Toast, ToastSubject};
 use komrade_review_api::{Adoption, Inbox};
 
-use crate::homes::{NotKnown, Settling};
+use crate::homes::{SaidToasts, Says, Settling};
 use crate::{arrange, words};
 
 /// What came of adopting a worktree.
@@ -53,9 +53,7 @@ pub(crate) struct Adoptions {
     /// The row that is selected once it is a workspace: the one I chose last, unless I selected another since.
     to_select: Option<String>,
     /// The rows of the worktrees of which a toast says that they were not adopted, or that nobody knows.
-    refused: BTreeSet<String>,
-    /// Those of `refused` that nobody knows of.
-    not_known: NotKnown<String>,
+    said: SaidToasts<String>,
 }
 
 /// What an answer to an adoption leads to.
@@ -102,8 +100,7 @@ impl Adoptions {
         };
         self.asked.insert(row.to_owned(), asked);
         self.to_select = Some(row.to_owned());
-        self.not_known.forget(&row.to_owned());
-        self.refused.remove(row).then(|| subject(row))
+        self.said.unsay(row).then(|| subject(row))
     }
 
     /// Takes in what came of adopting `row`.
@@ -124,28 +121,25 @@ impl Adoptions {
                     warning,
                 ));
             }
-            AdoptionOutcome::Refused { reason } => Some(words::not_adopted_because(
-                subject(row),
-                &asked.worktree,
-                reason,
+            AdoptionOutcome::Refused { reason } => Some((
+                Says::HowItWent,
+                words::not_adopted_because(subject(row), &asked.worktree, reason),
             )),
-            AdoptionOutcome::NotKnown { reason } => {
-                self.not_known.insert(row.to_owned());
-                Some(words::may_be_adopted(subject(row), &asked.worktree, reason))
-            }
-            AdoptionOutcome::NameTaken { reason } => Some(words::name_taken(
-                subject(row),
-                &asked.worktree,
-                &asked.directory,
-                reason,
+            AdoptionOutcome::NotKnown { reason } => Some((
+                Says::NobodyKnows,
+                words::may_be_adopted(subject(row), &asked.worktree, reason),
+            )),
+            AdoptionOutcome::NameTaken { reason } => Some((
+                Says::HowItWent,
+                words::name_taken(subject(row), &asked.worktree, &asked.directory, reason),
             )),
             AdoptionOutcome::OnlyShown => None,
         };
         self.asked.remove(row);
         let selects = self.to_select.take_if(|it| it == row);
         match (said, selects) {
-            (Some(toast), _) => {
-                self.refused.insert(row.to_owned());
+            (Some((says, toast)), _) => {
+                self.said.say(row.to_owned(), says);
                 Answered::Say(toast)
             }
             (None, Some(row)) => Answered::Select(row),
@@ -156,7 +150,7 @@ impl Adoptions {
     /// Lets go of what `inbox` settles: an adoption that was answered and whose row is a workspace there, or is gone,
     /// and a refusal whose row is a workspace. That nobody knows is over with the row too.
     pub(crate) fn settle(&mut self, inbox: &Inbox, settling: &Settling, now: Timestamp) -> Settled {
-        if self.asked.is_empty() && self.refused.is_empty() && self.to_select.is_none() {
+        if self.asked.is_empty() && self.said.is_empty() && self.to_select.is_none() {
             return Settled::default();
         }
         let row_of = |id: &str| arrange::every_row(inbox).find(|row| row.id == id);
@@ -169,12 +163,8 @@ impl Adoptions {
         };
         // The daemon may have done what it could not answer any more, or I did it on the command line.
         let has_a_row = |row: &String| row_of(row).is_some();
-        let gone = self.not_known.follow(has_a_row, settling, now);
-        let is_over = |row: &String| is_workspace(row) || gone.contains(row);
-        let over: Vec<_> = self.refused.extract_if(.., |row| is_over(row)).collect();
-        for row in &over {
-            self.not_known.forget(row);
-        }
+        let is_done = |row: &String| is_workspace(row);
+        let over = self.said.settle(is_done, has_a_row, settling, now);
         let unsay = over.iter().map(|row| subject(row)).collect();
         self.asked
             .retain(|row, asked| asked.progress == Progress::Running || not_adopted(row));
@@ -187,7 +177,7 @@ impl Adoptions {
 
     /// When the first of those that nobody knows of is gone with its row.
     pub(crate) fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
-        self.not_known.wakes_at(settling)
+        self.said.wakes_at(settling)
     }
 
     /// Whether an adoption selects its row once that is a workspace.

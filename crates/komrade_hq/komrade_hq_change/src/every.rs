@@ -362,7 +362,8 @@ impl Repository<'_> {
     }
 }
 
-/// How much work the files of a test took: each two names that were compared, and each row that was laid out.
+/// How much work the files of a test took: each two names that were compared, each row that was laid out, and
+/// each file whose diff was.
 #[cfg(test)]
 pub(crate) mod steps {
     use std::cell::Cell;

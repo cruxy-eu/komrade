@@ -1,20 +1,25 @@
 //! Removing a whole clone: its checkout, and its `.git` with every branch, stash and tag.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use komrade_git::GitError;
+use komrade_kernel::WorkspaceAddress;
 use komrade_workspaces::{
     CloneToRemove, IfWorkIsLost, LeftBehind, ReadWorktreeError, RemoveWorktreeError, WorkAt,
 };
 
 use crate::cut_off::AtWork;
-use crate::nested::{read_nested, search, work_in_checkout};
+use crate::nested::{places_in, read_nested, search, work_in_checkout};
 use crate::partial::Partial;
 use crate::worktrees_elsewhere::worktrees_elsewhere;
 use crate::{Place, clone_of, is_a_link, is_all_named, link_to, not_removed, place_of, read};
 
-pub(crate) fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+pub(crate) fn work_in(
+    path: &Path,
+    within: &Path,
+    places: &BTreeMap<PathBuf, WorkspaceAddress>,
+) -> Result<WorkAt, ReadWorktreeError> {
     is_whole_clone(path, within)?;
     let stays = |reason: String| ReadWorktreeError::Stays {
         path: path.into(),
@@ -22,7 +27,8 @@ pub(crate) fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktree
     };
     let searched = search(path).map_err(|error| stays(error.to_string()))?;
     let worktrees = worktrees_elsewhere(path, within, &searched).map_err(stays)?;
-    let nested = read_nested(searched.nested);
+    let mut nested = read_nested(searched.nested);
+    nested.extend(places_in(path, places, &nested));
     let read = || Ok::<_, GitError>((read(path)?, work_in_checkout(path)?));
     match read() {
         Ok((found, work)) => Ok(WorkAt {

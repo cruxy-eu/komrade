@@ -159,7 +159,7 @@ impl ByteSubjectServer for Pipes {
                     reason: "the valve is stuck".to_owned(),
                 });
             }
-            _ => return Err(AttachError::NotKnown),
+            _ => return Err(AttachError::UnknownSubject),
         }
         let (output, from_far_end) = mpsc::channel(1);
         let (to_far_end, input) = mpsc::channel(1);

@@ -14,7 +14,7 @@ use crate::contracts::{KeptSafehouse, ScopePage, Since};
 use crate::delivery::{
     AgentRuns, Delivery, DeliveryError, DeliveryPrinted, KnownDelivery, Speaks, TakeDelivery,
 };
-use crate::message::{Kind, Message};
+use crate::message::{Kind, Message, Writer};
 use crate::scope::Scope;
 use crate::text::{Body, ReplyBody, Subject};
 use crate::waking::{KnownWake, NotWoken, Silent, WaitToWake, Wake};
@@ -29,6 +29,15 @@ pub enum Actor {
         /// The address that it has now: none in no workspace.
         address: Option<SessionAddress>,
     },
+}
+
+impl From<&Actor> for Writer {
+    fn from(actor: &Actor) -> Self {
+        match actor {
+            Actor::Me => Self::Me,
+            Actor::Session { id, .. } => Self::Session { id: id.clone() },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +100,38 @@ pub enum Answer {
     Heard(Result<HeardMail, HearError>),
     Marked(Result<(), MarkError>),
     Mine(Result<MyMail, MyMailError>),
+}
+
+/// What an answer means for whoever waits for something to come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// It did not come yet, so there may be another answer later.
+    GoesOn,
+    Ends,
+}
+
+impl Answer {
+    pub fn wait(&self) -> Wait {
+        match self {
+            Self::LookedFor(Ok(Arrived::NotYet)) | Self::Woken(Ok(Wake::NotYet)) => Wait::GoesOn,
+            Self::LookedFor(Ok(Arrived::Yes) | Err(_))
+            | Self::Woken(Ok(Wake::Now { .. } | Wake::LetGo) | Err(_)) => Wait::Ends,
+            // Nobody waits with these.
+            Self::Sent(_)
+            | Self::Checked(_)
+            | Self::Delivered(_)
+            | Self::PrintedNoted
+            | Self::NotWoken(_)
+            | Self::KnownDelivery(_)
+            | Self::KnownWake(_)
+            | Self::CannotBeWoken(_)
+            | Self::Listed(_)
+            | Self::Read(_)
+            | Self::Heard(_)
+            | Self::Marked(_)
+            | Self::Mine(_) => Wait::Ends,
+        }
+    }
 }
 
 /// Sends a message, which opens a safehouse, or goes on in one.
@@ -537,4 +578,39 @@ pub enum MyMailError {
     AddressesNotKnown { reason: String },
     #[error("the mail could not be read: {reason}")]
     NotRead { reason: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_goes_on_only_while_nothing_came() {
+        let address = "claude@kp/0.19/main".parse().unwrap();
+        let not_known = || "the disk is slow".to_owned();
+        let looked_for = [
+            (Ok(Arrived::NotYet), Wait::GoesOn),
+            (Ok(Arrived::Yes), Wait::Ends),
+            (
+                Err(CheckError::NotRead {
+                    reason: not_known(),
+                }),
+                Wait::Ends,
+            ),
+        ];
+        let woken = [
+            (Ok(Wake::NotYet), Wait::GoesOn),
+            (Ok(Wake::Now { address }), Wait::Ends),
+            (Ok(Wake::LetGo), Wait::Ends),
+            (Err(DeliveryError::NotItsAgent), Wait::Ends),
+        ];
+        for (answer, wait) in looked_for {
+            let answer = Answer::LookedFor(answer);
+            assert_eq!(answer.wait(), wait, "{answer:?}");
+        }
+        for (answer, wait) in woken {
+            let answer = Answer::Woken(answer);
+            assert_eq!(answer.wait(), wait, "{answer:?}");
+        }
+    }
 }

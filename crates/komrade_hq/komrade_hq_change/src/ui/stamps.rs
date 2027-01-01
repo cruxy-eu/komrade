@@ -13,9 +13,11 @@ use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_hq_theme::Theme;
 
 use super::Run;
+use super::answer;
 use super::code::PaintedCell;
 use super::diff::Drawing;
 use super::ring;
+use crate::gap::DrawnRows;
 use crate::selection::{self, Side};
 pub(super) use crate::stamps::asks;
 use crate::stamps::{Asks, Covers, OnLine, StampView, Strength, at_the_numbers, on_line};
@@ -25,8 +27,8 @@ use crate::words;
 
 /// The bar of a stamp on lines: how far it is from the edge, which a line that is new since my last look has, and how wide.
 /// There is room on both sides of it, or it looks as one with that edge, or with the number.
-const BAR_LEFT: f32 = 4.;
-const BAR_WIDTH: f32 = 3.;
+pub(super) const BAR_LEFT: f32 = 4.;
+pub(super) const BAR_WIDTH: f32 = 3.;
 
 /// How thick the mark under a part of a line is.
 const UNDER_A_PART: f32 = 2.;
@@ -163,6 +165,7 @@ pub(super) fn letter(stamps: &[OnLine<'_>], drawing: &Drawing, run: &Run) -> Opt
 /// words. A click on it chooses the stamp.
 pub(super) fn said(stamps: &[OnLine<'_>], text: &str, drawing: &Drawing, run: &Run) -> Vec<Div> {
     let theme = &drawing.theme;
+    let open = drawing.open.as_ref().map(|it| &*it.answer);
     let first = stamps.iter().filter(|it| it.is_first);
     let said = first.map(|it| {
         let (_, word) = words::stamp(it.stamp);
@@ -201,7 +204,8 @@ pub(super) fn said(stamps: &[OnLine<'_>], text: &str, drawing: &Drawing, run: &R
                 // Where there is no room for all of them, they are cut.
                 let mine = div().min_w_0().truncate().child(mine);
                 mine.text_color(theme.text.opacity(quiet))
-            }));
+            }))
+            .children(answer::word(it.stamp, open, theme, run));
         chooses(said, "word", it.stamp, drawing, run)
     });
     said.collect()
@@ -260,6 +264,8 @@ pub(super) struct NextToTheCode {
     pub(super) words: WordsField,
     pub(super) field: Entity<TextareaState>,
     pub(super) theme: Theme,
+    /// The rows as they are drawn.
+    pub(super) drawn: DrawnRows,
 }
 
 impl UniformListDecoration for NextToTheCode {
@@ -274,8 +280,8 @@ impl UniformListDecoration for NextToTheCode {
         _: &mut App,
     ) -> AnyElement {
         let theme = &self.theme;
-        let under = line * self.words.rows.end as f32 + px(FIELD_AWAY);
-        let over = line * self.words.rows.start as f32 - px(FIELD_AWAY);
+        let under = line * self.drawn.place_of(self.words.rows.end) as f32 + px(FIELD_AWAY);
+        let over = line * self.drawn.place_of(self.words.rows.start) as f32 - px(FIELD_AWAY);
         let top = -scroll_offset.y;
         let fits_under = under + px(FIELD_HEIGHT) <= top + bounds.size.height;
         let fits_over = over - px(FIELD_HEIGHT) >= top;

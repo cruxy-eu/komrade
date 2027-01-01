@@ -280,6 +280,7 @@ fn an_adoption_whose_sessions_were_not_kept_says_so_and_nothing_ends_before_its_
                 id: ending,
                 worktrees: vec!["/git/kp/feat".into()],
                 within: "/git/kp".into(),
+                places: [("/git/kp/feat".into(), at("kp/feat"))].into(),
             },
         ]
     );
@@ -803,6 +804,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
                 id: END,
                 worktrees: vec![AUTHZ.into()],
                 within: "/git/kp".into(),
+                places: [(AUTHZ.into(), at("kp/0.19/authz"))].into(),
             }],
             vec![Output::Save {
                 id: END,

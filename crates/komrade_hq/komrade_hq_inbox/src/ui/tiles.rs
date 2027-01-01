@@ -934,7 +934,17 @@ fn first_line(tile: &TileView, theme: &Theme) -> Div {
             TileKind::Workspace | TileKind::NoWorkspace => None,
         })
         .children(tile.outside.then(|| quiet("older".to_owned())))
+        .children((tile.answered > 0).then(|| answered(tile.answered, theme)))
         .children(tile.dot.map(|dot| new(dot, theme)))
+}
+
+/// How many stamps an agent answered. It has no dot, as it makes nothing unread.
+fn answered(count: u32, theme: &Theme) -> Div {
+    div()
+        .debug_selector(|| "answered".to_owned())
+        .flex_none()
+        .text_color(theme.accent_text)
+        .child(words::answered(count))
 }
 
 fn new(dot: Dot, theme: &Theme) -> Div {

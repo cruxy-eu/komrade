@@ -17,6 +17,7 @@ use komrade_review_api::{
 use komrade_review_diff::{FilePatch, Layout};
 
 use crate::all_files::{AllFiles, At, Place};
+use crate::answers::AnswerCommand;
 use crate::commands::{self, COMMANDS, STAMPS};
 use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
 use crate::files::{DiffStyle, Files, Listings, ReadFiles};
@@ -43,6 +44,7 @@ use crate::view::{
 };
 use crate::words;
 
+mod answers;
 mod new_files;
 mod reviewing;
 
@@ -301,6 +303,8 @@ pub enum ChangeCommand {
     OpenRing { on: RingOn, opens: Opens },
     /// Something happens to the ring while it is there.
     Ring(RingInput),
+    /// Something with what was said under a stamp.
+    Answer(AnswerCommand),
     /// Open the overview of the change I am at, or go back to the code when it is open.
     ToggleOverview,
     /// Go back from the overview: to the one that I came from through its stack, and without one to the code.
@@ -433,6 +437,7 @@ impl ChangeCommand {
             | Self::Speak
             | Self::OpenRing { .. }
             | Self::Ring(_)
+            | Self::Answer(_)
             | Self::ToggleOverview
             | Self::LeaveTheOverview
             | Self::GoToTheStack
@@ -493,6 +498,7 @@ impl ChangeCommand {
             | Self::Speak
             | Self::OpenRing { .. }
             | Self::Ring(_)
+            | Self::Answer(_)
             | Self::ToggleOverview
             | Self::LeaveTheOverview
             | Self::GoToTheStack
@@ -569,6 +575,7 @@ impl ChangeCommand {
             | Self::Speak
             | Self::OpenRing { .. }
             | Self::Ring(_)
+            | Self::Answer(_)
             | Self::ToggleOverview
             | Self::LeaveTheOverview
             | Self::GoToTheStack
@@ -1383,6 +1390,7 @@ impl ChangeState {
         // What wants to come over the code waits until I am back at it.
         let seen = self.subject.row().filter(|_| self.code_is_in_front());
         self.stamping.stays_at(seen);
+        self.stamping.follow_the_answer(self.subject.changes());
         if let Some(row) = seen {
             let changes = self.subject.changes();
             self.stamping.open_what_i_want_to_see(row, changes);
@@ -1737,7 +1745,13 @@ impl ChangeState {
         let on = self.on.as_ref()?;
         Some(self.held.get(on).map_or_else(
             || Overview::default().view(&on.branch, &ChangeSummary::default()),
-            |held| held.overview.view(&on.branch, &held.summary),
+            |held| {
+                let view = held.overview.view(&on.branch, &held.summary);
+                match held.is {
+                    HeldIs::Current => view,
+                    HeldIs::FromBefore => view.while_nobody_asks(),
+                }
+            },
         ))
     }
 
@@ -1899,6 +1913,7 @@ impl ChangeState {
                 let review = self.finishing();
                 review
                     .and_then(|review| commands::in_the_review(key, &review.stage))
+                    .or_else(|| self.on_an_answer(key))
                     .or_else(|| commands::of_the_stamps(key, self.letters_are_on()?))
             }
             Focus::TextInPlace if self.stamping.finishing().field().is_some() => {
@@ -2115,6 +2130,7 @@ impl ChangeState {
             selection,
             clicked,
             stamps: Arc::default(),
+            answer: None,
             words: None,
             acted: None,
             row,
@@ -2708,6 +2724,7 @@ impl ChangeState {
                 Err(NoRing::NotAllThere) => return Some(ChangeEvent::Say(words::no_ring())),
                 Err(NoRing::NothingToChange) => {}
             },
+            ChangeCommand::Answer(command) => return self.run_on_an_answer(command),
             ChangeCommand::Ring(input) => {
                 let command = self.stamping.in_the_ring(input)?;
                 return self.run(command);
@@ -2845,6 +2862,7 @@ impl ChangeState {
         self.goes_to = None;
         let row = self.there().ok()?.rows.start;
         self.stamping.acts_on(row);
+        self.open_the_answer(&change, number);
         Some(())
     }
 

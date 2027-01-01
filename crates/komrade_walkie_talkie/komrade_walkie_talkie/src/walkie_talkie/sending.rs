@@ -285,17 +285,10 @@ pub(super) fn refused(error: SendError) -> Step {
 
 pub(super) fn begin_send(unsent: Unsent) -> Step {
     let wanted = Wanted::SentBefore {
-        by: writer(&unsent.actor),
+        by: Writer::from(&unsent.actor),
         request: unsent.writes.request().clone(),
     };
     Step::Load(Box::new(Stage::BeforeSending(unsent)), wanted)
-}
-
-pub(super) fn writer(actor: &Actor) -> Writer {
-    match actor {
-        Actor::Me => Writer::Me,
-        Actor::Session { id, .. } => Writer::Session { id: id.clone() },
-    }
 }
 
 /// The first answer to a request that comes again, whatever became of the sender, the recipient and the limits since.
@@ -328,7 +321,7 @@ pub(super) fn send_new(unsent: Unsent) -> Result<Step, SendError> {
     let addresses = addresses.map_err(|error| SendError::AddressesNotKnown {
         reason: error.reason,
     })?;
-    let by = writer(&actor);
+    let by = Writer::from(&actor);
     let message = match writes {
         Writes::Message(message) => message,
         Writes::Reply(reply) => {

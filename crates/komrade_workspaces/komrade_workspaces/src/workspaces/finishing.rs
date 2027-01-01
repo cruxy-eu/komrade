@@ -65,6 +65,13 @@ impl Workspaces {
                     && (workspace.parts().unfinished.is_some() || workspace.is_ending())
                     && match self.last_tries.get(&workspace.parts().address) {
                         None | Some(LastTry::IsDue) => true,
+                        Some(LastTry::MetNotLoaded { .. }) => {
+                            self.not_loaded().all(|it| match it.why {
+                                NotReady::Reading => false,
+                                // It is tried once more, and gives up.
+                                NotReady::Unavailable { .. } => true,
+                            })
+                        }
                         Some(LastTry::Begun | LastTry::MetGit | LastTry::GoesOn) => false,
                     }
             })
@@ -174,6 +181,7 @@ impl Workspaces {
         let mut ending = self.ending(&workspace.parts().address, how, Consent::default())?;
         ending.tried = match self.last_tries.get(&workspace.parts().address) {
             Some(LastTry::MetGit | LastTry::IsDue | LastTry::GoesOn) => Tried::AfterGit,
+            Some(LastTry::MetNotLoaded { again }) => *again,
             None | Some(LastTry::Begun) => Tried::Again,
         };
         if if_work_is_lost == IfWorkIsLost::LoseIt {

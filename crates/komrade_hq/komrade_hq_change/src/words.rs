@@ -5,11 +5,12 @@ use komrade_hq_shell::{
 };
 use komrade_kernel::RepositoryCode;
 use komrade_review_api::{
-    DraftError, FetchFailure, FileAtHead, MarkSeenError, MarkViewedError, ReadFileError, Sits,
-    Span, StampKind, Thread,
+    DraftError, FetchFailure, FileAtHead, MarkSeenError, MarkViewedError, ReadFileError,
+    ReplyStands, Sits, Span, StampKind, Thread,
 };
 use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
+use crate::answers::SaidBy;
 use crate::drafting::{Does, NotWritten};
 use crate::finding::{FOUND_AT_MOST, Found, FoundNote};
 use crate::list::{RowPlace, RowStands, StampRow};
@@ -727,6 +728,9 @@ pub fn stands(stands: &RowStands) -> Option<String> {
         RowStands::HoldsUp => "could not be read".to_owned(),
         RowStands::OnItsWay => "on its way".to_owned(),
         RowStands::Sent => "with the agent".to_owned(),
+        RowStands::Answered => ANSWERED.to_owned(),
+        RowStands::ReplyNotSent => "reply not sent".to_owned(),
+        RowStands::ReplyOnItsWay => "reply on its way".to_owned(),
         RowStands::ResolvedByMe => "by me".to_owned(),
         RowStands::ResolvedBy(Some(session)) => format!("by {session}"),
         RowStands::ResolvedBy(None) => "by an agent".to_owned(),
@@ -774,6 +778,28 @@ pub fn on_their_way(count: usize) -> String {
         "{count} on {} way",
         if count == 1 { "its" } else { "their" }
     )
+}
+
+/// What stands beside a stamp that an agent answered, and on its row in the list.
+pub const ANSWERED: &str = "answered";
+
+/// How many of them wait for me.
+pub fn answered(count: usize) -> String {
+    format!("{count} {ANSWERED}")
+}
+
+/// Who said something under a stamp.
+pub fn said_by(by: &SaidBy) -> String {
+    match by {
+        SaidBy::Me(stands) => match stands {
+            ReplyStands::NotSent => "You, not sent".to_owned(),
+            ReplyStands::OnItsWay => "You, on its way".to_owned(),
+            ReplyStands::Sent { .. } => "You".to_owned(),
+        },
+        SaidBy::Agent(Some(name)) => name.clone(),
+        SaidBy::Agent(None) => "An agent".to_owned(),
+        SaidBy::Somebody => "Somebody".to_owned(),
+    }
 }
 
 /// Whether a toast has to say which change it is about.

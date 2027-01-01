@@ -418,9 +418,13 @@ The main area is the open workspace, as tabs.
   *Assumed*: it comes into the first pane that has a session, in every HQ, and one that I start from the "+" of a pane or into a new one comes there.
   One that goes to another workspace has its tab there, and HQ stays attached to it.
 - *Assumed*: **what leaves the list by itself is gone after half a second**, and the main area and the keys stay where they are until then.
-  A daemon that starts again has yet to find what it has rows for, so nothing is gone before its [first search](workspaces.md#how-a-worktree-is-found) ended, however long that takes, and did not fail.
-  When that never comes, as on a disk that does not answer or is not there, what left stays in the main area until I go to something else.
-  A session that ended is gone at once.
+  A daemon that starts again has yet to find what it has rows for, so nothing is gone before its [first search](workspaces.md#how-a-worktree-is-found) ended, however long that takes.
+  When one place could not be read, what was missing as that search ended is not gone until everything was read: it may be there.
+  What leaves later was found, so it is gone after the half second.
+  When the search never ends, or the place never comes back, what is not gone stays in the main area until I go to something else.
+  A session that ended is gone at once, and so is a workspace that I end here.
+  A session that another row names is there after the half second, whatever is searched.
+  While the main area is about one that left, no command ends the selected workspace or adds a repository to it: it is not the one that I look at.
 - **When the tab in front goes, the one that comes to its place is in front**, or the last one.
   When I closed it, that one has the keys too.
   When its session ended by itself, the keys go to the list, so that nothing I type reaches another session.
@@ -483,6 +487,8 @@ What each does is in [the life of a workspace](workspaces.md#the-life-of-a-works
   When I close it before that, the end goes on, and a [toast](#toasts) says when the workspace ended.
   After the first yes I agreed to lose nothing: when it holds work, or an agent works, nothing goes, and a toast says so.
   After the second yes what I agreed to lose goes, and nothing does when more came since.
+- **When the workspace is gone before I answer, the question closes**: another window or an agent ended it, and nothing is left to ask.
+  For half a second no key does anything then: I may have pressed it for the question.
 - **`⌘Q` right after the second yes leaves the workspace**: HQ looks again first, and is gone before it asks for the end.
 - **The tabs of a workspace that ended go as those of any other that [leaves the list](#terminal-panes)**: HQ lets go of its terminals, and the keys go to the list.
 - **A toast says why a workspace did not end**, or that it is not known, and what stays of one that ended.
@@ -1066,6 +1072,7 @@ One dialog starts a workspace.
 - **A dialog that is opened while a project is still searched hears what the search found**: its folders and its repositories come without opening it again.
   It asks for them ever later while the search goes on, up to a minute.
   In an open list I stay at the line that I look at when others arrive above it, and Enter takes nothing when that line is gone.
+  While nobody said which folders there are, it says so and offers none as new.
 - **The dialog stays open until the daemon answers**, so what cannot be made is said in it, in the words of the daemon, and nothing I typed is lost.
   Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front, with the keys.
   When I typed in a session, in the search, in a note on the code or in another text field before the list had it, only its card comes, and the selection and the keys stay where I am.
@@ -1524,21 +1531,51 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **A stamp on a part of a line has a mark under that part**, in its colour, and its line has none.
 - **A stamp on lines has a bar at the numbers**, with its letter in a square at the first line.
   The square is where that line has no number, or in the place of its number.
-  Of several stamps on the same lines, one that was not sent has both.
+  Of several stamps on the same lines, one that was not sent has both, and otherwise one that an agent answered.
 - *Assumed*: **the colour says what it asks for**: orange for a change, blue for an answer, green for Keep, and the accent for words alone, whose letter is `C`.
 - **The word of each stamp is at the end of its line**, with the part it is on and my words.
   Where there is no room for all of my words, they end with "…".
   In a long line that can be out of sight; the mark is not, and the list has them all.
 - **A [click on a stamp](#the-marked-line) chooses it**, the smallest one when one is inside another.
 - **A stamp that was sent is fainter**, and one that is resolved is in [the list](#the-list-of-stamps) alone.
+  One that [an agent answered](#an-answer-under-its-line) is bright again.
 - **A stamp moves along when the code changes**: see [where a thread sits](reviewing.md#where-a-thread-sits).
   One that lost its place is in the list alone, with the old text crossed out.
 - **A stamp on a line that the diff does not have** is seen in the whole file, and its row in the list opens that.
 
+### An answer under its line
+
+A stamp whose [thread waits for me](reviewing.md#threads) is as bright as one that was not sent, and has the word "answered" with an arrow after my words.
+The code stays what I read: no answer opens by itself.
+I cannot reply in HQ yet.
+Until I can, only resolving the stamp clears "answered" and takes it out of the number on the card.
+
+- **`⏎` on the line opens what was said, and so does a click on "answered".**
+  A click on that word again closes it, and so does `esc`.
+  *Assumed*: when I marked another line since, `esc` ends that mark first.
+- *Assumed*: **with several answers on one line, `⏎` opens the one on exactly what I chose, then the smaller ones first**, and goes round.
+  On a line without an answer it is no key of the stamps.
+  The palette has it too, as "Read the answer to the stamp", without naming the key.
+- *Assumed*: **one is open at a time**, and opening another closes it.
+- **It is under the last line of its stamp that the code shows, and the code goes on below it.**
+  It takes room of its own and lies over no code.
+  In two columns its words are on the side that the stamp is on.
+  When it opens, it comes into sight with its line, and what I look at stays where it is when one above it opens or closes.
+- **It has all that was said, the first thing first**, each with who said it and when.
+  *Assumed*: an agent has the name of its workspace while it is the only one there, and otherwise the name of its session, and is "An agent" when that session is not known.
+  Its Markdown is drawn as in [the overview](#the-overview), and a link opens its page.
+- **A word that comes while it is open is added to it.**
+- **It closes when its stamp is resolved**, or when I go to another workspace.
+  While the code does not show its line it is out of sight, and it is there again with the line.
+- *Assumed*: **a stamp to which I had the last word stays faint and has no "answered"**, and `⏎` still opens what was said.
+  While my reply was not sent, or is on its way, the answer and the row in the list say that.
+- *Assumed*: **the card of a workspace says how many wait for me**, as "2 answered" before its dot.
+  They make nothing unread, so they give it no dot.
+
 ### The list of stamps
 
 A button in the head of Changes has the number of stamps that were not sent, and opens the list.
-It says how many are on their way, too.
+It says how many are on their way, and how many [an agent answered](#an-answer-under-its-line), too.
 It is there once something is in the list, and the palette opens that too.
 It holds those that were not sent, and those that are on their way or with the agent, each under its change and in the order of the code.
 *Assumed*: those that are resolved are under one folded line at its end, "Resolved", each with who did it, until the next review is finished.
@@ -1550,6 +1587,8 @@ On a pull request the code on my screen changes with the push, so a stamp can be
   When the text is another one now, or gone, the old one is crossed out.
   When the diff is too large to show, it says that in place of the lines.
   The number of the stamp is at the end of the line with the place, as `#4`.
+- **A row that an agent answered says "answered"**, and going to its code opens the answer there.
+  *Assumed*: when the code has no line for it any more, the answer is on the row, and whole on the row I am at.
 - **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, or resolves it once it was sent, `C` changes my words, and `esc` closes it.
   A click next to it closes it too, and so does going to another row of the inbox.
   A key with `⌘` does what it does elsewhere.

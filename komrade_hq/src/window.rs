@@ -17,7 +17,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::fixtures::{Desk, RestoringScene, SendingScene};
-use komrade_hq_change::ui::{ChangePane, Shown, Streams};
+use komrade_hq_change::ui::{ChangePane, Shown, Streams, Within};
 use komrade_hq_inbox::fixtures::InboxOfAStream;
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
@@ -1155,6 +1155,14 @@ impl Render for HqWindow {
             }
         };
         let no_tab = || parts::no_tab(&view.tabs, &theme, &run_in_the_shell).into_any_element();
+        let within = Within {
+            clock,
+            width: self.code_width,
+            column: self.column,
+        };
+        let run = &run_in_the_change;
+        self.change
+            .make_room(view.change, within, &theme, run, (&mut *window, &mut *cx));
         let mut shown_in = |pane: &PaneView<'_>| match pane.front().map(|it| it.tab) {
             Some(Tab::Changes) => {
                 let shown = Shown {
@@ -4140,6 +4148,139 @@ mod tests {
         click(&mut cx, letter.center(), 1);
         let line = selected(&mut cx).expect("the line");
         assert_eq!((line.rows(), line.is_empty()), (17..18, true));
+    }
+
+    #[gpui::test]
+    fn an_answer_opens_under_its_line_and_the_code_goes_on_below_it(cx: &mut TestAppContext) {
+        use komrade_hq_change::ChangeCommand;
+
+        let (hq, mut cx) = with_the_code(cx);
+        let path = komrade_hq_shell::FilePath::new("gadgets_api/src/revision.rs");
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let command = Command::Change(ChangeCommand::SelectFile { path });
+                hq.command(command, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let row = |cx: &mut VisualTestContext, row: usize| {
+            cx.debug_bounds(format!("numbers:{row}").leak())
+                .expect("the line is drawn")
+        };
+        let is_open = |cx: &mut VisualTestContext| files_in(&hq, cx).answer.is_some();
+        let word = |cx: &mut VisualTestContext| {
+            let word = cx.debug_bounds("answered:6").expect("it was answered");
+            word.center()
+        };
+
+        let at = word(&mut cx);
+        click(&mut cx, at, 1);
+        let files = files_in(&hq, &mut cx);
+        let under = files.answer.as_ref().expect("it is open").under.row;
+        let line = row(&mut cx, under);
+        let answer = cx.debug_bounds("the-answer").expect("it is drawn");
+        assert_eq!(answer.top(), line.bottom());
+        let rows = answer.size.height / line.size.height;
+        assert_eq!(rows, rows.round(), "the code goes on at a whole row");
+        let said = cx.debug_bounds("said:20").expect("it is in it");
+        assert!(said.top() > answer.top() && said.bottom() < answer.bottom());
+        let below = row(&mut cx, under + 1);
+        assert_eq!(below.top(), answer.bottom());
+
+        // A click on the answer is none on the code, and one below it is on the line that I see there.
+        let before = files.selection;
+        click(&mut cx, said.center(), 1);
+        assert_eq!(files_in(&hq, &mut cx).selection, before);
+        click(&mut cx, below.center(), 1);
+        let marked = files_in(&hq, &mut cx).selection.map(|it| it.rows());
+        assert_eq!(marked, Some(under + 1..under + 2));
+        assert!(is_open(&mut cx));
+
+        // `esc` ends that mark first.
+        cx.simulate_keystrokes("escape");
+        assert!(is_open(&mut cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!is_open(&mut cx));
+        assert!(cx.debug_bounds("the-answer").is_none());
+        assert_eq!(row(&mut cx, under), line, "nothing above it moved");
+        assert_eq!(row(&mut cx, under + 1).top(), line.bottom());
+
+        let at = row(&mut cx, under);
+        click(&mut cx, at.center(), 1);
+        cx.simulate_keystrokes("enter");
+        assert!(is_open(&mut cx));
+    }
+
+    #[gpui::test]
+    fn a_selection_goes_on_over_an_open_answer_and_ends_there(cx: &mut TestAppContext) {
+        use komrade_hq_change::{ChangeCommand, Gesture};
+
+        let (hq, mut cx) = with_the_code(cx);
+        let path = komrade_hq_shell::FilePath::new("gadgets_api/src/revision.rs");
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let command = Command::Change(ChangeCommand::SelectFile { path });
+                hq.command(command, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let word = cx.debug_bounds("answered:6").expect("it was answered");
+        click(&mut cx, word.center(), 1);
+        let files = files_in(&hq, &mut cx);
+        let under = files.answer.as_ref().expect("it is open").under.row;
+        let selected = |cx: &mut VisualTestContext| {
+            let selection = files_in(&hq, cx).selection.expect("code is selected");
+            (selection.rows(), selection.gesture())
+        };
+        let (left, no_keys) = (MouseButton::Left, gpui::Modifiers::default());
+        for (from, rows) in [
+            (under - 1, under - 1..under + 1),
+            (under + 2, under..under + 3),
+        ] {
+            let numbers = cx.debug_bounds(format!("numbers:{from}").leak());
+            let numbers = numbers.expect("the line is drawn");
+            let in_the_code = point(numbers.right() + px(60.), numbers.center().y);
+            let answer = cx.debug_bounds("the-answer").expect("it is drawn");
+            cx.simulate_mouse_down(in_the_code, left, no_keys);
+            cx.run_until_parked();
+            cx.simulate_mouse_move(answer.center(), left, no_keys);
+            cx.run_until_parked();
+            assert_eq!(selected(&mut cx), (rows.clone(), Gesture::Dragging));
+            cx.simulate_mouse_up(answer.center(), left, no_keys);
+            cx.run_until_parked();
+            assert_eq!(selected(&mut cx), (rows, Gesture::Done));
+        }
+    }
+
+    #[gpui::test]
+    fn an_answer_that_opens_at_the_end_of_what_i_see_comes_in_sight(cx: &mut TestAppContext) {
+        use komrade_hq_change::ChangeCommand;
+
+        let (hq, mut cx) = with_the_code(cx);
+        let path = komrade_hq_shell::FilePath::new("gadgets_api/src/revision.rs");
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let command = Command::Change(ChangeCommand::SelectFile { path });
+                hq.command(command, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let last = {
+            let files = files_in(&hq, &mut cx);
+            let mut stamps = files.stamps.iter();
+            let stamp = stamps.find(|it| it.number == 6).expect("it is there");
+            stamp.place.new.expect("new lines")
+        };
+        let word = cx.debug_bounds("answered:6").expect("it is drawn");
+        // The window ends a little below the lines of the stamp.
+        let height = word.bottom() + word.size.height * (last.count + 1) as f32;
+        cx.simulate_resize(size(px(1440.), height));
+        cx.run_until_parked();
+        let word = cx.debug_bounds("answered:6").expect("it is still in sight");
+        click(&mut cx, word.center(), 1);
+        cx.run_until_parked();
+        let answer = cx.debug_bounds("the-answer").expect("it is drawn");
+        assert!(answer.bottom() <= height, "{answer:?} is within {height:?}");
     }
 
     #[gpui::test]

@@ -614,6 +614,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         })],
         Event::Inbox(InboxEvent::QuestionOpened) => vec![Routed::Shell(ShellInput::DialogOpened)],
         Event::Inbox(InboxEvent::QuestionClosed) => vec![Routed::Shell(ShellInput::DialogClosed)],
+        Event::Inbox(InboxEvent::QuestionClosedByItself) => {
+            vec![Routed::Shell(ShellInput::DialogClosedByItself)]
+        }
         Event::Inbox(InboxEvent::EndChosen {
             workspace,
             end,
@@ -1239,6 +1242,11 @@ impl Hq {
 
     /// Takes in one input at the moment `now`, and returns what the tasks of the app have to do.
     pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Effect> {
+        if matches!(&input, Input::Terminal(typed) if typed.is_typing())
+            && self.shell.keys_rest(now)
+        {
+            return Vec::new();
+        }
         let time_passed = input == Input::TimePassed;
         let enters = input == Input::Command(Command::Questions(QuestionsCommand::GoOn));
         let mut effects = Vec::new();
@@ -2073,7 +2081,7 @@ impl Hq {
     /// Any other was done when I pressed the key, which does nothing more: it types nothing, and reaches nothing that
     /// its own command brought up. In the Briefing the next question comes in before a further one does.
     pub fn held(&mut self, key: &str, now: Timestamp) -> Pressed {
-        if self.shell.types_on(key, now) {
+        if self.shell.keys_rest(now) || self.shell.types_on(key, now) {
             return Pressed::Done;
         }
         if self.last_key == LastKey::Left {
@@ -2087,7 +2095,7 @@ impl Hq {
     }
 
     fn pressed(&mut self, key: &str, now: Timestamp) -> Pressed {
-        if self.shell.types_on(key, now) {
+        if self.shell.keys_rest(now) || self.shell.types_on(key, now) {
             return Pressed::Done;
         }
         if key == "enter" && self.enter_rests_until.is_some_and(|it| now < it) {

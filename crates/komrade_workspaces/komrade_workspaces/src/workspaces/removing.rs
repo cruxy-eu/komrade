@@ -8,8 +8,8 @@ use komrade_kernel::{ProjectName, SessionId, WorkspaceAddress};
 
 use super::claimed::HeldBack;
 use super::{
-    Answer, Consent, ForgetWorkspaceError, Kept, Looked, NotReady, Output, Project,
-    ProjectUnavailable, RequestId, Step, ToGiveUp, Unknown, Workspaces, WorkspacesEvent,
+    Answer, Consent, Declared, ForgetWorkspaceError, Kept, Looked, NotLoaded, NotReady, Output,
+    Project, ProjectUnavailable, RequestId, Step, ToGiveUp, Unknown, Workspaces, WorkspacesEvent,
     WorktreeToRemove, not_removed, take_out_merged, to_ask,
 };
 use crate::contracts::{
@@ -150,6 +150,8 @@ pub(super) struct Removing {
     ended: BTreeSet<Occupant>,
     /// The commit that is checked out, and the pull request that it was merged with.
     merged: Option<(String, u64)>,
+    /// The projects that were declared when it was looked at what is in it.
+    declared: Declared,
 }
 
 impl Removing {
@@ -243,17 +245,15 @@ impl Workspaces {
             end,
             ended: BTreeSet::new(),
             merged: None,
+            declared: Declared::new(),
         })
     }
 
-    /// The first project of which it is not known what it keeps, so that nobody knows which worktrees are its
-    /// workspaces. One with no directory on this machine has none here.
-    pub(super) fn first_not_loaded(&self) -> Option<(&ProjectName, NotReady)> {
-        let mut here = self
-            .projects
-            .iter()
-            .filter(|(_, project)| project.stated.directory.is_some());
-        here.find_map(|(name, project)| {
+    /// Each project of which it is not known what it keeps, so that nobody knows which worktrees are its workspaces. One
+    /// with no directory on this machine has none here.
+    pub(super) fn not_loaded(&self) -> impl Iterator<Item = NotLoaded> {
+        self.projects.iter().filter_map(|(name, project)| {
+            let directory = project.stated.directory.as_deref()?;
             let not_ready = match &project.kept {
                 Kept::Loaded { .. } => return None,
                 Kept::Loading => NotReady::Reading,
@@ -263,25 +263,62 @@ impl Workspaces {
                     },
                 },
             };
-            Some((name, not_ready))
+            Some(NotLoaded {
+                project: name.clone(),
+                directory: directory.to_path_buf(),
+                why: not_ready,
+            })
+        })
+    }
+
+    /// The projects that are declared now.
+    pub(super) fn declared(&self) -> Declared {
+        let here = self.projects.iter().filter_map(|(name, project)| {
+            let directory = project.stated.directory.as_ref()?;
+            Some((name.clone(), directory.clone()))
+        });
+        here.collect()
+    }
+
+    /// Whether no project was declared since those of `declared` were, wherever it is. Its folders may be in what goes,
+    /// and nobody looked for them.
+    ///
+    /// # Errors
+    ///
+    /// The reason why nothing goes then.
+    pub(super) fn declared_since(&self, declared: &Declared) -> Result<(), String> {
+        let mut now = self.declared().into_iter();
+        let since = now.find(|(name, directory)| declared.get(name) != Some(directory));
+        since.map_or(Ok(()), |(project, _)| {
+            Err(format!(
+                "the project `{project}` was declared only after komrade looked at what is in there, so ask again"
+            ))
         })
     }
 
     fn every_project_is_loaded(&self) -> Result<(), RemoveCheckoutError> {
-        self.first_not_loaded().map_or(Ok(()), |(name, not_ready)| {
-            Err(not_ready_to_remove(name, not_ready))
-        })
+        self.not_loaded()
+            .next()
+            .map_or(Ok(()), |it| Err(not_ready_to_remove(&it.project, it.why)))
     }
 
-    pub(super) fn read_checkout(&mut self, id: RequestId, removing: Removing) -> Output {
+    pub(super) fn read_checkout(&mut self, id: RequestId, mut removing: Removing) -> Output {
+        removing.declared = self.declared();
         let (path, within) = (removing.path.clone(), removing.within.clone());
+        let places = self.claimed().places();
         let output = match removing.what {
             WhatToRemove::Worktree => Output::ReadWork {
                 id,
                 worktrees: vec![path],
                 within,
+                places,
             },
-            WhatToRemove::Clone => Output::ReadClone { id, path, within },
+            WhatToRemove::Clone => Output::ReadClone {
+                id,
+                path,
+                within,
+                places,
+            },
         };
         self.wait(id, Step::ReadingCheckout(removing), output)
     }
@@ -382,11 +419,9 @@ impl Workspaces {
     ) -> Result<(), RemoveCheckoutError> {
         // One may have come since the request did.
         self.every_project_is_loaded()?;
-        let nested = looked.nested.iter().map(|it| &it.path);
-        let others = nested.chain(&looked.worktrees).cloned().collect();
         let path = removing.path.clone();
         self.claimed()
-            .may_go(&removing.path, &others, resolved)
+            .may_go(&removing.path, &looked.nested, &looked.worktrees, resolved)
             .map_err(|held_back| match held_back {
                 HeldBack::IsWorkspace { workspace } => {
                     RemoveCheckoutError::IsWorkspace { path, workspace }
@@ -462,6 +497,9 @@ impl Workspaces {
             }
             step => return self.not_now(id, step),
         };
+        if let Err(reason) = self.declared_since(&removing.declared) {
+            return vec![not_removed(id, removing.not_removed(reason))];
+        }
         let occupants = match occupants {
             Ok(occupants) => occupants,
             Err(error) => return vec![not_removed(id, removing.not_removed(error))],
@@ -493,7 +531,10 @@ impl Workspaces {
     ) -> Vec<Output> {
         match (self.take_step(id), ended) {
             (Some(Step::ClearingCheckout(removing)), Ok(())) => {
-                vec![self.remove_checkout(id, removing)]
+                vec![match self.declared_since(&removing.declared) {
+                    Ok(()) => self.remove_checkout(id, removing),
+                    Err(reason) => not_removed(id, removing.not_removed(reason)),
+                }]
             }
             (Some(Step::ClearingCheckout(removing)), Err(EndOccupantsError { reason })) => {
                 let output = Output::ReadOccupants {

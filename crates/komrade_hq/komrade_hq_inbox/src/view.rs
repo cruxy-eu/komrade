@@ -206,6 +206,8 @@ pub struct TileView {
     /// Its sessions, one line each, or none while the sessions of the machine are not followed.
     pub sessions: Vec<TileSession>,
     pub badges: Vec<String>,
+    /// How many stamps on its changes an agent answered, which wait for me.
+    pub answered: u32,
     /// Whether a search found it outside the window of time, which lists it all the same.
     pub outside: bool,
 }
@@ -809,6 +811,7 @@ fn tile_view(tile: &Tile<'_>, listing: Listing<'_>) -> TileView {
             .map(|said| tile_sessions(row, said))
             .unwrap_or_default(),
         badges: row.badges.clone(),
+        answered: tile.opens().iter().map(|it| it.answered).sum(),
         outside: false,
     }
 }

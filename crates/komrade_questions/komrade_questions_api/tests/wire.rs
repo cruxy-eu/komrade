@@ -426,7 +426,10 @@ fn what_whoever_waits_is_told() {
     );
     is_written_as(&Waited::Over, &json!({ "is": "over" }));
     is_written_as(&Waited::Open, &json!({ "is": "open" }));
-    is_written_as(&Waited::NotKnown, &json!({ "is": "not-known" }));
+    is_written_as(
+        &Waited::UnknownQuestion,
+        &json!({ "is": "unknown-question" }),
+    );
 }
 
 #[test]

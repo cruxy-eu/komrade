@@ -55,6 +55,12 @@ pub(super) fn button(stamps: &StampsView, theme: &Theme, run: &Run) -> Option<St
             .text_color(theme.faint)
             .child(words::on_their_way(stamps.on_their_way))
     });
+    let answered = (stamps.answered > 0).then(|| {
+        div()
+            .debug_selector(|| "stamps-answered".to_owned())
+            .text_color(theme.accent_text)
+            .child(words::answered(stamps.answered))
+    });
     Some(
         div()
             .id("stamps")
@@ -71,7 +77,8 @@ pub(super) fn button(stamps: &StampsView, theme: &Theme, run: &Run) -> Option<St
             })
             .child(words::STAMPS)
             .children(count)
-            .children(on_their_way),
+            .children(on_their_way)
+            .children(answered),
     )
 }
 
@@ -179,7 +186,8 @@ fn entry(id: String, is_here: bool, at: ListAt, theme: &Theme, run: &Run) -> Sta
         })
 }
 
-/// The stamp, the part it is on and how it stands, with the place and my words under it. `field` is there while I change those.
+/// The stamp, the part it is on and how it stands, with the place and my words under it, and the answer when the code has no
+/// line for that: the whole of it on the row I am at. `field` is there while I change my words.
 fn stamp(
     row: &StampRow,
     is_here: bool,
@@ -194,8 +202,11 @@ fn stamp(
     let colour = colour_of(asks(row.kind), theme);
     let (letter, word) = words::kind(row.kind);
     let quiet = match row.stands {
-        RowStands::NotSent | RowStands::HoldsUp => 1.,
-        RowStands::OnItsWay | RowStands::Sent => 0.7,
+        RowStands::NotSent | RowStands::HoldsUp | RowStands::Answered => 1.,
+        RowStands::OnItsWay
+        | RowStands::Sent
+        | RowStands::ReplyNotSent
+        | RowStands::ReplyOnItsWay => 0.7,
         RowStands::ResolvedByMe | RowStands::ResolvedBy(_) | RowStands::ResolvedItself => 0.5,
     };
     let square = div()
@@ -214,7 +225,15 @@ fn stamp(
         let says = div().flex_none().text_size(theme.small_size);
         match row.stands {
             RowStands::HoldsUp => says.text_color(theme.red).child(stands),
-            _ => says.text_color(theme.faint).child(stands),
+            RowStands::Answered => says.text_color(theme.accent_text).child(stands),
+            RowStands::NotSent
+            | RowStands::OnItsWay
+            | RowStands::Sent
+            | RowStands::ReplyNotSent
+            | RowStands::ReplyOnItsWay
+            | RowStands::ResolvedByMe
+            | RowStands::ResolvedBy(_)
+            | RowStands::ResolvedItself => says.text_color(theme.faint).child(stands),
         }
     });
     let again = row.stands.is_resolved().then(|| {
@@ -294,10 +313,26 @@ fn stamp(
                 .child(cut(words.as_str(), LONGEST_WORDS))
         }),
     };
+    let answer = row.answer.as_ref().map(|answer| {
+        let answer = match is_here {
+            true => SharedString::from(answer.as_str().to_owned()),
+            false => cut(answer.as_str(), LONGEST_WORDS),
+        };
+        div()
+            .debug_selector(|| "the-answer-in-the-list".to_owned())
+            .ml(px(26.))
+            .mt(px(4.))
+            .pl(px(8.))
+            .border_l_2()
+            .border_color(colour)
+            .text_color(theme.text_2)
+            .child(answer)
+    });
     entry(format!("stamp:{}", row.number), is_here, at, theme, run)
         .child(first)
         .child(place)
         .children(mine)
+        .children(answer)
 }
 
 /// The line that what is resolved is under.

@@ -5355,6 +5355,32 @@ fn that_nobody_knows_whether_a_workspace_ended_is_over_once_the_list_has_it_no_m
 }
 
 #[test]
+fn the_question_whether_a_workspace_ends_closes_once_that_is_gone_but_not_while_it_ends() {
+    for (is_answered, closes) in [(false, true), (true, false)] {
+        let mut inbox = holding_links_with_a_session();
+        ask_to(&mut inbox, WorkspaceEnd::Archive);
+        if is_answered {
+            press(&mut inbox, "right");
+            press(&mut inbox, "enter");
+        }
+
+        let without = group_changed(
+            SECOND_REVISION,
+            group("project:platform", "platform", vec![]),
+        );
+        let events = inbox.handle(InboxInput::Review(without), morning());
+        assert!(!events.contains(&InboxEvent::QuestionClosedByItself));
+        assert!(inbox.question().is_some(), "it may only be on its way");
+        let later = morning() + chrono::TimeDelta::seconds(1);
+        let events = inbox.handle(InboxInput::TimePassed, later);
+        let closed = events.contains(&InboxEvent::QuestionClosedByItself);
+        assert_eq!(closed, closes);
+        assert_eq!(inbox.question().is_none(), closes);
+        assert_eq!(inbox.wakes_at(), None);
+    }
+}
+
+#[test]
 fn a_row_that_is_no_workspace_is_not_offered_to_end() {
     let is_offered = |inbox: &InboxState| {
         let offers = inbox.commands();
@@ -5524,4 +5550,211 @@ fn a_change_without_a_row_says_so_and_leaves_the_selection() {
     };
     assert_eq!(gone, &change);
     assert_eq!(toast.title, "`gone` is not in the list");
+}
+
+#[test]
+fn a_card_says_how_many_stamps_were_answered_in_all_its_repositories() {
+    let answered = |repository, answered| Row {
+        answered,
+        ..repository_of_links(repository, None, READ)
+    };
+    let inbox = |children| {
+        let inbox = holding_links(links(children));
+        let links = tiles(inbox.view()).find(|tile| tile.title == "links");
+        let links = links.expect("the workspace");
+        (links.answered, links.dot)
+    };
+    let (of_none, dot) = inbox(vec![answered("gizmos", 0), answered("widgets", 0)]);
+    assert_eq!(of_none, 0);
+    let of_both = inbox(vec![answered("gizmos", 2), answered("widgets", 1)]);
+    assert_eq!(of_both, (3, dot), "they make nothing unread");
+}
+
+/// The workspace `links` and the row `scratch`, as a daemon says them that started again and cannot read one place.
+fn links_beside_scratch(looked: Looked) -> InboxState {
+    let rows = vec![links_that_can_take(&["docs"]), row(SCRATCH)];
+    let groups = vec![group("project:platform", "platform", rows)];
+    let mut inbox = holding(groups.clone());
+    inbox.handle(
+        said_by(another_run(), FIRST_REVISION, looked, groups),
+        morning(),
+    );
+    command(&mut inbox, select("links"));
+    inbox
+}
+
+fn links_leaves(inbox: &mut InboxState) {
+    let rest = group("project:platform", "platform", vec![row(SCRATCH)]);
+    inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, rest)),
+        morning(),
+    );
+}
+
+#[test]
+fn a_workspace_that_ended_leaves_the_main_area_though_a_search_never_ends() {
+    for looked in [Looked::NotEverywhere, Looked::WhereItCould] {
+        let mut answer_first = links_beside_scratch(looked);
+        came_of_ending(&mut answer_first, ended());
+        let until_it_leaves = main_area(&answer_first).map(|(row, _)| row.to_owned());
+        links_leaves(&mut answer_first);
+
+        let mut row_first = links_beside_scratch(looked);
+        links_leaves(&mut row_first);
+        let until_the_answer = main_area(&row_first).map(|(row, _)| row.to_owned());
+        came_of_ending(&mut row_first, ended());
+
+        assert_eq!(until_it_leaves.as_deref(), Some("links"));
+        assert_eq!(until_the_answer.as_deref(), Some("links"));
+        for inbox in [answer_first, row_first] {
+            assert_eq!(selected(inbox.view()), Some(SCRATCH));
+            assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
+        }
+    }
+}
+
+#[test]
+fn no_command_acts_on_the_selected_workspace_while_the_main_area_is_about_another() {
+    let end = WorkspaceEnd::Remove;
+    let other = || Row {
+        full_title: Some("platform/other".to_owned()),
+        can_join: vec!["example.com/acme/docs".parse().unwrap()],
+        ..row("other")
+    };
+    let mut inbox = links_beside_scratch(Looked::WhereItCould);
+    let rest = group("project:platform", "platform", vec![other()]);
+    inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, rest)),
+        morning(),
+    );
+
+    assert_eq!(selected(inbox.view()), Some("other"));
+    assert_eq!(main_area(&inbox).map(|(row, _)| row), Some("links"));
+    assert_eq!(ask_to(&mut inbox, end), []);
+    assert_eq!(additions(&inbox).len(), 0);
+
+    command(&mut inbox, select("other"));
+    assert_eq!(additions(&inbox).len(), 1);
+    assert_eq!(ask_to(&mut inbox, end), opened());
+}
+
+#[test]
+fn a_session_that_another_row_names_goes_there_after_a_moment_though_a_search_never_ends() {
+    let on_scratch = |inbox: &mut InboxState, now| {
+        let named = Row {
+            attachments: a_session_of_login()[0].rows[0].attachments.clone(),
+            ..row(SCRATCH)
+        };
+        let rows = group(WIDGETS_GROUP, "acme/widgets", vec![named]);
+        let said = InboxInput::Review(group_changed(SECOND_REVISION, rows));
+        inbox.handle(said, now);
+        let select = InboxInput::Command(select(SCRATCH));
+        inbox.handle(select, now);
+    };
+    let there = Some((SCRATCH, vec!["claude"]));
+
+    let mut at_once = holding(a_session_of_login());
+    let looked = Looked::WhereItCould;
+    let again = said_by(another_run(), FIRST_REVISION, looked, a_session_of_login());
+    at_once.handle(again, morning());
+    on_scratch(&mut at_once, morning());
+    let before = main_area(&at_once).map(|(_, sessions)| sessions.len());
+    let goes_at = at_once.wakes_at().expect("it goes there some time");
+    at_once.handle(InboxInput::TimePassed, goes_at);
+    // Nothing named it for an hour, so its own row is not on its way.
+    let mut long_missing = while_it_is_searched();
+    on_scratch(&mut long_missing, morning() + chrono::TimeDelta::hours(1));
+
+    assert_eq!(before, Some(0));
+    assert_eq!(main_area(&at_once), there);
+    assert_eq!(at_once.wakes_at(), None);
+    assert_eq!(main_area(&long_missing), there);
+}
+
+/// The workspaces `links` of `platform` and `kept` of `away`, and `scratch`, in an inbox that was at `selects` when the
+/// daemon started again. That one has them all, and one place that it cannot read.
+fn with_a_place_that_cannot_be_read(selects: &str) -> InboxState {
+    let groups = vec![
+        group("project:platform", "platform", vec![links(vec![])]),
+        group("project:away", "away", vec![row("kept")]),
+        group(WIDGETS_GROUP, "acme/widgets", vec![row(SCRATCH)]),
+    ];
+    let mut inbox = holding(groups.clone());
+    let looked = Looked::WhereItCould;
+    let said = said_by(another_run(), FIRST_REVISION, looked, groups);
+    inbox.handle(said, morning());
+    command(&mut inbox, select(selects));
+    inbox
+}
+
+#[test]
+fn what_goes_after_the_first_search_is_gone_after_a_moment_though_a_place_cannot_be_read() {
+    let later = morning() + chrono::TimeDelta::hours(1);
+    for (project, workspace) in [("platform", "links"), ("away", "kept")] {
+        let mut inbox = with_a_place_that_cannot_be_read(workspace);
+        let project_group = format!("project:{project}");
+
+        // It ended on the command line.
+        let removed = group_removed(SECOND_REVISION, &project_group);
+        inbox.handle(InboxInput::Review(removed), later);
+        let for_a_moment = main_area(&inbox).map(|(row, _)| row.to_owned());
+        let gone_at = inbox.wakes_at().expect("it is gone some time");
+        inbox.handle(InboxInput::TimePassed, gone_at);
+        let after = main_area(&inbox).map(|(row, _)| row.to_owned());
+        let selected_then = selected(inbox.view()).map(str::to_owned);
+
+        // Long after that somebody makes one with the same name.
+        let again = group(&project_group, project, vec![row(workspace)]);
+        let again = InboxInput::Review(group_changed(THIRD_REVISION, again));
+        inbox.handle(again, later + chrono::TimeDelta::hours(1));
+
+        assert_eq!(for_a_moment.as_deref(), Some(workspace));
+        assert!(
+            gone_at <= later + chrono::TimeDelta::seconds(1),
+            "{gone_at}"
+        );
+        assert_ne!(after.as_deref(), Some(workspace));
+        assert_eq!(after, selected_then);
+        assert_eq!(selected(inbox.view()), selected_then.as_deref());
+    }
+}
+
+#[test]
+fn what_was_missing_before_the_first_search_was_over_stays_while_a_place_cannot_be_read() {
+    let shown = Some((LOGIN, vec!["claude"]));
+    let mut inbox = while_it_is_searched();
+    let over_at = morning() + chrono::TimeDelta::minutes(5);
+    let over = sources_changed(SECOND_REVISION, vec![rows_looked_for(Looked::WhereItCould)]);
+    inbox.handle(over, over_at);
+    assert_eq!(inbox.wakes_at(), None, "it waits for the place");
+
+    // A project that I declare is a new place to search, and changes nothing for what is missing.
+    let declared = vec![rows_looked_for(Looked::NotEverywhere)];
+    let declared = sources_changed(THIRD_REVISION, declared);
+    let much_later = over_at + chrono::TimeDelta::hours(1);
+    inbox.handle(declared, much_later);
+    let events = inbox.handle(InboxInput::TimePassed, much_later);
+    assert_eq!(changes_gone(events), []);
+    assert_eq!(main_area(&inbox), shown);
+
+    let read = vec![rows_looked_for(Looked::Everywhere)];
+    inbox.handle(sources_changed(THIRD_REVISION + 1, read), much_later);
+    assert_eq!(main_area(&inbox), shown);
+    let gone_at = inbox.wakes_at().expect("they are gone some time");
+    let events = inbox.handle(InboxInput::TimePassed, gone_at);
+    assert_eq!(changes_gone(events), [change_ref("feat/login")]);
+    assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
+}
+
+#[test]
+fn a_workspace_that_i_make_again_with_the_name_of_one_that_ended_stays_for_a_moment_when_it_leaves()
+{
+    let mut inbox = links_beside_scratch(Looked::Everywhere);
+    came_of_ending(&mut inbox, ended());
+    // The row of the first one never went, as far as this HQ heard.
+    inbox.handle(made("platform/0.19/links"), morning());
+
+    links_leaves(&mut inbox);
+
+    assert_eq!(main_area(&inbox).map(|(row, _)| row), Some("links"));
 }
