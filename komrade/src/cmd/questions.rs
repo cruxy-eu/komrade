@@ -852,6 +852,7 @@ mod tests {
             ),
             asked_at: Utc::now(),
             answered: core::AnsweredWhere::Here,
+            code: None,
             ticket: None,
         };
         questions.take(ask).unwrap();

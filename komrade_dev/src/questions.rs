@@ -135,6 +135,7 @@ fn ask(
         address: address.map(|it| it.parse().expect("an address")),
         asked: Asked::Choice(Parts::new(parts).expect("a question")),
         facts: Facts::default(),
+        code: None,
         asked_at: Utc::now(),
         answered,
         ticket: None,
@@ -232,6 +233,7 @@ fn decided(
         address,
         asked,
         facts,
+        code,
         ..
     } = ask(id, asker, vec![part], AnsweredWhere::Here);
     let Asked::Choice(parts) = &asked;
@@ -257,6 +259,7 @@ fn decided(
         refs: pull_request.into_iter().collect(),
         asked,
         facts,
+        code,
         asked_at: at - TimeDelta::minutes(4),
     };
     let sent = sent.map(|given| Sent { given, at });

@@ -205,6 +205,7 @@ mod tests {
             refs: Vec::new(),
             asked: Asked::Choice(parts()),
             facts: Facts::default(),
+            code: None,
             asked_at: DateTime::UNIX_EPOCH,
         }
     }

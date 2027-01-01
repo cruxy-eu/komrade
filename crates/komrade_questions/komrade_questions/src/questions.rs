@@ -7,6 +7,7 @@ use komrade_kernel::{QuestionId, SessionAddress, SessionId, TicketKey};
 use crate::asked::{AnsweredWhere, Asked, Facts, Parts, QuestionRef};
 use crate::asker::{Asker, InTerminal, SeenInTerminals, Standing, StandsStillOn, StillAsks};
 use crate::changing::{Becomes, Came, Change, InsteadOf, Telling, Tells};
+use crate::code::Code;
 use crate::given::{Given, NotGivenError, PartGiven};
 use crate::keeping::{Changed, Keeper, Keeping};
 use crate::kept::{KeptQuestion, LoadedQuestions, QuestionStoreError};
@@ -32,6 +33,8 @@ pub struct Question {
     pub refs: Vec<QuestionRef>,
     pub asked: Asked,
     pub facts: Facts,
+    /// What I may have to look at for it. A dialog has none.
+    pub code: Option<Code>,
     pub asked_at: DateTime<Utc>,
 }
 
@@ -137,6 +140,7 @@ pub struct Ask {
     pub address: Option<SessionAddress>,
     pub asked: Asked,
     pub facts: Facts,
+    pub code: Option<Code>,
     /// When it asked first, which is before now when the daemon started since then.
     pub asked_at: DateTime<Utc>,
     pub answered: AnsweredWhere,
@@ -908,11 +912,13 @@ impl Questions {
             address,
             asked,
             facts,
+            code,
             asked_at,
             answered,
             ticket,
         } = ask;
-        // Whoever asks again may do so from another hook, at another moment.
+        // Whoever asks again may do so from another hook, at another moment. A file on the disk may be another one by then,
+        // so its code says nothing: the first lines stay.
         let is_the_same = |known: &Question| {
             known.asker.speaks_as(&asker) && known.asked == asked && known.facts == facts
         };
@@ -956,6 +962,7 @@ impl Questions {
                 .collect(),
             asked,
             facts,
+            code,
             // A clock that was set back since then makes none that is still to come.
             asked_at: asked_at.min(now.at),
         };
@@ -1552,6 +1559,7 @@ impl OverOnes {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::num::NonZeroU32;
 
     use komrade_kernel::ItemNumber;
 
@@ -1559,6 +1567,7 @@ mod tests {
     use crate::asked::{Choice, Part, Pick};
     use crate::asker::{AgentStart, WantsToRun};
     use crate::changing::{Reached, Reaches};
+    use crate::code::{CodeFrom, CodePath, CodePiece};
     use crate::given::OwnWords;
 
     fn at(second: u32) -> Now {
@@ -1608,6 +1617,7 @@ mod tests {
             address: None,
             asked: Asked::Choice(parts("Which secret?")),
             facts: Facts::default(),
+            code: None,
             asked_at: at(0).at,
             answered: AnsweredWhere::Here,
             ticket: None,
@@ -2567,6 +2577,30 @@ mod tests {
     }
 
     #[test]
+    fn a_question_that_is_asked_again_keeps_the_code_that_it_had_first() {
+        let asks_about = |line: &str| {
+            let Input::Ask(mut ask) = asks('a', asker(10)) else {
+                panic!("it asks")
+            };
+            let path = CodePath::new("src/sync.rs").unwrap();
+            let first = NonZeroU32::MIN;
+            let piece = CodePiece::new(None, path, CodeFrom::NotCommitted, first, [line]);
+            ask.code = Some(Code::new(vec![piece.unwrap()]).unwrap());
+            Input::Ask(ask)
+        };
+        let code = |questions: &Questions| questions.open().next().unwrap().question.code.clone();
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(asks_about("before"), at(1));
+        let first = code(&questions);
+        assert!(first.is_some());
+
+        // Its file changed on the disk since.
+        let out = questions.handle(asks_about("after"), at(2));
+        assert_eq!(replied(&out), &Replied::Asked(Ok(())));
+        assert_eq!(code(&questions), first);
+    }
+
+    #[test]
     fn an_answer_that_was_handed_over_counts_and_a_second_is_told_which() {
         let (mut questions, out) = after(vec![
             (1, answer(2)),
@@ -3010,6 +3044,7 @@ mod tests {
             refs: Vec::new(),
             asked: Asked::Choice(parts("Which secret?")),
             facts: Facts::default(),
+            code: None,
             asked_at: at(0).at,
         }
     }
