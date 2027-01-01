@@ -33,6 +33,9 @@ const WHO_WIDTH_BESIDE_AN_ENTRY: f32 = 84.;
 const ICON_WIDTH: f32 = 18.;
 const PULL_REQUEST_WIDTH: f32 = 60.;
 
+/// The least that Where has without an open entry. Its share alone is too narrow for a name in a small window.
+const WHERE_IN_A_SMALL_WINDOW: f32 = 160.;
+
 /// The least that What and Where have next to an open entry. With less, Where goes.
 const LEAST_WHAT: f32 = 140.;
 const LEAST_WHERE: f32 = 84.;
@@ -276,7 +279,13 @@ fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room) -> E {
         Room::Whole => {
             let where_it_was = place.map(|place| {
                 let pull_request = fixed(pull_request, PULL_REQUEST_WIDTH);
-                [pull_request, place.flex_none().w(relative(0.3))]
+                [
+                    pull_request,
+                    place
+                        .flex_none()
+                        .w(relative(0.3))
+                        .min_w(px(WHERE_IN_A_SMALL_WINDOW)),
+                ]
             });
             rest.items_center()
                 .child(what.flex_1())

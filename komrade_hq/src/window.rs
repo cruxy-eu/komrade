@@ -2374,6 +2374,36 @@ mod tests {
     }
 
     #[gpui::test]
+    fn where_it_was_has_room_in_a_small_window_without_an_open_entry(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
+        let numbers: Vec<u64> = entries.iter().map(|it| it.number.get()).collect();
+        for width in [1000., 1100., 1200., 1300., 1440.] {
+            cx.simulate_resize(size(px(width), px(1200.)));
+            cx.run_until_parked();
+            let mut in_sight = 0;
+            for number in &numbers {
+                let mut bounds = |part: &str| {
+                    let selector: &'static str = format!("{part}:{number}").leak();
+                    cx.debug_bounds(selector)
+                };
+                let row = bounds("entry").expect("every one is drawn");
+                let what = bounds("what").expect("it says what happened");
+                assert!(what.right() <= row.right(), "{number} at {width}: {what:?}");
+                assert!(what.size.width > px(40.), "{number} at {width}: {what:?}");
+                if let Some(place) = bounds("where") {
+                    in_sight += 1;
+                    let both = format!("{number} at {width}: {what:?} {place:?}");
+                    assert!(place.size.width >= px(160.), "{both}");
+                    assert!(what.right() <= place.left(), "{both}");
+                    assert!(place.right() <= row.right(), "{both}");
+                }
+            }
+            assert!(in_sight > 0, "at {width}");
+        }
+    }
+
+    #[gpui::test]
     fn what_happened_stays_in_its_column_next_to_an_open_entry(cx: &mut TestAppContext) {
         let (hq, mut cx) = at_the_journal(cx);
         let row = cx.debug_bounds(NEWEST_FACT).expect("the newest is drawn");
