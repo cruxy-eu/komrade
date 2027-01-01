@@ -6,7 +6,8 @@ I read it from a number onward and miss nothing, in HQ's journal place and with 
 It is [for me alone](#who-reads-it): no agent and no Komrade reads it.
 
 *Built today*, in [steps C1 and C3](../plan.md#c1-the-first-slice): the daemon records what review, the workspaces, the sessions and the Walkie Talkie of one machine say, [keeps it](#how-an-entry-is-kept), and `komrade journal` prints the last entries or those since one of them, and follows them.
-The filters, the totals, the journal in HQ and the journal of the fleet are the target, and [the plan](../plan.md) builds them in phase C and later.
+In HQ the [facts of the tail](#what-is-built-of-it) are a place.
+The filters, the totals and the journal of the fleet are the target, and [the plan](../plan.md) builds them in phase C and later.
 The design was first written as [issue #111](https://github.com/cruxy-eu/komrade/issues/111), which asked how many calls komrade makes to GitHub and where to see them.
 
 ## Entry
@@ -295,6 +296,20 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
   The journal is one of the places where a machine is the subject, so every entry shows its machine.
 - **The palette offers the journal of what is selected**: of this workspace, of this session, of this change, of this task.
 - **A conversation is drawn as a thread**, with each entry under its cause.
+
+### What is built of it
+
+- **The place lists the facts of the tail**, by day and the newest on top: when, who, what and where.
+  What a forge was asked is traffic, and is not listed yet.
+- **An entry opens next to the list**, with what it holds.
+  `G` `W` goes to its workspace, where it names one.
+- **Nothing moves while I read.**
+  While I am at an entry or further down, what comes waits, and a button says how many came and goes to them.
+- **The journal is followed only while its place is in front.**
+  Once I leave it, HQ lets go of the entries.
+- **What is older than the tail is not listed**, and the last line says so.
+- **With one machine there is no column for machines.**
+  It comes with the [journal of the fleet](#the-fleet).
 
 ## What it is not
 

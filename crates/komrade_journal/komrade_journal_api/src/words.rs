@@ -1,4 +1,5 @@
-//! The words of an entry, for whoever shows it: the CLI and HQ say the same.
+//! The words of an entry as one line, which the CLI prints. HQ has words of its own, because who and where are columns
+//! there, and takes from here how a name and a commit are written.
 //!
 //! Others choose what a branch and a repository are called, and an agent may read the line. A name is written so that it
 //! stays one: it turns no text around, holds nothing that is not seen, and has 80 characters at most.
@@ -308,7 +309,7 @@ fn counted(count: usize, one: &str, more: &str) -> String {
 }
 
 /// The beginning of a hash, as git shortens it.
-fn short(commit: &CommitId) -> &str {
+pub fn short(commit: &CommitId) -> &str {
     &commit.as_str()[..7]
 }
 
@@ -316,7 +317,7 @@ fn short(commit: &CommitId) -> &str {
 const LONGEST_NAME: usize = 80;
 
 /// A name that somebody else chose. What would turn the text around or is not seen is written as its escape.
-fn name(name: impl Display) -> String {
+pub fn name(name: impl Display) -> String {
     let mut written = String::new();
     let mut length = 0;
     // Where to cut a name that turns out to be too long, so that the `…` fits and no escape is cut in two.

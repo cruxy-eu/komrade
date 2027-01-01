@@ -33,6 +33,7 @@ use komrade_hq_shell::{
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
+use komrade_journal_client::{Entry, Journal, JournalChange, Tail};
 use komrade_kernel::{AskedBy, ItemNumber, ItemReference, MessageId, Repository, SafehouseId};
 use komrade_questions_api::{
     LogPage, QuestionsOperation, ReadLog, ReadQuestion, ReadQuestionError,
@@ -3049,6 +3050,83 @@ async fn my_mail_stays_in_the_list_while_my_mailbox_cannot_be_read_and_the_strea
     std::fs::remove_file(&socket).unwrap();
     let server = serve_my_mailbox(&socket, 2, &Publisher::new());
     app.until(|view| messages(view) == Some(2)).await;
+    server.stop().await;
+}
+
+/// A journal of one entry. It tells the test how many follow it.
+struct MyJournal {
+    changes: Publisher<JournalChange>,
+    followers: tokio::sync::watch::Sender<usize>,
+}
+
+fn happened(number: u64) -> Entry {
+    Entry {
+        number: number.try_into().unwrap(),
+        at: nine(),
+        actor: None,
+        subject: None,
+        kind: komrade_journal_client::Kind::EventsMissed { events: number },
+    }
+}
+
+impl FeatureServer for MyJournal {
+    type Feature = Journal;
+
+    async fn carry_out(&self, _: Actor, operation: <Journal as Feature>::Operation) -> Reply {
+        panic!("the app asks nothing of the journal: {operation:?}");
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<Tail> {
+        Ok(first_snapshot(Tail {
+            journal: "7f3a9c".parse().unwrap(),
+            started: 1.try_into().unwrap(),
+            keeping: komrade_journal_client::Keeping::Kept,
+            most: 2000,
+            entries: [happened(1)].into(),
+        }))
+    }
+
+    fn publisher(&self) -> &Publisher<JournalChange> {
+        &self.changes
+    }
+
+    fn followers_changed(&self, followers: usize) {
+        self.followers.send_replace(followers);
+    }
+}
+
+#[tokio::test]
+async fn the_journal_is_followed_live_until_its_place_is_left() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let changes = Publisher::new();
+    let (followers, mut followed_by) = tokio::sync::watch::channel(0);
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let journal = MyJournal {
+        changes: changes.clone(),
+        followers,
+    };
+    plane.mount(journal).unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let mut app = App::open(&socket);
+    let runs = |command| Input::Command(Command::Shell(command));
+    app.take(runs(ShellCommand::Show(Screen::Journal)), nine());
+    let listed = |view: &View<'_>| view.journal.entries.as_ref().map(|it| it.len());
+    app.until(|view| listed(view) == Some(1)).await;
+
+    let entry = Box::new(happened(2));
+    changes.publish(Revision::new(2), JournalChange::EntryAdded { entry });
+    app.until(|view| listed(view) == Some(2)).await;
+    assert_eq!(*followed_by.borrow(), 1);
+
+    app.take(runs(ShellCommand::LeavePlace), nine());
+    let nobody = followed_by.wait_for(|followers| *followers == 0);
+    let nobody = tokio::time::timeout(PATIENCE, nobody).await;
+    nobody.expect("the app let go of it").unwrap();
     server.stop().await;
 }
 

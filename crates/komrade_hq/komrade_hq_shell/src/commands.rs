@@ -12,17 +12,19 @@ pub enum Group {
     Changes,
     Questions,
     WalkieTalkie,
+    Journal,
     Window,
 }
 
 impl Group {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::GoTo,
         Self::Workspace,
         Self::Tabs,
         Self::Changes,
         Self::Questions,
         Self::WalkieTalkie,
+        Self::Journal,
         Self::Window,
     ];
 
@@ -34,6 +36,7 @@ impl Group {
             Self::Changes => "Changes",
             Self::Questions => "Hotline",
             Self::WalkieTalkie => "Walkie Talkie",
+            Self::Journal => "Journal",
             Self::Window => "Window",
         }
     }
