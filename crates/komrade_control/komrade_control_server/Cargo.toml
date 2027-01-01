@@ -29,4 +29,4 @@ komrade_control_client.workspace = true
 tempfile.workspace = true
 # For the frames that the client never sends.
 tokio-tungstenite.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "net", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "net", "sync", "test-util", "time"] }

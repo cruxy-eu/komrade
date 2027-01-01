@@ -104,7 +104,7 @@ impl<S: ByteSubjectServer> Following<'_, S> {
             });
         let Attached { output, input } = match attached {
             Ok(attached) => attached,
-            Err(AttachError::NotKnown) => return Err(End::NotKnown),
+            Err(AttachError::UnknownSubject) => return Err(End::NotKnown),
             Err(AttachError::Ended { end }) => return Err(Self::ended(end)),
             Err(AttachError::Unavailable { reason }) => {
                 tracing::error!(

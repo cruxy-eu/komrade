@@ -492,8 +492,8 @@ pub trait SessionsContext: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// [`AttachError::NotKnown`] when there is no such session, and [`AttachError::Ended`] when its terminal does not run
-    /// or cannot be shown, with why.
+    /// [`AttachError::UnknownSubject`] when there is no such session, and [`AttachError::Ended`] when its terminal does
+    /// not run or cannot be shown, with why.
     fn attach(
         &self,
         id: SessionId,

@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use komrade_kernel::{ProjectName, WorkspaceAddress};
 
+use crate::{Nested, Workspace};
+
 use super::{Holds, Kept, Step, Workspaces};
 
 /// The directories of this machine that go with a workspace or a project alone, as they are now.
@@ -14,6 +16,8 @@ use super::{Holds, Kept, Step, Workspaces};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Claimed {
     places: Vec<(WorkspaceAddress, PathBuf, Holds)>,
+    /// The directory of each workspace, which may hold more than its worktrees.
+    directories: Vec<(WorkspaceAddress, PathBuf)>,
     projects: BTreeMap<ProjectName, PathBuf>,
     /// The projects whose workspaces are not known, each with why.
     not_known: BTreeMap<ProjectName, String>,
@@ -35,6 +39,10 @@ pub enum HeldBack {
         project: ProjectName,
         reason: String,
     },
+    #[error(
+        "the workspace `{workspace}` got a place in it only after komrade looked at what is there"
+    )]
+    CameSince { workspace: WorkspaceAddress },
     #[error("where `{}` really is, is not known", path.display())]
     NotResolved { path: PathBuf },
 }
@@ -43,11 +51,51 @@ impl Claimed {
     /// Every path that is compared, to be resolved.
     pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
         let places = self.places.iter().map(|(_, path, _)| path);
-        places.chain(self.projects.values())
+        let directories = self.directories.iter().map(|(_, path)| path);
+        places.chain(directories).chain(self.projects.values())
     }
 
-    /// Whether the directory at `path` may go, and with it `others`: what is nested in it, and the worktrees elsewhere
+    /// Where a worktree of a workspace is, or was, and the directory of each workspace, also of one that is archived:
+    /// for whoever looks at what a directory holds.
+    pub fn places(&self) -> BTreeMap<PathBuf, WorkspaceAddress> {
+        let worktrees = self.places.iter().map(|(of, path, _)| (of, path));
+        let directories = self.directories.iter().map(|(of, path)| (of, path));
+        // The worktree says more of a place than what is around it.
+        directories
+            .chain(worktrees)
+            .map(|(of, path)| (path.clone(), of.clone()))
+            .collect()
+    }
+
+    /// Whether no workspace got a place in the directory at `path` since `looked`, by which somebody looked for the folders
+    /// in it.
+    ///
+    /// # Errors
+    ///
+    /// [`HeldBack`] when one did, or when that is not known.
+    pub fn nothing_came(
+        &self,
+        path: &Path,
+        looked: &Self,
+        resolved: &BTreeMap<PathBuf, PathBuf>,
+    ) -> Result<(), HeldBack> {
+        let around = really_at(path, resolved)?;
+        let before = looked.places();
+        let mut since = self.places();
+        since.retain(|place, _| !before.contains_key(place));
+        for (place, workspace) in since {
+            if really_at(&place, resolved)?.starts_with(around) {
+                return Err(HeldBack::CameSince { workspace });
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the directory at `path` may go, and with it what was found `nested` in it, and the `worktrees` elsewhere
     /// that lose their clone.
+    ///
+    /// A workspace whose place is in `path` holds it back only when a repository was found there. A
+    /// [folder](Nested::is_folder) goes when somebody agrees to that. At any other place nothing is.
     ///
     /// `resolved` says where each of them, and each of [`paths`](Self::paths), really is.
     ///
@@ -57,16 +105,15 @@ impl Claimed {
     pub fn may_go(
         &self,
         path: &Path,
-        others: &BTreeSet<PathBuf>,
+        nested: &[Nested],
+        worktrees: &BTreeSet<PathBuf>,
         resolved: &BTreeMap<PathBuf, PathBuf>,
     ) -> Result<(), HeldBack> {
-        let real = |path: &Path| {
-            resolved
-                .get(path)
-                .ok_or_else(|| HeldBack::NotResolved { path: path.into() })
-        };
+        let real = |path: &Path| really_at(path, resolved);
         let path = real(path)?;
-        let others = others.iter().map(|other| real(other));
+        let repositories = nested.iter().filter(|it| !it.is_folder());
+        let others = repositories.map(|it| &it.path).chain(worktrees);
+        let others = others.map(|other| real(other));
         let others: Vec<_> = others.collect::<Result<_, _>>()?;
         for (workspace, place, holds) in &self.places {
             let at = real(place)?;
@@ -76,7 +123,7 @@ impl Claimed {
                     workspace: workspace(),
                 });
             }
-            if at.starts_with(path) || others.iter().any(|other| holds.reaches(at, other)) {
+            if others.iter().any(|other| holds.reaches(at, other)) {
                 return Err(HeldBack::HoldsWorkspace {
                     workspace: workspace(),
                 });
@@ -103,6 +150,14 @@ impl Claimed {
     }
 }
 
+fn really_at<'a>(
+    path: &Path,
+    resolved: &'a BTreeMap<PathBuf, PathBuf>,
+) -> Result<&'a PathBuf, HeldBack> {
+    let real = resolved.get(path);
+    real.ok_or_else(|| HeldBack::NotResolved { path: path.into() })
+}
+
 impl Workspaces {
     /// What is a workspace's or a project's on this machine, the workspace that is being adopted among them.
     pub fn claimed(&self) -> Claimed {
@@ -124,8 +179,16 @@ impl Workspaces {
                 Some((name, project, project.stated.directory.as_ref()?))
             })
         };
+        let directories = here().flat_map(|(_, project, of_project)| {
+            let workspaces = project.loaded().into_iter().flat_map(BTreeMap::values);
+            workspaces
+                .map(Workspace::parts)
+                .filter(|parts| parts.machine == self.this_machine)
+                .map(|parts| (parts.address.clone(), parts.directory.below(of_project)))
+        });
         Claimed {
             places,
+            directories: directories.collect(),
             projects: here()
                 .map(|(name, _, directory)| (name.clone(), directory.clone()))
                 .collect(),

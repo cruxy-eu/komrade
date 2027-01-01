@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use komrade_hq_shell::by_path;
 use komrade_kernel::{BranchName, FolderName};
 
-use crate::places::{self, Places, ProjectPlace, WorkPlace};
+use crate::places::{self, FoldersAre, Places, ProjectPlace, WorkPlace};
 use crate::sessions::InSessions;
 use crate::state::{BaseChoice, Form};
 use crate::view::{MenuLine, MenuView, Symbol};
@@ -123,7 +123,7 @@ fn projects(form: &Form, places: &Places, is_found: impl Fn(&str) -> bool) -> Ve
     let mut lines = Vec::new();
     for project in projects {
         let repositories = words::repositories(&project.repositories);
-        let mut folders: Vec<_> = project.folders.iter().collect();
+        let mut folders = places.folders_of(&project.name);
         folders.sort_by(|one, other| {
             by_path(
                 one.iter().map(FolderName::as_str),
@@ -155,8 +155,8 @@ fn projects(form: &Form, places: &Places, is_found: impl Fn(&str) -> bool) -> Ve
 }
 
 /// The folder that `query` names and that is not there: one of the project that it starts with, as `platform/0.21`, or
-/// of the project that is chosen. None for what may still become a project or a factory. An error says why there can be
-/// no such folder.
+/// of the project that is chosen. None for what may still become a project or a factory. An error says why none is
+/// offered.
 fn new_folder(query: &str, form: &Form, places: &Places) -> Option<Result<WorkPlace, String>> {
     let is_of_a_path = |c: char| c.is_ascii_alphanumeric() || "_-./".contains(c);
     let words = query.split(|c| !is_of_a_path(c));
@@ -180,9 +180,14 @@ fn new_folder(query: &str, form: &Form, places: &Places) -> Option<Result<WorkPl
         project: project.name.clone(),
         folders,
     };
-    match places::folders(path) {
-        Ok(folders) if project.folders.contains(&folders) => None,
-        folders => Some(folders.map(place)),
+    let folders = match places::folders(path) {
+        Ok(folders) => folders,
+        Err(reason) => return Some(Err(reason)),
+    };
+    match &places.folders {
+        FoldersAre::NotSaid => Some(Err(words::FOLDERS_NOT_KNOWN.to_owned())),
+        FoldersAre::Said { .. } if places.folders_of(&project.name).contains(&&folders) => None,
+        FoldersAre::Said { .. } => Some(Ok(place(folders))),
     }
 }
 

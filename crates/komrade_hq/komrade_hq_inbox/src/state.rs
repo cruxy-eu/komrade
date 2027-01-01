@@ -295,6 +295,8 @@ pub enum InboxEvent {
     /// The question whether a workspace ends is open, and has the keys until it closes.
     QuestionOpened,
     QuestionClosed,
+    /// The workspace was gone before I answered, so its question closed by itself.
+    QuestionClosedByItself,
     /// I chose to end a workspace, and agreed to lose what `consent` names. What comes of it is taken in as
     /// [`InboxInput::WorkspaceEnded`].
     EndChosen {
@@ -431,6 +433,8 @@ pub struct InboxState {
     endings: Endings,
     /// The workspace that the selection goes to once the inbox has it.
     awaited: Option<WorkspaceAddress>,
+    /// The workspaces that the daemon said to have ended, while the inbox still has a row for them.
+    ended: BTreeSet<WorkspaceAddress>,
     /// The headings that I collapsed, for as long as the window is open. The selected tile may be under one.
     collapsed: BTreeSet<HeadingId>,
     /// The words of the search as I wrote them, while there is one.
@@ -480,6 +484,7 @@ impl InboxState {
             additions: Additions::default(),
             endings: Endings::default(),
             awaited: None,
+            ended: BTreeSet::new(),
             collapsed: BTreeSet::new(),
             now: Timestamp::default(),
             search: None,
@@ -565,7 +570,11 @@ impl InboxState {
                 }
                 None => events.push(InboxEvent::Say(is_not_listed(&workspace))),
             },
-            InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
+            InboxInput::WorkspaceMade { workspace } => {
+                // It may have the name of one that ended, whose row I never saw go.
+                self.ended.remove(&workspace);
+                self.awaited = Some(workspace);
+            }
             InboxInput::GitHubWanted => {
                 let why = why_github_is_not_asked(&self.inbox.sources, now);
                 events.extend(why.map(InboxEvent::Say));
@@ -581,6 +590,12 @@ impl InboxState {
                 events.extend(toast.map(InboxEvent::Say));
             }
             InboxInput::WorkspaceEnded { workspace, outcome } => {
+                match &outcome {
+                    EndOutcome::Ended { .. } => {
+                        self.ended.insert(workspace.clone());
+                    }
+                    EndOutcome::Holds { .. } | EndOutcome::Failed(_) => {}
+                }
                 events.extend(self.endings.answer(workspace, outcome));
             }
             InboxInput::Adoption { row, outcome } => {
@@ -594,7 +609,7 @@ impl InboxState {
         let added = self.additions.settle(&self.inbox, &self.settling, now);
         events.extend(added.into_iter().map(InboxEvent::Unsay));
         let ended = self.endings.settle(&self.inbox, &self.settling, now);
-        events.extend(ended.into_iter().map(InboxEvent::Unsay));
+        events.extend(ended);
         let settled = self.adoptions.settle(&self.inbox, &self.settling, now);
         events.extend(settled.unsay.into_iter().map(InboxEvent::Unsay));
         if let Some(adopted) = settled.select {
@@ -606,6 +621,7 @@ impl InboxState {
             self.go_there(&row, &mut events);
         }
         self.leave_a_heading_that_is_gone();
+        self.leave_what_ended();
         self.homes.follow(
             &self.inbox,
             &self.sessions,
@@ -663,6 +679,17 @@ impl InboxState {
             sessions: self.homes.at(&main.row, &main.sessions),
             ..main
         })
+    }
+
+    /// Lets the main area go on from a workspace that ended, once the inbox has no row for it: it does not come back.
+    fn leave_what_ended(&mut self) {
+        let main = self.awaited_main().and_then(|it| it.address.as_ref());
+        if main.is_some_and(|it| self.ended.contains(it)) {
+            self.left = None;
+        }
+        let mut ended = std::mem::take(&mut self.ended);
+        ended.retain(|it| self.row_of(it).is_some());
+        self.ended = ended;
     }
 
     /// What the main area is about, when that left the inbox by itself.
@@ -793,8 +820,12 @@ impl InboxState {
         &self.endings
     }
 
-    /// The row of the selected tile.
+    /// The row of the selected tile, for a command that acts on it. While the main area is still about one that left, the
+    /// selected one is not what I look at, and there is none.
     pub(crate) fn open_tile(&self) -> Option<&Row> {
+        if self.awaited_main().is_some() {
+            return None;
+        }
         let selected = self.selected()?;
         let mut items = self.apart.inbox.groups.iter().flat_map(|it| &it.rows);
         items.find_map(|item| {
@@ -1542,9 +1573,9 @@ impl InboxState {
             inbox.now = now;
             change(inbox);
         });
-        let is_settled = self.settling.is_settled(now);
+        let settling = &self.settling;
         self.left
-            .take_if(|it| is_settled && now - it.at > COMES_BACK_WITHIN);
+            .take_if(|it| settling.is_gone(it.at, now) && now - it.at > COMES_BACK_WITHIN);
         if let Some(row) = was.filter(|row| !self.has(row)) {
             // The one that took its place may be on its way too, and I was not on that one.
             self.left.get_or_insert(Left { row, at: now });

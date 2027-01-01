@@ -613,14 +613,17 @@ impl Workspaces {
             if matches!(error, MakeWorktreeError::GitAtWork { .. }) {
                 self.tried_last(&workspace.parts().address, LastTry::MetGit);
             }
+            let mut error = WorktreesNotMade {
+                error,
+                left,
+                directory,
+            };
+            if error.names_a_worktree() {
+                error.directory = None;
+            }
             let error = StartWorkspaceError::NotMade {
                 workspace: workspace.parts().address.clone(),
-                error: Box::new(WorktreesNotMade {
-                    error,
-                    left,
-                    // What is left is in it, and says where it is.
-                    directory: None,
-                }),
+                error: Box::new(error),
             };
             return vec![not_made(id, &workspace, error)];
         }

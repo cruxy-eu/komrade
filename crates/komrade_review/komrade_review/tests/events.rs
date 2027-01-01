@@ -890,3 +890,34 @@ fn a_question_to_a_forge_is_handed_on_as_it_was_said_and_nothing_follows_from_it
         "any other input lets go of them"
     );
 }
+
+#[test]
+fn a_change_that_comes_while_one_place_cannot_be_read_is_news_and_one_that_is_missing_has_not_left()
+{
+    use KnownSince::{BeforeTheStart, ThisRun};
+    use Looked::{Everywhere, NotEverywhere, WhereItCould};
+
+    let scene = Scene::new();
+    let current = SourceStatus::Current { at: scene.at(0) };
+    let (mut review, _) = started_from(&scene, &[], current);
+    let mut hears = |minutes, looked, branches: &[&str]| {
+        let stated = stated_having_looked(&scene, minutes, looked, branches);
+        news(review.handle(stated, scene.at(minutes)))
+    };
+    let appeared = |branch: &str, known| (branch.to_owned(), News::Appeared(known));
+
+    hears(1, NotEverywhere, &["old"]);
+    let over = hears(2, WhereItCould, &["old", "found"]);
+    let came = hears(3, WhereItCould, &["old", "found", "mine"]);
+    let missing = hears(4, WhereItCould, &["old", "mine"]);
+    // Its disk is back.
+    let back = hears(5, Everywhere, &["old", "mine", "on-the-disk"]);
+    let since = hears(6, Everywhere, &["old", "mine", "on-the-disk", "later"]);
+
+    assert_eq!(over, [appeared("found", BeforeTheStart)]);
+    assert_eq!(came, [appeared("mine", ThisRun)]);
+    assert_eq!(missing, []);
+    let left = ("found".to_owned(), News::Left);
+    assert_eq!(back, [appeared("on-the-disk", BeforeTheStart), left]);
+    assert_eq!(since, [appeared("later", ThisRun)]);
+}

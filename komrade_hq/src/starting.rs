@@ -46,15 +46,14 @@ enum Unasked {
 }
 
 impl Starting {
-    /// The projects, with the folders that they have. When only those are not known, there are none to choose from.
+    /// The projects, with the folders that they have. When only those are not known, the dialog keeps the ones it had.
     pub(crate) async fn places(&self) -> Result<Places, String> {
         let fleet = self.fleet.directory().await;
         let fleet = fleet.map_err(|error| no_projects(&error, &self.socket))?;
-        let tree = self.asking.tree().await.unwrap_or_else(|error| {
+        let tree = self.asking.tree().await.inspect_err(|error| {
             tracing::warn!("the folders of the projects are not known: {error}");
-            komrade_workspaces_client::Tree::default()
         });
-        Ok(Places::of(fleet, &tree))
+        Ok(Places::of(fleet, tree.ok().as_ref()))
     }
 
     pub(crate) async fn branches(

@@ -157,6 +157,8 @@ What is in its directory stays.
 - **A project with a workspace left stays**, and the refusal names each of them: I archive or remove them first.
   So does one whose workspaces are not known, and one in which a workspace is being started, adopted or renamed.
   A record that [cannot be read](#a-record-that-cannot-be-read) counts as a workspace.
+- **A project with a workspace left whose directory cannot be read stays too**, and nothing in it ends meanwhile.
+  The refusal says so, and both ways out: I bring the directory back with a clone in it, or I give the project another one that has a clone.
 - **An adopted clone does not hold it back.**
   When only clones are left, the project goes, and komrade forgets them as workspaces.
   Nothing on a disk is touched: neither the clone nor a worktree of it.
@@ -638,11 +640,21 @@ stateDiagram-v2
   A commit that only a tag holds is unpushed in a clone without a remote, and is said apart in one with a remote, which may have the tag: git does not know.
   I am asked about those too, in a nested clone as in a submodule.
   A repository that was added to git without a submodule is one.
+- **A folder of a workspace that is no git repository is named too**, when it lies in a worktree or a clone that goes, with the workspace it is of.
+  That is a worktree that lost its `.git`, and the directory of a workspace, also of an archived one, when it holds more than the worktrees.
+  Git says nothing of its files when the outer one ignores it, and nobody can say what is in them, so they go only when I agree to that path itself.
+  So it is for a workspace, for a worktree or a clone that is none, and for the worktree of a session.
+  A place that a workspace names and where nothing is any more stops nothing.
+  When the workspaces of a project that lies in or around the worktree were not known as komrade looked, the end is refused, with symbolic links followed.
+  An end that was cut off waits then while such a project is still being read, and goes on as it was asked for.
+  When the project cannot be read it gives up, and I am asked again: what I agreed to lose is what was there when I agreed.
+  A project that is declared after komrade looked refuses it too, until the first file goes, and so does a workspace that gets a place in the worktree of a session.
 - **A worktree somewhere else that would lose its clone is named too**, and goes without its clone only when I agree to that path itself.
   The clone may be nested in the worktree, or be the one of a submodule, checked out or not.
   The files of that worktree stay, and git cannot read them any more.
   When the worktrees of such a repository cannot be listed, the worktree stays, whatever I agree to.
 - **komrade looks for all of these again right before the first file goes**, also when the removal is forced, and one that I did not name keeps the worktree.
+  Only the folders that are no git repository are not looked for a second time.
 - **A workspace in a worktree of another one refuses the end**, whatever I agree to, until I end that one first.
   So does a workspace whose worktree would lose its clone.
   While a project on this machine is not loaded, komrade does not know which worktrees are its workspaces, so an end that finds any of these refuses until it is.

@@ -51,7 +51,7 @@ pub enum AttachError<E> {
     /// The feature does not know the subject.
     /// The server ends the stream with a close frame that says so.
     #[error("the feature does not know the subject")]
-    NotKnown,
+    UnknownSubject,
     /// The feature knows the subject, which has no bytes any more.
     /// The follower gets `end`, as it does when that happens while it is attached.
     #[error("the subject has no bytes any more")]

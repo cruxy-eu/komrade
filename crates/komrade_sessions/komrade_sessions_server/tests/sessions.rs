@@ -215,7 +215,7 @@ impl SessionsContext for Told {
         id: SessionId,
         view: TerminalView,
     ) -> Result<TestTerminal, AttachError<TerminalEnd>> {
-        let session = self.find(&id).ok_or(AttachError::NotKnown)?;
+        let session = self.find(&id).ok_or(AttachError::UnknownSubject)?;
         let ended = |end| Err(AttachError::Ended { end });
         match session.state {
             TerminalState::Live => {}

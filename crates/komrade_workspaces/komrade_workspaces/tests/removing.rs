@@ -9,11 +9,11 @@ use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndOccupantsError,
     EndWorkspaceError, FilesLeft, FindOutsideError, ForgetWorkspaceError, ForgottenClone,
     FoundCheckouts, FoundWorktree, HeadAt, HeldBack, HubProject, IfWorkIsLost, InConfiguredProject,
-    Input, KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output, OutsideWorktree,
-    Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
-    Removed, Request, RequestId, TreeKnown, TreeSearch, UnreadableWorkspace, WhatToRemove, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    Input, KeptWorkspaces, LeftInError, MergedAt, Nested, NestedNotKnown, Occupant, Output,
+    OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError,
+    RemoveWorktreeError, Removed, Request, RequestId, TreeKnown, TreeSearch, UnreadableWorkspace,
+    WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 use komrade_workspaces_conformance::a_workspace;
 
@@ -75,13 +75,18 @@ fn keeps(workspaces: Vec<Workspace>) -> KeptWorkspaces {
 }
 
 fn stated() -> Input {
+    stated_at("/git/kp")
+}
+
+/// The project `kp` with its directory at `directory`.
+fn stated_at(directory: &str) -> Input {
     Input::ProjectsStated {
         elsewhere: BTreeMap::new(),
         projects: vec![HubProject {
             codes: BTreeMap::new(),
             name: kp(),
             aliases: BTreeSet::new(),
-            directory: Some("/git/kp".into()),
+            directory: Some(directory.into()),
             repositories: BTreeSet::new(),
             default_repositories: BTreeSet::new(),
         }],
@@ -230,6 +235,7 @@ fn a_discovered_worktree_goes_once_nothing_would_be_lost_and_nothing_runs_there(
             id: ID,
             worktrees: vec!["/git/kp/authz".into()],
             within: "/git/kp".into(),
+            places: BTreeMap::new(),
         }]
     );
     assert_eq!(
@@ -376,6 +382,7 @@ fn a_whole_clone_goes_only_with_everything_named_that_goes_with_it() {
             id: ID,
             path: "/git/kp/main".into(),
             within: "/git/kp".into(),
+            places: BTreeMap::new(),
         }]
     );
     assert_eq!(
@@ -824,6 +831,58 @@ fn nothing_is_removed_while_the_workspaces_of_another_project_are_not_known() {
 }
 
 #[test]
+fn a_project_that_is_declared_after_the_look_stops_a_removal_until_the_first_file_goes() {
+    let declares = |hub: &mut Workspaces| {
+        hears(hub, two_projects());
+        let loaded = Ok(KeptWorkspaces::default());
+        let project = docs();
+        hears(hub, Input::Loaded { project, loaded });
+    };
+    let shell = || Occupant {
+        id: "shell".into(),
+        name: "zsh".into(),
+    };
+    let asked = || {
+        let mut hub = hub(KeptWorkspaces::default());
+        let ask = remove_ending("/git/kp/authz", WhatToRemove::Worktree, &[], &["shell"]);
+        hears(&mut hub, ask);
+        hub
+    };
+    let read = |hub: &mut Workspaces| {
+        let work = vec![Ok(work_at("/git/kp/authz", 0))];
+        looks(hub, Input::WorkRead { id: ID, work })
+    };
+    let is_refused = |outputs: &[Output]| {
+        let error = refused(outputs).to_string();
+        assert!(error.contains("the project `docs`"), "{error}");
+    };
+
+    let mut while_it_is_read = asked();
+    declares(&mut while_it_is_read);
+    read(&mut while_it_is_read);
+    is_refused(&hears(&mut while_it_is_read, nobody()));
+
+    let mut while_a_session_ends = asked();
+    read(&mut while_a_session_ends);
+    let occupants = Ok([shell()].into());
+    hears(
+        &mut while_a_session_ends,
+        Input::OccupantsRead { id: ID, occupants },
+    );
+    declares(&mut while_a_session_ends);
+    let ended = Input::OccupantsEnded {
+        id: ID,
+        ended: Ok(()),
+    };
+    let outputs = hears(&mut while_a_session_ends, ended);
+    is_refused(&outputs);
+    let RemoveCheckoutError::NotRemoved { ended, .. } = refused(&outputs) else {
+        panic!("it says what ended: {outputs:?}");
+    };
+    assert_eq!(*ended, [shell()].into());
+}
+
+#[test]
 fn a_workspace_is_known_by_where_it_really_is() {
     let of_docs = || {
         let mut hub = hub(KeptWorkspaces::default());
@@ -865,15 +924,20 @@ fn a_workspace_is_known_by_where_it_really_is() {
         &[("/work", "/git/kp")],
     );
 
-    for refusal in [elsewhere, in_it] {
-        assert_eq!(
-            *refused(&refusal),
-            RemoveCheckoutError::HoldsWorkspace {
-                path: "/git/kp/main".into(),
-                workspace: at("docs/authz"),
-            }
-        );
-    }
+    assert_eq!(
+        *refused(&elsewhere),
+        RemoveCheckoutError::HoldsWorkspace {
+            path: "/git/kp/main".into(),
+            workspace: at("docs/authz"),
+        }
+    );
+    assert!(
+        matches!(
+            refused(&in_it),
+            RemoveCheckoutError::NotRemoved { reason, .. } if reason.contains("the project `docs`")
+        ),
+        "{in_it:?}"
+    );
     assert!(matches!(another.as_slice(), [Output::ReadOccupants { .. }]));
     assert_eq!(
         *refused(&itself),
@@ -1185,14 +1249,22 @@ fn the_clones_of_a_removed_project_are_forgotten_and_nothing_else_of_them_goes()
 
 /// Whether `path` may go by itself with `others`, where no symbolic link leads anywhere.
 fn may_go(hub: &Workspaces, path: &str, others: &[&str]) -> Result<(), HeldBack> {
+    let nested = |path: &&str| Nested {
+        path: path.into(),
+        work: Ok(WorkToLose::default()),
+    };
+    may_go_with(hub, path, &others.iter().map(nested).collect::<Vec<_>>())
+}
+
+fn may_go_with(hub: &Workspaces, path: &str, nested: &[Nested]) -> Result<(), HeldBack> {
     let claimed = hub.claimed();
-    let others = others.iter().map(PathBuf::from).collect();
-    let paths = claimed.paths().chain(&others).cloned();
+    let nested_at = nested.iter().map(|it| &it.path);
+    let paths = claimed.paths().chain(nested_at).cloned();
     let resolved = paths
         .chain([path.into()])
         .map(|path| (path.clone(), path))
         .collect();
-    claimed.may_go(Path::new(path), &others, &resolved)
+    claimed.may_go(Path::new(path), nested, &BTreeSet::new(), &resolved)
 }
 
 #[test]
@@ -1211,8 +1283,17 @@ fn a_worktree_goes_by_itself_unless_a_workspace_or_a_project_would_go_or_lose_it
         Err(HeldBack::HoldsWorkspace { workspace: authz() })
     );
     assert_eq!(
-        may_go(&hub, "/git", &[]),
+        may_go(&hub, "/git", &["/git/kp/authz"]),
         Err(HeldBack::HoldsWorkspace { workspace: authz() })
+    );
+    let folder = Nested {
+        path: "/git/kp/authz".into(),
+        work: Err(NestedNotKnown::IsFolder { workspace: authz() }),
+    };
+    assert_eq!(may_go_with(&hub, "/git/kp/authz/..", &[folder]), Ok(()));
+    assert_eq!(
+        may_go(&hub, "/git", &[]),
+        Err(HeldBack::HoldsProject { project: kp() })
     );
 }
 
@@ -1294,6 +1375,7 @@ fn a_worktree_in_no_project_goes_after_the_same_checks_within_its_configured_pro
             id: ID,
             worktrees: vec![path.into()],
             within: "/git/notes".into(),
+            places: BTreeMap::new(),
         }]
     );
     assert!(matches!(
@@ -1439,7 +1521,7 @@ fn what_is_in_no_project_is_not_known_until_a_search_of_it_did_not_fail() {
     let second = searched(&mut hub, Ok(vec![outside()]));
     let third = searched(&mut hub, failed());
 
-    assert_eq!(first, (TreeSearch::Done, TreeKnown::NotAll));
+    assert_eq!(first, (TreeSearch::Done, TreeKnown::WhatCouldBeRead));
     assert_eq!(second, (TreeSearch::Done, TreeKnown::All));
     assert_eq!(third, (TreeSearch::Done, TreeKnown::All), "as known");
 }
@@ -1470,4 +1552,77 @@ fn whoever_begins_to_look_has_everything_searched_and_the_tree_says_so_meanwhile
         TreeSearch::Done,
         "that one is for nobody"
     );
+}
+
+#[test]
+fn a_project_whose_directory_is_gone_says_so_and_both_ways_out_and_each_of_them_is_one() {
+    let searched = |directory: &str, checkouts| Input::Found {
+        directory: directory.into(),
+        checkouts,
+    };
+    let gone = || FoundCheckouts {
+        unreadable: BTreeMap::from([("/git/kp".into(), "it is not there".into())]),
+        ..FoundCheckouts::default()
+    };
+    let with_a_clone = |path: &str| FoundCheckouts {
+        worktrees: vec![found(path, WorktreeKind::Clone)],
+        ..FoundCheckouts::default()
+    };
+    let without_directory = |workspaces| {
+        let hub = hub_that_finds(keeps(workspaces), searched("/git/kp", gone()));
+        let left = hub.left_in(&kp());
+        (hub, left)
+    };
+    let looks_at_its_work = |hub: &mut Workspaces| {
+        let ends = Request::End {
+            workspace: at("kp/authz"),
+            how: End::Remove,
+            consent: Consent::default(),
+            caller: None,
+        };
+        let outputs = hears(
+            hub,
+            Input::Asked {
+                id: ID,
+                asked_by: AskedBy::Me,
+                request: ends,
+            },
+        );
+        matches!(outputs[..], [Output::ReadWork { .. }])
+    };
+
+    let (mut back, refused) = without_directory(vec![workspace("kp/authz")]);
+    let ends_without = looks_at_its_work(&mut back);
+    hears(&mut back, Input::SearchNow);
+    hears(&mut back, searched("/git/kp", with_a_clone("/git/kp/main")));
+    let (mut elsewhere, _) = without_directory(vec![workspace("kp/authz")]);
+    hears(&mut elsewhere, stated_at("/mnt/kp"));
+    hears(
+        &mut elsewhere,
+        searched("/mnt/kp", with_a_clone("/mnt/kp/main")),
+    );
+    let (_, with_none) = without_directory(vec![]);
+
+    let refused = refused.expect_err("one is left");
+    assert_eq!(
+        refused,
+        LeftInError::NotSearched {
+            project: kp(),
+            path: "/git/kp".into(),
+            reason: "it is not there".into(),
+        }
+    );
+    let said = refused.to_string();
+    for says in [
+        "`/git/kp` cannot be read: it is not there",
+        "Bring its directory back",
+        "`komrade project set kp --dir <path>`",
+        "searched again within five minutes",
+    ] {
+        assert!(said.contains(says), "{said}");
+    }
+    assert!(!ends_without);
+    assert!(looks_at_its_work(&mut back));
+    assert!(looks_at_its_work(&mut elsewhere));
+    assert_eq!(with_none, Ok(BTreeSet::new()));
 }

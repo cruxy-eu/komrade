@@ -102,6 +102,8 @@ struct Inner {
     typing_not_known: Option<String>,
     /// Why it is not known whether a session was renamed, when it is not.
     rename_not_known: Option<String>,
+    /// Whether the session of the next rename went by then.
+    goes_before_rename: bool,
     /// How often a shell is still starting when something is to be typed in it.
     not_ready: usize,
     /// The streams that were opened, by the number of each.
@@ -207,6 +209,11 @@ impl MockPtyBackend {
     /// Have nobody know whether something was typed in any session, because of `reason`.
     pub fn typing_is_not_known(&self, reason: &str) {
         self.inner.lock().unwrap().typing_not_known = Some(reason.to_owned());
+    }
+
+    /// Have the next session that is to be renamed go right before that.
+    pub fn next_rename_is_too_late(&self) {
+        self.inner.lock().unwrap().goes_before_rename = true;
     }
 
     /// Have the next session be renamed without anybody knowing it, because of `reason`.
@@ -603,9 +610,16 @@ impl Pty for MockPty {
             to: to.clone(),
         });
         let mut inner = self.inner.lock().unwrap();
-        if inner.alive.contains(to) || !inner.alive.remove(&self.name) {
+        if std::mem::take(&mut inner.goes_before_rename) {
+            inner.alive.remove(&self.name);
+        }
+        if !inner.alive.contains(&self.name) {
+            bail!(RenameError::NotThere);
+        }
+        if inner.alive.contains(to) {
             bail!(RenameError::Failed(to.clone()));
         }
+        inner.alive.remove(&self.name);
         inner.alive.insert(to.clone());
         for name in inner.dirs.values_mut() {
             if *name == self.name {

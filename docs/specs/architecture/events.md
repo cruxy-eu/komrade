@@ -132,7 +132,7 @@ So `ChangeAppeared`, a pull request that came, and `PullRequestMerged` say since
 |---|---|---|
 | The archive | Everything. | |
 | A forge | Its first delivery, when nothing that it delivered was kept. | Every other one. What came while no daemon ran is news. |
-| A source of checkouts | Everything that it states while it did not look everywhere, and in the first statement for which it did. | What it states after that. |
+| A source of checkouts | Everything that it states while its first search goes on, and in the first statement after that. | What it states after that. |
 
 Of a merge it is told by the pull request and by the moment, because a forge names the last merges of every branch that is checked out, however old they are:
 - It is of this run when it was merged after the daemon started, whenever its branch became known.
@@ -142,14 +142,16 @@ Of a merge it is told by the pull request and by the moment, because a forge nam
 - One that this run said already, of a branch that is checked out again after its merges were let go, counts as known before the start too, so it is news once.
 
 A source of checkouts states what it has so far, and the first rows of a daemon come before any project was searched.
-So a statement says whether its source looked everywhere, `Looked`, which the daemon takes from the [search of the tree](control-plane.md).
-A search that failed did not look everywhere, and neither did one while the records of a project could not be read.
+So a statement says how far its source looked, `Looked`, which the daemon takes from the [search of the tree](control-plane.md): not everywhere yet, everywhere, or where it could.
+It looked where it could when its first search is over and failed in one place, or when the records of a project cannot be read.
 A project that I declare while the daemon runs is a new place to look in, so what is found in it was there before too.
 When its search is over before the rows were read, the daemon states the rows twice, first as not looked everywhere.
 A worktree that I make by hand meanwhile counts as one that was there.
 
-When the disk of a project is away as the daemon starts, its source did not look everywhere until the disk is back and was searched.
-So its branches are from before the start, and until then no change has left, in any project.
+When the disk of a project is away as the daemon starts, its source looked where it could until the disk is back and was searched.
+A branch that comes meanwhile, in any other project, is of this run.
+The branches on that disk are from before the start when it is back, but not when another disk is still away then.
+Until then no change has left, in any project.
 When it goes away after it was searched, a workspace on it keeps the branch of its record.
 A worktree on it that is no workspace has no row from the next time that everything is read, while its source still says that it looked everywhere.
 So a branch of one that has nothing else, no pull request and no other checkout, has left, and appears as of this run once the disk is back.

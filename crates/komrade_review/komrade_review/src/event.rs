@@ -23,8 +23,8 @@ pub enum ChangeHead {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KnownSince {
     /// It is no news: the archive kept it, or whoever said it is only now saying for the first time what there is.
-    /// That is a source of checkouts while it did not [look everywhere](crate::Looked), also in a place that is new to
-    /// it, and the first delivery of a forge of which nothing was kept.
+    /// That is a source of checkouts while it still [looks](crate::Looked), also in a place that is new to it, and the
+    /// first delivery of a forge of which nothing was kept.
     BeforeTheStart,
     /// It came while this run knew what there was before, or while no daemon ran and the archive knew it.
     ///

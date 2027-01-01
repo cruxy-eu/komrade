@@ -234,6 +234,10 @@ pub(crate) fn has_words(
     sessions: &Sessions,
     words: &[String],
 ) -> bool {
+    // Every message comes by here, and mostly there is no search.
+    if words.is_empty() {
+        return true;
+    }
     let mut read = vec![row.title.to_lowercase()];
     read.extend(row.full_title.as_deref().map(str::to_lowercase));
     read.extend(group.title.as_deref().map(str::to_lowercase));
