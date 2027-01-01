@@ -1028,7 +1028,7 @@ impl SessionsContext for Opening {
         view: TerminalView,
     ) -> Result<Echo, AttachError<TerminalEnd>> {
         if self.seen.sessions.iter().all(|session| session.id != id) {
-            return Err(AttachError::NotKnown);
+            return Err(AttachError::UnknownSubject);
         }
         if !self.session.runs.load(Ordering::SeqCst) {
             let end = TerminalEnd::SessionEnded;

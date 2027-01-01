@@ -39,7 +39,7 @@ pub trait ByteSubjectServer: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// [`AttachError::NotKnown`] when the feature knows no such subject,
+    /// [`AttachError::UnknownSubject`] when the feature knows no such subject,
     /// [`AttachError::Ended`] when the subject has no bytes any more,
     /// and [`AttachError::Unavailable`] when the attach failed.
     fn attach(

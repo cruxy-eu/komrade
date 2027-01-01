@@ -1,0 +1,23 @@
+[package]
+name = "komrade_hq_code"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The colours of code, for every view of komrade HQ that draws some"
+
+# The window is macOS first: on another system this crate holds nothing, and builds none of gpui.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui.workspace = true
+# Code is read with tree-sitter, and each language is a grammar that the app is built with: JSON comes with
+# `tree-sitter`, and code in a language that is not listed here is drawn in one colour.
+gpui-component = { workspace = true, features = [
+    "tree-sitter-bash",
+    "tree-sitter-java",
+    "tree-sitter-markdown",
+    "tree-sitter-rust",
+    "tree-sitter-toml",
+    "tree-sitter-yaml",
+] }
+komrade_hq_theme.workspace = true
