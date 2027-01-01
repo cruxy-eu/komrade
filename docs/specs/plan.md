@@ -863,6 +863,8 @@ Delivers:
 5. The command that a session wants to run, on its row and in the Briefing: built.
    `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
 6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
+   Built: a question can have [its code](domains/questions.md#the-code-it-is-about), and the archive keeps it.
+   Not yet: that `komrade ask` takes it, that it travels to a client, and that HQ shows it.
 
 Later:
 
@@ -939,9 +941,15 @@ Depends on: C1.
 
 Delivers:
 
-- `Following`, which decides what is printed of a journal that is followed, in `komrade_journal_client`, as a sans-IO module, so that HQ does not have it a second time.
+- `Following`, which decides what is printed of a journal that is followed, in `komrade_journal_client`, as a sans-IO module, for whoever cannot take back what it showed.
   Built: it moved there from the CLI.
-- `komrade_hq_journal`: the tail, the filter, the budget of each forge.
+  HQ does not need it, because each stream begins with the whole tail.
+- `komrade_hq_journal`, in four parts:
+  1. The place, with the [facts of the tail](domains/journal.md#what-is-built-of-it) as a list, live, and an entry that opens.
+     Built.
+  2. The filter.
+  3. The budget of each forge, which the live state of the journal says then.
+  4. The conversation: which message an entry replies to is kept, and drawn as a thread.
 
 Depends on: C1.
 
@@ -952,6 +960,9 @@ Depends on: C1.
 Delivers:
 
 - `komrade_orchestration` and `komrade_orchestration_conformance`: [missions, tasks, dispatches and gates](domains/orchestration.md), with the brief of a worker and the project of each task.
+
+*Built*, in `komrade_orchestration`: a mission with its tasks and their dependencies, who coordinates it and handing it over, giving a task up and opening it again, and handing a task to a worker and stopping that.
+Still to come: what a worker reports, so that a task is done or in review, failed attempts and the breaker, gates, the store with `komrade_orchestration_conformance`, the requests and events, the worker's brief as text, and the board.
 
 Depends on: B3.
 

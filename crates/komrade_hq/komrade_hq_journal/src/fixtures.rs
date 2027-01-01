@@ -1,0 +1,228 @@
+//! A journal to show without a daemon. Every name in it is made up. Its workspaces are those of the fixtures of the inbox.
+
+use std::num::NonZeroU64;
+
+use chrono::TimeDelta;
+use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
+use komrade_hq_shell::Timestamp;
+use komrade_journal_api::{
+    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Keeping, Kind,
+    MessageKind, Points, PullRequestBecame, Subject, Tail, Verdict, WaitsFor,
+};
+use komrade_kernel::{BranchName, CommitId, ItemNumber};
+
+use crate::state::JournalMessage;
+
+const FAIL_FETCH: &str = "platform/0.19/fail-fetch";
+const SPIKE: &str = "platform/0.19/spike";
+const BACKUP: &str = "platform/backup-resume";
+const HOUR: i64 = 60;
+const DAY: i64 = 24 * HOUR;
+
+/// The number of the first entry, which is not the first of its journal.
+const FIRST: u64 = 4761;
+
+/// The live state of the journal at `now`, with komrade's own traffic between the facts.
+pub fn journal_at(now: Timestamp) -> JournalMessage {
+    StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(1),
+        revision: Revision::INITIAL,
+        state: tail_at(now),
+    })
+}
+
+pub fn tail_at(now: Timestamp) -> Tail {
+    let mut entries = entries_at(now);
+    entries.reverse();
+    Tail {
+        journal: "7f3a9c".parse().expect("the ID of a journal"),
+        started: NonZeroU64::MIN,
+        keeping: Keeping::Kept,
+        most: 2000,
+        entries: entries.into(),
+    }
+}
+
+/// What happened until `now`, the newest first.
+pub fn entries_at(now: Timestamp) -> Vec<Entry> {
+    let happened = happened(now);
+    let numbers = FIRST..;
+    let entries = happened.into_iter().zip(numbers);
+    let mut entries: Vec<Entry> = entries
+        .map(|((minutes_ago, actor, subject, kind), number)| Entry {
+            number: NonZeroU64::new(number).expect("a number"),
+            at: now - TimeDelta::minutes(minutes_ago),
+            actor,
+            subject,
+            kind,
+        })
+        .collect();
+    entries.reverse();
+    entries
+}
+
+type Happened = (i64, Option<Actor>, Option<Subject>, Kind);
+
+fn happened(now: Timestamp) -> Vec<Happened> {
+    let ago = |minutes: i64| now - TimeDelta::minutes(minutes);
+    let became = |minutes: i64, workspace: &str, to: AgentStatus| {
+        let kind = Kind::SessionStatusChanged {
+            from: AgentStatus::Working,
+            to,
+            became_at: ago(minutes),
+        };
+        (minutes, claude(workspace), session(workspace), kind)
+    };
+    let mailed = |minutes: i64, from: Option<Actor>, to: &str, number: u64| {
+        let kind = Kind::MessageSent {
+            to: to.parse().expect("an address"),
+            of: MessageKind::Note,
+        };
+        (minutes, from, message(number), kind)
+    };
+    let handed = |minutes: i64, to: &str, number: u64| {
+        let to = to.parse().expect("an address");
+        let kind = Kind::MessageHandedOver { to };
+        (minutes, Some(Actor::Daemon), message(number), kind)
+    };
+    let asked = |minutes: i64, question: ForgeQuestion, remaining: u32| {
+        let points = Points {
+            cost: 1,
+            remaining,
+            limit: 5000,
+            resets_at: ago(minutes - HOUR),
+        };
+        let kind = Kind::ForgeAsked {
+            question,
+            because: AskedBecause::ToldToAsk,
+            took_ms: 412,
+            outcome: AskOutcome::Answered {
+                points: Some(points),
+            },
+        };
+        let host = "github.com".parse().expect("a host");
+        (
+            minutes,
+            Some(Actor::Daemon),
+            Some(Subject::Forge { host }),
+            kind,
+        )
+    };
+    let of_412 = |became: PullRequestBecame| Kind::PullRequestChanged {
+        pull_request: ItemNumber::new(412).expect("a number"),
+        became,
+    };
+    let me = || Some(Actor::Me);
+    let blocked = AgentStatus::Blocked {
+        on: Some(WaitsFor::Permission),
+    };
+    let asks = AgentStatus::Blocked {
+        on: Some(WaitsFor::Question),
+    };
+    vec![
+        (
+            DAY + 5 * HOUR,
+            me(),
+            workspace(SPIKE),
+            Kind::WorkspacePlaced,
+        ),
+        (DAY + 5 * HOUR, me(), session(SPIKE), Kind::SessionStarted),
+        became(DAY + 2 * HOUR, SPIKE, AgentStatus::Failed),
+        (
+            300,
+            Some(Actor::Daemon),
+            None,
+            Kind::DaemonStarted {
+                last_entry_at: Some(ago(DAY + 2 * HOUR)),
+            },
+        ),
+        asked(299, ForgeQuestion::PullRequests, 4998),
+        (290, me(), workspace(FAIL_FETCH), Kind::WorkspacePlaced),
+        (290, me(), session(FAIL_FETCH), Kind::SessionStarted),
+        (240, None, change("feat/fail-fetch"), Kind::ChangeAppeared),
+        (
+            200,
+            None,
+            change("feat/fail-fetch"),
+            of_412(PullRequestBecame::Came),
+        ),
+        became(170, FAIL_FETCH, blocked),
+        mailed(95, claude(FAIL_FETCH), "claude@platform/backup-resume", 813),
+        handed(95, "claude@platform/backup-resume", 813),
+        mailed(88, claude(BACKUP), "claude@platform/0.19/fail-fetch", 814),
+        handed(88, "claude@platform/0.19/fail-fetch", 814),
+        (
+            60,
+            None,
+            change("feat/fail-fetch"),
+            Kind::ChangeMoved {
+                head: Head::Pushed,
+                from: commit("91bc0de"),
+                to: commit("4f2a91c"),
+            },
+        ),
+        asked(59, ForgeQuestion::Merges { branches: 24 }, 4981),
+        (
+            41,
+            None,
+            change("feat/fail-fetch"),
+            of_412(PullRequestBecame::ChecksEnded {
+                passed: 12,
+                failed: 2,
+                running: 0,
+            }),
+        ),
+        (
+            30,
+            me(),
+            change("feat/fail-fetch"),
+            Kind::VerdictGiven {
+                review: 1,
+                verdict: Verdict::RequestChanges,
+            },
+        ),
+        mailed(29, me(), "claude@platform/0.19/fail-fetch", 815),
+        became(12, BACKUP, asks),
+        became(3, FAIL_FETCH, AgentStatus::Done),
+        asked(2, ForgeQuestion::PullRequests, 4944),
+    ]
+}
+
+fn claude(workspace: &str) -> Option<Actor> {
+    let address = format!("claude@{workspace}");
+    let address = address.parse().expect("the address of a session");
+    Some(Actor::Session { address })
+}
+
+fn session(workspace: &str) -> Option<Subject> {
+    let address = format!("claude@{workspace}");
+    Some(Subject::Session {
+        id: "a1b2c3d4".into(),
+        address: Some(address.parse().expect("the address of a session")),
+    })
+}
+
+fn workspace(address: &str) -> Option<Subject> {
+    let address = address.parse().expect("the address of a workspace");
+    Some(Subject::Workspace { address })
+}
+
+fn change(branch: &str) -> Option<Subject> {
+    Some(Subject::Change {
+        repository: "github.com/acme/platform".parse().expect("a repository"),
+        branch: BranchName::new(branch).expect("a branch"),
+    })
+}
+
+fn message(number: u64) -> Option<Subject> {
+    let id = format!("msg-7f3a9c-{number}");
+    let safehouse = "sh-7f3a9c-813".parse().expect("a safehouse");
+    Some(Subject::Message {
+        id: id.parse().expect("a message"),
+        safehouse: Some(safehouse),
+    })
+}
+
+fn commit(beginning: &str) -> CommitId {
+    CommitId::new(&format!("{beginning:0<40}")).expect("a commit")
+}

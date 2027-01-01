@@ -159,6 +159,11 @@ pub(crate) const STEPS: &[Step] = &[
         // A review log has the finished reviews from here on, in the document it had, which a build from before cannot read.
         statements: &[],
     },
+    Step {
+        version: 20,
+        // A question may have the code that it is about, in the document it had, which a build from before cannot read.
+        statements: &[],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same

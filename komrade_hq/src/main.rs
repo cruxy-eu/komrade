@@ -113,6 +113,11 @@ mod mac {
         #[arg(long, value_name = "FILTER", requires = "screenshot", value_parser = mail_filter)]
         mail: Option<komrade_hq_mail::Filter>,
 
+        /// Open the journal before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "screenshot")]
+        journal: bool,
+
         /// With `--fixtures`, open the questions before the window is drawn, with `each-kind` of them, with `silence`: none is open, or with `faults`: the daemon does not keep all
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "SCENE", requires = "screenshot", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = questions)]
@@ -481,6 +486,9 @@ mod mac {
                     komrade_hq_shell::Screen::Questions,
                 ))
             });
+            let journal = args.journal.then_some(Command::Shell(ShellCommand::Show(
+                komrade_hq_shell::Screen::Journal,
+            )));
             let collapsed = args
                 .collapse
                 .map(|heading| Command::Inbox(InboxCommand::ToggleHeading { heading }));
@@ -494,6 +502,7 @@ mod mac {
                 .chain(session_menu)
                 .chain(mail)
                 .chain(questions)
+                .chain(journal)
                 .collect();
             let selected = args.select.into_iter().flat_map(|(from, to)| {
                 [

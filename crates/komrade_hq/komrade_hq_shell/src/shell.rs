@@ -37,6 +37,8 @@ pub enum Screen {
     Questions,
     /// One of those questions, which fills the window, and then the next one.
     Briefing,
+    /// The place that says what happened.
+    Journal,
 }
 
 impl Screen {
@@ -48,7 +50,7 @@ impl Screen {
     /// Whether the list at the left is drawn next to it, when it is not hidden.
     pub fn has_the_list(self) -> bool {
         match self {
-            Self::Workspace | Self::WalkieTalkie => true,
+            Self::Workspace | Self::WalkieTalkie | Self::Journal => true,
             Self::Questions | Self::Briefing => false,
         }
     }
@@ -69,6 +71,8 @@ pub enum Stream {
     Mail,
     /// What agents ask me.
     Questions,
+    /// What happened. It is followed only while its place is in front.
+    Journal,
     /// A change that the window looks at: one that the open workspace names. A workspace of several repositories names
     /// several. Each is followed for as long as the window looks at it.
     Change(ChangeRef),
@@ -357,6 +361,17 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     )
     .with_symbol(Symbol::Hotline)
     .with_keys("G B", &["g b"]),
+    Named::new(
+        "Journal",
+        Group::GoTo,
+        Kind::Often,
+        ShellCommand::Show(Screen::Journal),
+        |shell: &Shell| match shell.front {
+            Screen::Journal => false,
+            Screen::Workspace | Screen::WalkieTalkie | Screen::Questions | Screen::Briefing => true,
+        },
+    )
+    .with_symbol(Symbol::Journal),
     Named::new(
         "Refresh",
         Group::Workspace,
@@ -732,6 +747,8 @@ pub enum ShellEffect {
     /// Open a live stream, and try until it opens.
     /// Each try that fails comes back as [`ShellInput::Refused`], and each message as [`ShellInput::Heard`].
     Follow(Stream),
+    /// Follow the journal no more: nobody looks at it.
+    LetGoOfTheJournal,
     /// Ask whoever serves a stream to ask its own sources now.
     Refresh(Stream),
     /// Follow the stream of each of these changes, and of no other. One that is open already stays open.
@@ -832,6 +849,7 @@ pub struct Shell {
     layouts: Followed,
     mail: Followed,
     questions: Followed,
+    journal: Followed,
     looking: Vec<LookedAt>,
     /// The head that the streams are followed with.
     counting: UnreadCounts,
@@ -884,6 +902,7 @@ impl Shell {
             layouts: OPENING,
             mail: OPENING,
             questions: OPENING,
+            journal: OPENING,
             looking: Vec::new(),
             counting: UnreadCounts::default(),
             refresh_shown_until: None,
@@ -916,6 +935,7 @@ impl Shell {
         let front = self.front;
         let mut effects = self.take(input, now);
         if self.front != front {
+            effects.extend(self.follows_the_journal(front));
             self.says_what_is_in_front(by, &mut effects);
         } else if self.front.is_a_place() {
             for effect in &mut effects {
@@ -1298,7 +1318,8 @@ impl Shell {
                     | Stream::Fleet
                     | Stream::Layouts
                     | Stream::Mail
-                    | Stream::Questions => Vec::new(),
+                    | Stream::Questions
+                    | Stream::Journal => Vec::new(),
                 }
             }
             ShellInput::Refused { stream, refusal } => {
@@ -1359,6 +1380,15 @@ impl Shell {
                 self.questions.ended(now);
                 vec![ShellEffect::Follow(Stream::Questions)]
             }
+            ShellInput::Ended(Stream::Journal) => match self.front {
+                Screen::Journal => {
+                    self.journal.ended(now);
+                    vec![ShellEffect::Follow(Stream::Journal)]
+                }
+                Screen::Workspace | Screen::WalkieTalkie | Screen::Questions | Screen::Briefing => {
+                    Vec::new()
+                }
+            },
             ShellInput::Ended(Stream::Change(change)) => {
                 // A stream that ended while the window looks at its change is opened again.
                 // One that ended because the window looks elsewhere is the one of another change.
@@ -1497,6 +1527,21 @@ impl Shell {
         let is_taken = before == Area::List && self.area() == Area::Main;
         let taken = is_taken.then_some(ShellEffect::Tell(TabsEvent::KeysTaken));
         taken.into_iter().collect()
+    }
+
+    /// Opens the stream of the journal as its place comes to the front, where `before` was, and lets go of it as that leaves.
+    fn follows_the_journal(&mut self, before: Screen) -> Option<ShellEffect> {
+        let effect = match (self.front, before) {
+            (Screen::Journal, _) => ShellEffect::Follow(Stream::Journal),
+            (_, Screen::Journal) => ShellEffect::LetGoOfTheJournal,
+            (
+                Screen::Workspace | Screen::WalkieTalkie | Screen::Questions | Screen::Briefing,
+                Screen::Workspace | Screen::WalkieTalkie | Screen::Questions | Screen::Briefing,
+            ) => return None,
+        };
+        // Nothing of it is held while nobody looks, so it is as old as nothing.
+        self.journal = OPENING;
+        Some(effect)
     }
 
     /// Says which screen is in front, and which tabs are in sight with it, before anything else that `effects` say.
@@ -1744,6 +1789,7 @@ impl Shell {
             Stream::Layouts,
             Stream::Mail,
             Stream::Questions,
+            Stream::Journal,
         ];
         let is_too_large = |it: &Stream| self.connection(it) == Connection::TooLarge;
         streams.into_iter().filter(is_too_large)
@@ -1989,6 +2035,7 @@ impl Shell {
             Stream::Layouts => Some(&self.layouts),
             Stream::Mail => Some(&self.mail),
             Stream::Questions => Some(&self.questions),
+            Stream::Journal => Some(&self.journal),
             Stream::Change(change) => {
                 let mut looking = self.looking.iter();
                 looking.find(|it| it.change == *change).map(|it| &it.stream)
@@ -2004,6 +2051,7 @@ impl Shell {
             Stream::Layouts => Some(&mut self.layouts),
             Stream::Mail => Some(&mut self.mail),
             Stream::Questions => Some(&mut self.questions),
+            Stream::Journal => Some(&mut self.journal),
             Stream::Change(change) => self.looked_at_mut(change).map(|it| &mut it.stream),
         }
     }

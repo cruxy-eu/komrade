@@ -1388,6 +1388,7 @@ fn no_key_is_bound_twice_and_no_two_commands_have_one_name() {
         .map(|it| it.0)
         .chain(of_the_terminal)
         .chain(of_the_mail)
+        .chain(komrade_hq_journal::COMMANDS.iter().map(|it| it.name))
         .chain(komrade_hq_questions::COMMANDS.iter().map(|it| it.name))
         .chain(komrade_hq_change::STAMPS.iter().map(|it| it.name))
         .collect();
@@ -1461,13 +1462,14 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
 
     let commands = under(&hq, "Commands");
     assert_eq!(
-        commands[..14],
+        commands[..15],
         [
             "Filter: Inbox",
             "New workspace",
             "Walkie Talkie",
             "Hotline",
             "Briefing",
+            "Journal",
             "Refresh",
             "New session",
             "Go to a file",
@@ -1650,7 +1652,9 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     let of_the_overview = komrade_hq_change::overview::COMMANDS
         .iter()
         .map(|it| it.keys);
+    let of_the_journal = komrade_hq_journal::COMMANDS.iter().map(|it| it.keys);
     let with_a_key = with_a_key
+        .chain(of_the_journal)
         .chain(of_the_stamps)
         .chain(of_the_history)
         .chain(of_the_overview);
@@ -4549,4 +4553,64 @@ fn what_i_type_is_looked_for_among_every_file_at_once_and_escape_lets_go_of_them
     let worktrees = Vec::new();
     let follows_none = Effect::FollowFiles { worktrees };
     assert_eq!(command(&mut hq, "escape"), [follows_none]);
+}
+
+fn at_the_journal() -> Hq {
+    let mut hq = over_the_fixtures();
+    let shows = ShellCommand::Show(Screen::Journal);
+    let input = Input::Command(Command::Shell(shows));
+    does(&mut hq, input, &mut fixtures::MadeUp::default());
+    hq
+}
+
+#[test]
+fn the_journal_is_followed_only_while_its_place_is_in_front() {
+    let mut hq = over_the_fixtures();
+    let mut runs = |command| hq.handle(Input::Command(Command::Shell(command)), morning());
+    let shows = ShellCommand::Show;
+    assert!(runs(shows(Screen::Journal)).contains(&Effect::FollowJournal));
+    assert!(runs(shows(Screen::WalkieTalkie)).contains(&Effect::LetGoOfTheJournal));
+    assert!(runs(ShellCommand::LeavePlace).contains(&Effect::FollowJournal));
+    assert!(runs(ShellCommand::LeavePlace).contains(&Effect::LetGoOfTheJournal));
+
+    let ended = hq.handle(Input::JournalEnded, morning());
+    assert_eq!(ended, [], "nobody looks at it");
+    let mut hq = at_the_journal();
+    assert_eq!(hq.view().journal_connection, Connection::Live);
+    let ended = hq.handle(Input::JournalEnded, morning());
+    assert_eq!(ended, [Effect::FollowJournal]);
+    assert_eq!(hq.view().journal_connection, Connection::Connecting);
+    assert!(hq.view().journal.entries.is_some(), "what it said stays");
+}
+
+#[test]
+fn escape_closes_the_entry_then_leaves_it_and_then_the_journal() {
+    let mut hq = at_the_journal();
+    assert_eq!(hq.view().keys_in, Area::Main);
+    press(&mut hq, "j");
+    press(&mut hq, "enter");
+    assert!(hq.view().journal.open.is_some());
+    press(&mut hq, "escape");
+    assert!(hq.view().journal.open.is_none());
+    assert!(hq.view().journal.selected.is_some());
+    press(&mut hq, "escape");
+    assert!(hq.view().journal.selected.is_none());
+    assert_eq!(hq.view().front, Screen::Journal);
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().front, Screen::Workspace);
+    assert_eq!(hq.view().journal.entries, None);
+}
+
+#[test]
+fn an_entry_of_the_journal_leads_to_its_workspace() {
+    let mut hq = at_the_journal();
+    press(&mut hq, "j");
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    let Pressed::Runs(goes) = hq.key("w", morning()) else {
+        panic!("it goes to the workspace");
+    };
+    hq.handle(Input::Command(goes), morning());
+    assert_eq!(hq.view().front, Screen::Workspace);
+    let open = hq.view().tabs.open.map(|it| it.name.clone());
+    assert_eq!(open.as_deref(), Some("fail-fetch"));
 }

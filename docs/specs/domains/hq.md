@@ -666,10 +666,11 @@ A place is a screen of its own that is about no workspace.
 - **`esc` leaves a place** for what I came from, which may be another place, and the keys that go to a session or to Changes leave every one.
   The tabs are as I left them, with the keys where they were.
 - **The keys of the tabs do nothing in a place**, because the tabs are not in sight.
-- **The Hotline and the Walkie Talkie are built**, and the others come with what they show.
+- **The Hotline, the Walkie Talkie and the Journal are built**, and the others come with what they show.
+  Of the Journal the [list of the facts](journal.md#what-is-built-of-it) is built, and no filter yet.
 - **The main screen draws none of them**, and the list has no rows for them.
   The Hotline and the Briefing are [reached](#reaching-them) by one word above it.
-  *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, as the Walkie Talkie.
+  *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, as the Walkie Talkie and the Journal.
 - *Assumed*: **a place follows the [switch of factories](#the-switch-of-factories)** where it is about a factory: the Komrades, the board and the safehouses.
 - **What needs me is no place**: it is [`Inbox`](#the-inbox-is-a-filter), the workspaces to look at.
   What waits for an answer is one: the Hotline.
@@ -2156,7 +2157,7 @@ Where the files of the selected row would be, the window says why there are none
 | Names a change whose diff is [too large](../architecture/control-plane.md#the-live-state-of-a-change) | That it is too large to show, and that a new commit is read again. What else is known of the change stays. |
 | Names a change whose commits cannot be fetched | Why: its forge cannot be reached or does not let git read the repository, or it wants a login that git does not have, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
 
-- **The other features have streams of their own**, followed while what they are about is in sight: a safehouse, the board of a factory, the journal from a number.
+- **The other features have streams of their own**, followed while what they are about is in sight: a safehouse, the board of a factory, the journal.
   The [terminal](#terminal-panes) of a session is followed for as long as its tab is there, once that was in sight.
 
 - **The app never shows an empty inbox for a broken connection.**
@@ -2179,7 +2180,7 @@ The app holds it as features, each a crate of its own that has its state and the
 | **The Hotline and the Briefing** | `komrade_hq_questions` | What agents ask me and what I decided, their order, and the one I am at. Both screens are views of it. |
 | **The board** | `komrade_hq_board` | The board of one factory, its gates, and who works it. Also the tasks of a workspace. |
 | **The Komrades** | `komrade_hq_komrades` | Each Komrade and what it is doing. |
-| **The journal** | `komrade_hq_journal` | The entries from a number, the tail, and the filter. |
+| **The journal** | `komrade_hq_journal` | The tail, the entry that is open, what came while I read, and the filter. |
 | **The fleet** | `komrade_hq_fleet` | Each machine, and what it last said. |
 
 What belongs to no feature is the shell, `komrade_hq_shell`: which place or workspace is in front, where the keys are, and the state of the connection of each stream.

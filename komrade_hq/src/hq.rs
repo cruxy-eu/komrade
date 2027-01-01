@@ -23,6 +23,9 @@ use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
     InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
 };
+use komrade_hq_journal::{
+    JournalCommand, JournalEvent, JournalInput, JournalMessage, JournalState, JournalView, Sight,
+};
 use komrade_hq_mail::replies::{Came, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_mail::{
     MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView, QuestionId,
@@ -112,6 +115,12 @@ pub enum Input {
     QuestionsRefused(Refusal),
     /// The stream of what agents ask me ended after it was open.
     QuestionsEnded,
+    /// The stream of the journal brought a message.
+    Journal(JournalMessage),
+    /// The stream of the journal did not open. The tasks try again, and say so each time.
+    JournalRefused(Refusal),
+    /// The stream of the journal ended after it was open.
+    JournalEnded,
     /// What came of a reply that I sent.
     Replies(RepliesInput),
     /// The stream of how the tabs of the workspaces are laid out brought a message.
@@ -240,6 +249,8 @@ pub enum Command {
     Mail(MailCommand),
     /// Something I did with what agents ask me.
     Questions(QuestionsCommand),
+    /// Something I did in the journal.
+    Journal(JournalCommand),
     /// Something I did in the dialog that starts work.
     Start(StartCommand),
     /// Something I did with the switch of factories.
@@ -260,7 +271,11 @@ impl Command {
             Self::Questions(command) => command.is_typing(),
             Self::Start(command) => command.is_typing(),
             Self::Palette(command) => command.is_typing(),
-            Self::Shell(_) | Self::Terminal(_) | Self::Factories(_) | Self::History(_) => false,
+            Self::Shell(_)
+            | Self::Journal(_)
+            | Self::Terminal(_)
+            | Self::Factories(_)
+            | Self::History(_) => false,
         }
     }
 
@@ -270,6 +285,7 @@ impl Command {
             Self::Shell(command) => command.sent_by(),
             Self::Change(command) => command.sent_by(),
             Self::Mail(command) => command.sent_by(),
+            Self::Journal(command) => command.sent_by(),
             Self::Inbox(_)
             | Self::Terminal(_)
             | Self::Questions(_)
@@ -353,6 +369,11 @@ pub enum Effect {
     /// Open the stream of what agents ask me, in the place of the one that is followed, and try until it opens. Each try that
     /// fails comes back as [`Input::QuestionsRefused`], and each message as [`Input::QuestionsSaid`].
     FollowQuestions,
+    /// Open the stream of the journal, in the place of the one that is followed, and try until it opens. Each try that
+    /// fails comes back as [`Input::JournalRefused`], and each message as [`Input::Journal`].
+    FollowJournal,
+    /// Let go of that stream.
+    LetGoOfTheJournal,
     /// Read this of the decision log. What comes of it comes back as [`QuestionsInput::LogRead`], always.
     ReadLog(ReadLog),
     /// Ask whether this question of an agent is over. What comes of it comes back as [`QuestionsInput::LookedUp`], always.
@@ -508,6 +529,7 @@ pub enum Event {
     Mail(MailEvent),
     Replies(RepliesEvent),
     Questions(QuestionsEvent),
+    Journal(JournalEvent),
     /// This screen came to the front, and the place of the questions is there now.
     Screen {
         front: Screen,
@@ -531,6 +553,7 @@ pub enum Routed {
     Mail(MailInput),
     Replies(RepliesInput),
     Questions(QuestionsInput),
+    Journal(JournalInput),
     /// What became of what I did, for the history.
     History(StepNews),
     /// The steps about these changes go out of the history.
@@ -763,6 +786,9 @@ pub fn route(event: Event) -> Vec<Routed> {
             let text = text.as_str().to_owned();
             vec![Routed::Task(Effect::Copy { text })]
         }
+        Event::Journal(JournalEvent::WorkspaceAsked(workspace)) => {
+            vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
+        }
         Event::Questions(QuestionsEvent::Waits(waits)) => {
             vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]
         }
@@ -940,10 +966,17 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Mail(MailEvent::ListAsked { .. }) => Vec::new(),
         Event::Screen { front, questions } => {
             let shown = match front {
-                Screen::Workspace | Screen::Questions | Screen::Briefing => None,
+                Screen::Workspace | Screen::Questions | Screen::Briefing | Screen::Journal => None,
                 Screen::WalkieTalkie => Some(MailShown::Place),
             };
+            let journal = match front {
+                Screen::Journal => Sight::InFront,
+                Screen::Workspace | Screen::WalkieTalkie | Screen::Questions | Screen::Briefing => {
+                    Sight::Away
+                }
+            };
             vec![
+                Routed::Journal(JournalInput::InSight(journal)),
                 Routed::Mail(MailInput::InSight(shown)),
                 Routed::Questions(QuestionsInput::Shown(questions)),
             ]
@@ -1092,6 +1125,11 @@ pub struct View<'a> {
     /// How the stream of my mailbox stands, and when it was last known to be live.
     pub mail_connection: Connection,
     pub mail_as_of: Option<Timestamp>,
+    /// What happened, while the journal is in front.
+    pub journal: &'a JournalView,
+    /// How the stream of the journal stands, and when it was last known to be live.
+    pub journal_connection: Connection,
+    pub journal_as_of: Option<Timestamp>,
     /// The tabs of the main area.
     pub tabs: TabsView<'a>,
     /// The terminal of each session in sight.
@@ -1144,6 +1182,7 @@ pub struct Hq {
     /// What I have to send, which every feature that shows messages is handed.
     replies: Replies,
     pub(crate) questions: QuestionsState,
+    journal: JournalState,
     /// What `⌘Z` takes back.
     pub(crate) history: History<Operation>,
     terminal: TerminalState,
@@ -1188,6 +1227,7 @@ impl Hq {
             mail: MailState::new(),
             replies: Replies::default(),
             questions: QuestionsState::default(),
+            journal: JournalState::new(),
             told_stands: Stands::default(),
             history: History::default(),
             terminal: TerminalState::with_config(TerminalConfig {
@@ -1360,6 +1400,18 @@ impl Hq {
             Input::Command(Command::Questions(command)) => {
                 vec![Routed::Questions(QuestionsInput::Command(command))]
             }
+            Input::Command(Command::Journal(command)) => {
+                vec![Routed::Journal(JournalInput::Command(command))]
+            }
+            Input::Journal(message) => vec![
+                Routed::Shell(ShellInput::Heard(Stream::Journal)),
+                Routed::Journal(JournalInput::Said(message)),
+            ],
+            Input::JournalRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
+                stream: Stream::Journal,
+                refusal,
+            })],
+            Input::JournalEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Journal))],
             Input::QuestionsSaid(message) => vec![
                 Routed::Shell(ShellInput::Heard(Stream::Questions)),
                 Routed::Questions(QuestionsInput::Said(message)),
@@ -1633,6 +1685,7 @@ impl Hq {
         let of_the_terminal = of_the_terminal.filter(|_| !is_covered);
         let of_the_mail = self.mail.commands().into_iter();
         let of_the_questions = self.questions.commands().into_iter();
+        let of_the_journal = self.journal.commands().into_iter();
         let of_the_history = offered(undoing::COMMANDS, self).into_iter();
         let mut commands: Vec<Offer<Command>> = of_the_switch
             .map(|offer| offer.map(Command::Factories))
@@ -1641,6 +1694,7 @@ impl Hq {
             .chain(of_the_history.map(|offer| offer.map(Command::History)))
             .chain(of_the_questions.map(|offer| offer.map(Command::Questions)))
             .chain(of_the_mail.map(|offer| offer.map(Command::Mail)))
+            .chain(of_the_journal.map(|offer| offer.map(Command::Journal)))
             .chain(of_the_change.map(|offer| offer.map(Command::Change)))
             .chain(of_the_terminal.map(|offer| offer.map(Command::Terminal)))
             .collect();
@@ -1721,7 +1775,9 @@ impl Hq {
                                     {
                                         Shown::BehindAnotherPlace
                                     }
-                                    Screen::Workspace | Screen::WalkieTalkie => Shown::Away,
+                                    Screen::Workspace | Screen::WalkieTalkie | Screen::Journal => {
+                                        Shown::Away
+                                    }
                                 },
                             });
                             return None;
@@ -1731,6 +1787,8 @@ impl Hq {
                         ShellEffect::Follow(Stream::Fleet) => Effect::FollowFleet,
                         ShellEffect::Follow(Stream::Mail) => Effect::FollowMail,
                         ShellEffect::Follow(Stream::Questions) => Effect::FollowQuestions,
+                        ShellEffect::Follow(Stream::Journal) => Effect::FollowJournal,
+                        ShellEffect::LetGoOfTheJournal => Effect::LetGoOfTheJournal,
                         ShellEffect::Follow(Stream::Layouts) => Effect::FollowLayouts,
                         ShellEffect::Follow(Stream::Change(_)) => Effect::LookAt {
                             changes: self.shell.looking().cloned().collect(),
@@ -1818,6 +1876,10 @@ impl Hq {
             Routed::Questions(input) => {
                 let events = self.questions.handle(input, now);
                 events.into_iter().map(Event::Questions).collect()
+            }
+            Routed::Journal(input) => {
+                let events = self.journal.handle(input);
+                events.into_iter().map(Event::Journal).collect()
             }
             Routed::Mail(input) => {
                 let events = self.mail.handle(input, now);
@@ -1920,6 +1982,9 @@ impl Hq {
             questions: self.questions.view(),
             mail_connection: self.shell.connection(&Stream::Mail),
             mail_as_of: self.shell.live_at(&Stream::Mail),
+            journal: self.journal.view(),
+            journal_connection: self.shell.connection(&Stream::Journal),
+            journal_as_of: self.shell.live_at(&Stream::Journal),
             tabs: self.shell.tabs(),
             terminals: self.terminal.view(),
             change: self.change.view(),
@@ -2033,6 +2098,7 @@ impl Hq {
         let of_the_place = match self.shell.front() {
             Screen::Workspace => None,
             Screen::WalkieTalkie => self.mail.command_for(key, focus).map(Command::Mail),
+            Screen::Journal => self.journal.command_for(key, focus).map(Command::Journal),
             // They were asked before the shell, and the list is not next to them.
             Screen::Questions | Screen::Briefing => return None,
         };
@@ -2046,6 +2112,7 @@ impl Hq {
             && match self.shell.front() {
                 Screen::Workspace => false,
                 Screen::WalkieTalkie => is_a_first_key(komrade_hq_mail::COMMANDS, key, focus),
+                Screen::Journal => is_a_first_key(komrade_hq_journal::COMMANDS, key, focus),
                 Screen::Questions | Screen::Briefing => {
                     is_a_first_key(komrade_hq_questions::COMMANDS, key, focus)
                 }
@@ -2189,6 +2256,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Inbox(InboxCommand::InTheQuestion(command)) => command.repeats(),
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Mail(command) => repeats(komrade_hq_mail::COMMANDS, command),
+        Command::Journal(command) => repeats(komrade_hq_journal::COMMANDS, command),
         Command::Questions(command) => repeats(komrade_hq_questions::COMMANDS, command),
         Command::Change(ChangeCommand::InTheList(command)) => command.repeats(),
         Command::Change(ChangeCommand::InTheOverview(command)) => {
@@ -2214,6 +2282,7 @@ fn every_key() -> Vec<KeyLine> {
         .chain(key_lines(overview::COMMANDS))
         .chain(key_lines(komrade_hq_questions::COMMANDS))
         .chain(key_lines(komrade_hq_mail::COMMANDS))
+        .chain(key_lines(komrade_hq_journal::COMMANDS))
         .chain(key_lines(undoing::COMMANDS))
         .collect();
     // What a terminal and the code can both do has one line.
@@ -2505,6 +2574,11 @@ pub mod fixtures {
         pub fn answers(&mut self, effect: Effect, now: Timestamp) -> Vec<Input> {
             let says = |attach, said| Input::Terminal(TerminalInput::Stream { attach, said });
             match effect {
+                Effect::FollowJournal => {
+                    vec![Input::Journal(komrade_hq_journal::fixtures::journal_at(
+                        now,
+                    ))]
+                }
                 Effect::Attach {
                     attach,
                     session,

@@ -21,6 +21,7 @@ use komrade_hq_change::ui::{ChangePane, Shown, Streams, Within};
 use komrade_hq_inbox::fixtures::InboxOfAStream;
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
+use komrade_hq_journal::ui::JournalPane;
 use komrade_hq_mail::ui::MailPane;
 use komrade_hq_questions::ui::QuestionsPane;
 use komrade_hq_questions::{Filter, ItemId, Look, QuestionsInput};
@@ -226,6 +227,7 @@ pub struct HqWindow {
     made_up: fixtures::MadeUp,
     inbox: InboxPane,
     mail: MailPane,
+    journal: JournalPane,
     questions: QuestionsPane,
     change: ChangePane,
     terminal: TerminalPane,
@@ -363,6 +365,7 @@ impl HqWindow {
             },
             inbox,
             mail,
+            journal: JournalPane::default(),
             questions,
             change,
             terminal: TerminalPane::new(native_key::typed_now, window, cx),
@@ -686,6 +689,7 @@ impl HqWindow {
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
         self.mail.show(view.mail, window, cx);
+        self.journal.show(view.journal);
         self.questions.show(view.questions, window, cx);
         let review = view.finishing.as_ref();
         self.change
@@ -1094,6 +1098,7 @@ impl Render for HqWindow {
         let run_in_the_inbox = Self::run(Command::Inbox, cx);
         let run_in_the_change = Self::run(Command::Change, cx);
         let run_in_the_mail = Self::run(Command::Mail, cx);
+        let run_in_the_journal = Self::run(Command::Journal, cx);
         let run_in_the_questions = Self::run(Command::Questions, cx);
         let this = cx.weak_entity();
         let turned_in_the_briefing: komrade_hq_questions::ui::OnTurn =
@@ -1282,11 +1287,24 @@ impl Render for HqWindow {
                     .place(before(), leaves(), view.mail, around, &theme, run);
                 Some(place.into_any_element())
             }
+            Screen::Journal => {
+                let around = komrade_hq_journal::ui::Around {
+                    connection: view.journal_connection,
+                    as_of: view.journal_as_of,
+                    clock,
+                };
+                let run = &run_in_the_journal;
+                let place =
+                    self.journal
+                        .place(before(), leaves(), view.journal, around, &theme, run);
+                Some(place.into_any_element())
+            }
             Screen::Questions | Screen::Briefing => {
                 let back_to = match view.behind {
                     Screen::Workspace => view.tabs.open.map(|it| it.name.clone()),
                     Screen::WalkieTalkie => Some("Walkie Talkie".to_owned()),
                     Screen::Questions => Some("Hotline".to_owned()),
+                    Screen::Journal => Some("Journal".to_owned()),
                     Screen::Briefing => None,
                 };
                 let around = komrade_hq_questions::ui::Around {
@@ -2332,6 +2350,153 @@ mod tests {
             click_count,
         });
         cx.run_until_parked();
+    }
+
+    fn at_the_journal(cx: &mut TestAppContext) -> (Entity<HqWindow>, VisualTestContext) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1440.), px(600.)));
+        let place = Command::Shell(ShellCommand::Show(Screen::Journal));
+        cx.update(|window, cx| hq.update(cx, |hq, cx| hq.command(place, window, cx)));
+        cx.run_until_parked();
+        (hq, cx)
+    }
+
+    fn journal(
+        hq: &Entity<HqWindow>,
+        cx: &mut VisualTestContext,
+    ) -> komrade_hq_journal::JournalView {
+        cx.update(|_, cx| hq.read(cx).hq.view().journal.clone())
+    }
+
+    /// The first line of the entry that is the newest of the fixtures, and is a fact.
+    const NEWEST_FACT: &str = "entry:4781";
+
+    #[gpui::test]
+    fn a_click_opens_an_entry_of_the_journal_and_the_next_one_closes_it(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        assert_eq!(cx.debug_bounds("open-entry"), None);
+        let row = cx.debug_bounds(NEWEST_FACT).expect("the newest is drawn");
+        click(&mut cx, row.center(), 1);
+        assert!(journal(&hq, &mut cx).open.is_some());
+        let open = cx.debug_bounds("open-entry").expect("it is drawn");
+        let row = cx.debug_bounds(NEWEST_FACT).expect("the list stays");
+        assert!(row.right() <= open.left(), "{row:?} {open:?}");
+        click(&mut cx, row.center(), 1);
+        assert!(journal(&hq, &mut cx).open.is_none());
+    }
+
+    #[gpui::test]
+    fn where_it_was_has_room_in_a_small_window_without_an_open_entry(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
+        let numbers: Vec<u64> = entries.iter().map(|it| it.number.get()).collect();
+        for width in [1000., 1100., 1200., 1300., 1440.] {
+            cx.simulate_resize(size(px(width), px(1200.)));
+            cx.run_until_parked();
+            let mut in_sight = 0;
+            for number in &numbers {
+                let mut bounds = |part: &str| {
+                    let selector: &'static str = format!("{part}:{number}").leak();
+                    cx.debug_bounds(selector)
+                };
+                let row = bounds("entry").expect("every one is drawn");
+                let what = bounds("what").expect("it says what happened");
+                assert!(what.right() <= row.right(), "{number} at {width}: {what:?}");
+                assert!(what.size.width > px(40.), "{number} at {width}: {what:?}");
+                if let Some(place) = bounds("where") {
+                    in_sight += 1;
+                    let both = format!("{number} at {width}: {what:?} {place:?}");
+                    assert!(place.size.width >= px(160.), "{both}");
+                    assert!(what.right() <= place.left(), "{both}");
+                    assert!(place.right() <= row.right(), "{both}");
+                }
+            }
+            assert!(in_sight > 0, "at {width}");
+        }
+    }
+
+    #[gpui::test]
+    fn what_happened_stays_in_its_column_next_to_an_open_entry(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        let row = cx.debug_bounds(NEWEST_FACT).expect("the newest is drawn");
+        click(&mut cx, row.center(), 1);
+        let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
+        let numbers: Vec<u64> = entries.iter().map(|it| it.number.get()).collect();
+        for width in [1000., 1100., 1200., 1300., 1440.] {
+            cx.simulate_resize(size(px(width), px(1200.)));
+            cx.run_until_parked();
+            let open = cx.debug_bounds("open-entry").expect("it is open");
+            // How many say where, and in their own line.
+            let mut in_sight = 0;
+            for number in &numbers {
+                let mut bounds = |part: &str| {
+                    let selector: &'static str = format!("{part}:{number}").leak();
+                    cx.debug_bounds(selector)
+                };
+                let row = bounds("entry").expect("every one is drawn");
+                let what = bounds("what").expect("it says what happened");
+                assert!(what.right() <= open.left(), "{number} at {width}: {what:?}");
+                assert!(what.size.width > px(40.), "{number} at {width}: {what:?}");
+                let place = bounds("where").filter(|it| it.top() < row.bottom());
+                if let Some(place) = place {
+                    in_sight += 1;
+                    assert!(
+                        what.right() <= place.left(),
+                        "{number} at {width}: {what:?} {place:?}"
+                    );
+                }
+            }
+            assert_eq!(in_sight > 0, width >= 1200., "at {width}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_keys_bring_the_last_entry_of_the_journal_in_sight(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        let count = journal(&hq, &mut cx).entries.expect("the fixtures").len();
+        assert_eq!(cx.debug_bounds("entry:4761"), None, "it is far below");
+        for _ in 0..count {
+            cx.simulate_keystrokes("j");
+        }
+        cx.run_until_parked();
+        let last = cx.debug_bounds("entry:4761").expect("it is drawn");
+        assert!(last.bottom() <= px(600.), "{last:?}");
+    }
+
+    #[gpui::test]
+    fn what_comes_while_i_scrolled_the_journal_waits_until_i_go_to_the_newest(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_control_api::StreamMessage;
+        use komrade_hq_journal::{ReadingAt, fixtures::entries_at};
+        use komrade_journal_client::JournalChange;
+
+        let (hq, mut cx) = at_the_journal(cx);
+        cx.simulate_event(ScrollEvent {
+            position: point(px(900.), px(400.)),
+            delta: ScrollDelta::Lines(point(0., -10.)),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(journal(&hq, &mut cx).reading_at, ReadingAt::FurtherDown);
+        let mut entry = entries_at(Utc::now()).swap_remove(1);
+        entry.number = 4783.try_into().unwrap();
+        let change = komrade_control_api::Change {
+            revision: komrade_control_api::Revision::INITIAL,
+            change: JournalChange::EntryAdded {
+                entry: Box::new(entry),
+            },
+        };
+        let came = Input::Journal(StreamMessage::Change(change));
+        cx.update(|window, cx| hq.update(cx, |hq, cx| hq.arrive(came, Utc::now(), window, cx)));
+        cx.run_until_parked();
+        assert_eq!(journal(&hq, &mut cx).came, 1);
+
+        let button = cx.debug_bounds("came").expect("it says that one came");
+        click(&mut cx, button.center(), 1);
+        let view = journal(&hq, &mut cx);
+        assert_eq!((view.came, view.reading_at), (0, ReadingAt::TheNewest));
+        assert!(cx.debug_bounds("entry:4783").is_some(), "it is at the top");
     }
 
     #[gpui::test]

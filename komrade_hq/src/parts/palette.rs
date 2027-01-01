@@ -443,6 +443,7 @@ fn icon(symbol: Symbol) -> Icon {
     match symbol {
         Symbol::Workspace => Icon::Branch,
         Symbol::WalkieTalkie | Symbol::Hotline => Icon::WalkieTalkie,
+        Symbol::Journal => Icon::Journal,
         Symbol::Session => Icon::Session,
         Symbol::Claude => Icon::Claude,
         Symbol::PullRequest => Icon::PullRequest,

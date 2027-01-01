@@ -788,6 +788,7 @@ fn over(second: u8) -> KeptQuestion {
         refs: Vec::new(),
         asked: komrade_questions::Asked::Choice(Parts::new(vec![part]).expect("a question")),
         facts: komrade_questions::Facts::default(),
+        code: None,
         asked_at: at.into(),
     };
     let ended = Some((komrade_questions::How::WentOn, at.into()));
