@@ -4,6 +4,7 @@
 //! [`ChangeState`](crate::ChangeState) holds it, and says where I am: what a stamp would be on now, and which head the code
 //! is of.
 
+mod answers;
 mod in_the_list;
 mod under_the_ring;
 
@@ -17,6 +18,7 @@ use komrade_hq_shell::{
 use komrade_kernel::SessionId;
 use komrade_review_api::{DraftError, Place, Stands, ThreadNow, Threads, WrittenText};
 
+use crate::answers::Talk;
 use crate::drafting::{
     Does, Drafting, Heard, Intent, Mailed, NotWritten, Spot, Step, Wrote, path_of,
 };
@@ -76,6 +78,8 @@ pub(crate) struct Stamping {
     /// The one of them that I want to see in the list, until its row is in front.
     shows: Option<ChangeRef>,
     ring: Option<RingAt>,
+    /// The comment whose answer is open under its line, by its change and its number.
+    answer: Option<(ChangeRef, u32)>,
 }
 
 /// Whether anything of a change was on its way when its stream last said how that stands.
@@ -888,6 +892,11 @@ impl Stamping {
             };
             for it in threads {
                 said.are_there = true;
+                match Talk::of(&it.thread) {
+                    Talk::WaitsForMe => said.answered += 1,
+                    Talk::Nothing | Talk::MineNotSent | Talk::MineOnItsWay | Talk::WithTheAgent => {
+                    }
+                }
                 can_send |= matches!(it.thread.stands, Stands::NotSent | Stands::OnItsWay);
                 match it.thread.stands {
                     Stands::NotSent => {}
@@ -965,6 +974,7 @@ impl Stamping {
         if *files.stamps != *stamps {
             files.stamps = stamps.into();
         }
+        self.show_the_answer(files);
         files.acted = self.acted;
         files.words = self
             .writing

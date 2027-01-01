@@ -29,6 +29,8 @@
 //! | [`StampView`], [`OnLine`], [`on_line`], [`at_the_numbers`] | What I wrote on the code: a stamp or words of mine on a place, and what a line shows of it. |
 //! | [`Write`], [`Wrote`], [`NotWritten`] | What review is asked to do with that, one thing after the other, and what came of it. |
 //! | [`WordsField`], [`Acted`] | The field for my own words next to a place, and the place that I did something at last. |
+//! | [`OpenAnswer`], [`Talk`], [`AnswerCommand`] | What was said under a stamp, whether it waits for me, and what I do with it. |
+//! | [`DrawnRows`], [`Gap`] | The room that an open answer takes under its line, as rows that are drawn and are none of the code. |
 //! | [`ring`], [`RingOn`] | The ring of the stamps: where its parts are, what a move of the mouse on it means, and what I open it on. |
 //! | [`COMMANDS`], [`STAMPS`] | The commands of the change by their names, with their keys and when each can be done. The letters of the stamps are theirs while a line is marked or code is selected. |
 //! | [`words`] | What the view says in words. |
@@ -67,12 +69,14 @@
 //! Without the feature `ui` this crate is sans-IO. The feature adds the module `ui`, which draws with gpui.
 
 mod all_files;
+mod answers;
 mod commands;
 mod drafting;
 mod every;
 mod files;
 mod finding;
 pub mod fixtures;
+mod gap;
 mod generated;
 mod list;
 mod marking;
@@ -96,10 +100,12 @@ pub mod words;
 pub mod ui;
 
 pub use all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Jump, Part, Place, StuckHead};
+pub use answers::{AnswerCommand, OpenAnswer, Said, SaidBy, Talk, UnderTheLine};
 pub use commands::{COMMANDS, STAMPS};
 pub use drafting::{Mailed, Mailing, NotWritten, Since, Take, Write, Wrote};
 pub use files::{DiffStyle, SPLIT_FROM_COLUMNS};
 pub use finding::{FOUND_AT_MOST, Found, FoundFile, FoundFiles, FoundNote};
+pub use gap::{Drawn, DrawnRows, Gap, Scrolled};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
 pub use list::{
     Agents, ListAt, ListCommand, ListRow, ListWords, Picked, RowPlace, RowStands, StampList,

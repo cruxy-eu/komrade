@@ -11,8 +11,8 @@ use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
     AddComment, AtBase, ChangeHead, Changed, CodeLines, Columns, Comment, DraftError, EndSending,
-    Given, NamedThread, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span, Stamp,
-    StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines,
+    Given, NamedThread, Place, Reply, ReplyBy, ResolvedBy, Says, Sending, SendingEnded, Sits, Span,
+    Stamp, StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines,
     WrittenText,
 };
 use komrade_review_api::{
@@ -314,7 +314,7 @@ fn marks_of(of: (&str, &str), at: &FilesAtHead) -> Option<FilesMarked> {
 }
 
 /// What I wrote on the code of `change` before: on the first one stamps of each colour, on parts and on lines, and words
-/// alone. Two of them were sent, and two are resolved.
+/// alone. Two of them were sent, of which an agent answered one, and two are resolved.
 fn threads_of(change: &ChangeRef) -> Vec<ThreadNow> {
     if (
         change.repository.to_string().as_str(),
@@ -391,8 +391,20 @@ fn threads_of(change: &ChangeRef) -> Vec<ThreadNow> {
             message: None,
         };
         match stamp {
-            Some(StampKind::Test | StampKind::Keep) => {
-                thread.stands = Stands::Sent { message: None }
+            Some(StampKind::Keep) => thread.stands = Stands::Sent { message: None },
+            Some(StampKind::Test) => {
+                thread.stands = Stands::Sent { message: None };
+                thread.replies.push(Reply {
+                    number: 20,
+                    by: ReplyBy::Session {
+                        session: SessionId::from("a1b2c3d4"),
+                    },
+                    words: typed(
+                        "Not yet. `a_later_revision_is_news` is new, in `gadgets_api/tests/revision.rs`: \
+                         it fails when `next` gives the same number.",
+                    ),
+                    at,
+                });
             }
             Some(StampKind::Move) => thread.stands = resolved(ResolvedBy::Me),
             Some(StampKind::Bad) => {

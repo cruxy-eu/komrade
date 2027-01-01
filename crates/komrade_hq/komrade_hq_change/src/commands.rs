@@ -4,6 +4,7 @@ use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Page, Symbol, Then, Zoo
 use komrade_review_api::StampKind;
 use komrade_review_diff::FileStatus;
 
+use crate::answers::AnswerCommand;
 use crate::finding::{Found, FoundFile};
 use crate::list::ListCommand;
 use crate::options::FileTree;
@@ -188,6 +189,14 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Kind::Often,
         ChangeCommand::InTheList(ListCommand::Toggle),
         has_stamps_in_front,
+    ),
+    // `⏎` does this only where an answer is, so the line names no key.
+    Named::new(
+        "Read the answer to the stamp",
+        Group::Changes,
+        Kind::Moves,
+        ChangeCommand::Answer(AnswerCommand::Open),
+        ChangeState::has_an_answer_here,
     ),
 ];
 

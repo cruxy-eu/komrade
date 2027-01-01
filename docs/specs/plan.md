@@ -1286,10 +1286,12 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
       This is built, and no text for an agent names the command yet.
    3. Suggestions, in the core and served.
       This is built, and nothing in HQ writes or shows one yet.
-      The row of a change says how many threads wait for me, and HQ does not draw that yet.
-   4. The thread under its line in HQ, with a field to reply.
-      From here on the text asks an agent to answer with the command, and in the mail before.
+   4. The thread under its line in HQ, in two parts.
       It comes after the screen of step 18.
+      1. [Reading an answer](domains/hq.md#an-answer-under-its-line), with how many wait for me in the list, on its button and on the card of a workspace.
+         This is built.
+      2. A field to reply, and resolving there.
+         From here on the text asks an agent to answer with the command, and in the mail before.
    5. Writing a suggestion in HQ.
 10. **`KeptDiff`** and its store.
     This is built, in memory and in the archive.
