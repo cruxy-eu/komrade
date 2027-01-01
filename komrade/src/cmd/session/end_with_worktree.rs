@@ -153,11 +153,14 @@ fn held(lose: &WorkToLose) -> Vec<String> {
         .map(|reason| format!("what cannot be read: {reason}"));
     let nested = nested.iter().map(|it| {
         let path = it.path.display();
-        match &it.not_read {
-            Some(reason) => {
+        match (&it.folder_of, &it.not_read) {
+            (Some(workspace), _) => format!(
+                "the files in `{path}`, a folder of the workspace `{workspace}` that is no git repository"
+            ),
+            (None, Some(reason)) => {
                 format!("another repository, `{path}`, which cannot be read: {reason}")
             }
-            None => format!(
+            (None, None) => format!(
                 "another repository, `{path}`, with {} files not committed, {} commits on no remote and {} that only \
                  a tag holds",
                 it.uncommitted, it.unpushed, it.only_tagged
@@ -202,11 +205,18 @@ mod tests {
         let lose = WorkToLose {
             uncommitted: 2,
             unpushed: 1,
-            nested: vec![NestedRepository {
-                path: "/git/one/vendor".into(),
-                not_read: Some("denied".into()),
-                ..NestedRepository::default()
-            }],
+            nested: vec![
+                NestedRepository {
+                    path: "/git/one/vendor".into(),
+                    not_read: Some("denied".into()),
+                    ..NestedRepository::default()
+                },
+                NestedRepository {
+                    path: "/git/one/inner".into(),
+                    folder_of: Some("kp/inner".parse().unwrap()),
+                    ..NestedRepository::default()
+                },
+            ],
             worktrees: ["/git/two".into()].into(),
             not_read: Some("its clone is gone".into()),
             ..WorkToLose::default()
@@ -219,6 +229,7 @@ mod tests {
                 "1 commits on no remote",
                 "what cannot be read: its clone is gone",
                 "another repository, `/git/one/vendor`, which cannot be read: denied",
+                "the files in `/git/one/inner`, a folder of the workspace `kp/inner` that is no git repository",
                 "the clone of the worktree `/git/two`",
             ]
         );

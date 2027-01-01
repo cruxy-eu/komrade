@@ -388,6 +388,20 @@ fn what_i_look_at_stays_while_a_daemon_that_just_started_reads_what_it_knew() {
 }
 
 #[test]
+fn the_forge_is_not_said_to_be_asked_again_while_no_daemon_is_there_to_ask_it() {
+    let mut stage = Stage::read();
+    stage.now(ContentState::Reading, LastSaid::Same { at: nine() });
+    assert_eq!(stage.view().notice, Some(Notice::Reading));
+    let before = stage.view().said;
+
+    let change = change();
+    stage.state.handle(ChangeInput::StreamEnded { change });
+
+    assert_eq!(stage.view().notice, None);
+    assert_eq!(stage.view().said, before);
+}
+
+#[test]
 fn what_was_said_of_a_pull_request_does_not_stand_under_the_next_one_of_its_branch() {
     let mut stage = Stage::read();
     let mut next = summary(HEAD);

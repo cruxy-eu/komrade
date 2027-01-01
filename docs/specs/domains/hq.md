@@ -418,8 +418,10 @@ The main area is the open workspace, as tabs.
   *Assumed*: it comes into the first pane that has a session, in every HQ, and one that I start from the "+" of a pane or into a new one comes there.
   One that goes to another workspace has its tab there, and HQ stays attached to it.
 - *Assumed*: **what leaves the list by itself is gone after half a second**, and the main area and the keys stay where they are until then.
-  A daemon that starts again has yet to find what it has rows for, so nothing is gone before its [first search](workspaces.md#how-a-worktree-is-found) ended, however long that takes, and did not fail.
-  When that never comes, as on a disk that does not answer or is not there, what left stays in the main area until I go to something else.
+  A daemon that starts again has yet to find what it has rows for, so nothing is gone before its [first search](workspaces.md#how-a-worktree-is-found) ended, however long that takes.
+  When one place could not be read, what was missing as that search ended is not gone until everything was read: it may be there.
+  What leaves later was found, so it is gone after the half second.
+  When the search never ends, or the place never comes back, what is not gone stays in the main area until I go to something else.
   A session that ended is gone at once, and so is a workspace that I end here.
   A session that another row names is there after the half second, whatever is searched.
   While the main area is about one that left, no command ends the selected workspace or adds a repository to it: it is not the one that I look at.
@@ -485,6 +487,8 @@ What each does is in [the life of a workspace](workspaces.md#the-life-of-a-works
   When I close it before that, the end goes on, and a [toast](#toasts) says when the workspace ended.
   After the first yes I agreed to lose nothing: when it holds work, or an agent works, nothing goes, and a toast says so.
   After the second yes what I agreed to lose goes, and nothing does when more came since.
+- **When the workspace is gone before I answer, the question closes**: another window or an agent ended it, and nothing is left to ask.
+  For half a second no key does anything then: I may have pressed it for the question.
 - **`⌘Q` right after the second yes leaves the workspace**: HQ looks again first, and is gone before it asks for the end.
 - **The tabs of a workspace that ended go as those of any other that [leaves the list](#terminal-panes)**: HQ lets go of its terminals, and the keys go to the list.
 - **A toast says why a workspace did not end**, or that it is not known, and what stays of one that ended.
@@ -1068,6 +1072,7 @@ One dialog starts a workspace.
 - **A dialog that is opened while a project is still searched hears what the search found**: its folders and its repositories come without opening it again.
   It asks for them ever later while the search goes on, up to a minute.
   In an open list I stay at the line that I look at when others arrive above it, and Enter takes nothing when that line is gone.
+  While nobody said which folders there are, it says so and offers none as new.
 - **The dialog stays open until the daemon answers**, so what cannot be made is said in it, in the words of the daemon, and nothing I typed is lost.
   Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front, with the keys.
   When I typed in a session, in the search, in a note on the code or in another text field before the list had it, only its card comes, and the selection and the keys stay where I am.

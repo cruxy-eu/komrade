@@ -229,6 +229,7 @@ A message, a mission, a task, a dispatch and a gate each have an ID that the mac
 
 - **One writer gives the IDs of what it writes**, so no two machines give the same one, and nothing is merged.
 - **An ID is a counter of its writer**, kept with what it counts, because a sans-IO crate has no randomness.
+  *Assumed*: the IDs of orchestration are drawn by the server of the hub and handed to its core, as `task-` and 16 characters, so nothing that counts has to be kept next to the missions.
 - **An ID travels with what it names.**
   A message handed to another machine keeps its ID, so a second handing over is known as the same message.
 

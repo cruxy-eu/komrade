@@ -13,6 +13,7 @@ mod machine;
 mod message;
 mod named_repository;
 mod names;
+mod orchestration;
 mod question;
 mod remote_url;
 mod repository;
@@ -36,6 +37,10 @@ pub use names::{
     FactoryName, FactoryNameError, FolderName, FolderNameError, KomradeName, KomradeNameError,
     ProjectName, ProjectNameError, RepositoryCode, RepositoryCodeError, SessionName,
     SessionNameError, WorkspaceName, WorkspaceNameError,
+};
+pub use orchestration::{
+    DispatchId, DispatchIdError, GateId, GateIdError, MissionId, MissionIdError, TaskId,
+    TaskIdError,
 };
 pub use question::{QuestionId, QuestionIdError};
 pub use remote_url::{RemoteUrl, RemoteUrlError};

@@ -25,8 +25,8 @@ pub enum LeftInError {
     /// Some are left, and none of them can end while its directory, or one around it, cannot be read.
     #[error(
         "`{}` cannot be read: {reason}. Nothing in the project ends while that is so. Bring its directory back with a \
-         clone in it, or give it another one that has a clone, with `komrade project set {project} --dir <path>`. Then \
-         archive or remove its workspaces",
+         clone in it, or give it another one that has a clone, with `komrade project set {project} --dir <path>`. It \
+         is searched again within five minutes. Then archive or remove its workspaces",
         path.display()
     )]
     NotSearched {

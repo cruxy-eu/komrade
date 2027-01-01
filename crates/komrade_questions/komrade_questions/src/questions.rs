@@ -326,7 +326,7 @@ pub enum Waited {
     Over,
     Open,
     /// There is no such question of theirs, so they ask it again.
-    NotKnown,
+    UnknownQuestion,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -1040,7 +1040,7 @@ impl Questions {
                 }
                 _ => Waited::Over,
             },
-            _ => Waited::NotKnown,
+            _ => Waited::UnknownQuestion,
         }
     }
 
@@ -2660,7 +2660,7 @@ mod tests {
             id: id('a'),
         };
         let out = questions.handle(another, at(3));
-        assert_eq!(replied(&out), &Replied::Waited(Waited::NotKnown));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::UnknownQuestion));
     }
 
     #[test]

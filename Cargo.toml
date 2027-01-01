@@ -29,6 +29,7 @@ members = [
     "crates/komrade_archive/*",
     "crates/komrade_fleet/*",
     "crates/komrade_journal/*",
+    "crates/komrade_orchestration/*",
     "crates/komrade_questions/*",
     "crates/komrade_walkie_talkie/*",
     "crates/komrade_workspaces/*",

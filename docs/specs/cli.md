@@ -296,6 +296,7 @@ A stamp that was sent to another workspace is refused, and so is one that was no
 |---|---|
 | `komrade mission create <factory> <objective>...` | Opens a mission, with whoever asks as its coordinator. |
 | `komrade mission list [<factory>]`, `komrade mission show <mission>` | Lists missions, or one with its tasks. |
+| `komrade mission hand-over <mission> <address>` | Another session coordinates a mission from now on, or I do. |
 | `komrade mission close <mission>` | Closes a mission whose tasks are settled. |
 | `komrade task create [--mission <m>] [--project <p>] [--title <t>] (--brief <text> \| --brief-file <f>) [--after <task>]...` | Adds a task. `--after` names the tasks it depends on, and `--project` the project its work is in: without it, the one I am in. |
 | `komrade task list [<factory>] [--mission <m>] [--ready] [--status <s>]` | Lists tasks. `--ready` lists what can be dispatched now. |

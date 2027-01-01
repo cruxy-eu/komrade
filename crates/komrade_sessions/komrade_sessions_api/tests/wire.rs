@@ -1076,11 +1076,18 @@ fn why_a_worktree_is_not_made_or_does_not_go_is_said_by_its_case() {
         EndSessionError::WorkWouldBeLost {
             directory: directory(),
             lose: Box::new(WorkToLose {
-                nested: vec![NestedRepository {
-                    path: "/git/komrade/fix-inbox/vendor".into(),
-                    not_read: Some("denied".to_owned()),
-                    ..NestedRepository::default()
-                }],
+                nested: vec![
+                    NestedRepository {
+                        path: "/git/komrade/fix-inbox/vendor".into(),
+                        not_read: Some("denied".to_owned()),
+                        ..NestedRepository::default()
+                    },
+                    NestedRepository {
+                        path: "/git/komrade/fix-inbox/inner".into(),
+                        folder_of: Some("kp/inner".parse().unwrap()),
+                        ..NestedRepository::default()
+                    },
+                ],
                 worktrees: ["/git/elsewhere".into()].into(),
                 not_read: Some("its clone is gone".to_owned()),
                 ..WorkToLose::default()
@@ -1099,6 +1106,12 @@ fn why_a_worktree_is_not_made_or_does_not_go_is_said_by_its_case() {
                     "unpushed": 0,
                     "only_tagged": 0,
                     "not_read": "denied",
+                }, {
+                    "path": "/git/komrade/fix-inbox/inner",
+                    "uncommitted": 0,
+                    "unpushed": 0,
+                    "only_tagged": 0,
+                    "folder_of": "kp/inner",
                 }],
                 "worktrees": ["/git/elsewhere"],
                 "not_read": "its clone is gone",

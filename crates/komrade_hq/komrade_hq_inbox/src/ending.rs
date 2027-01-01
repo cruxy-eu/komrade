@@ -4,7 +4,7 @@
 //! Only the daemon knows what a workspace holds, and it says so by not ending it. So the first yes agrees to lose
 //! nothing and to cut off no agent, and what the daemon says then is asked about by its paths and its sessions.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use komrade_hq_shell::{Binding, Failure, Focus, Symbol, Timestamp, ToastSubject};
@@ -14,7 +14,7 @@ use komrade_sessions_api::AgentState;
 use komrade_workspaces_api::{Consent, LeftBehind, ToGiveUp};
 
 use crate::adding;
-use crate::homes::{NotKnown, Settling};
+use crate::homes::{SaidToasts, Says, Settling};
 use crate::offers;
 use crate::signs::Sign;
 use crate::state::{InboxCommand, InboxEvent, InboxState};
@@ -198,7 +198,10 @@ pub struct AnswerView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Stage {
     /// It asks whether the workspace ends.
-    Asks,
+    Asks {
+        /// Since when the inbox has no row for the workspace, while it has none.
+        missing_since: Option<Timestamp>,
+    },
     /// The daemon was asked, and did not answer yet.
     Runs,
     /// It asks whether this may be given up.
@@ -212,6 +215,8 @@ pub(crate) struct Holding {
     agreed: Agreed,
     /// How it began to end before, when that is not finished.
     unfinished: Option<WorkspaceEnd>,
+    /// Since when the inbox has no row for the workspace, while it has none.
+    missing_since: Option<Timestamp>,
 }
 
 /// What I agreed to give up before the daemon held the workspace back this time.
@@ -397,7 +402,7 @@ impl Question {
 
     fn answers(&self) -> &'static [Answer] {
         match self.stage {
-            Stage::Asks | Stage::Holds(_) => &[Answer::Close, Answer::End],
+            Stage::Asks { .. } | Stage::Holds(_) => &[Answer::Close, Answer::End],
             Stage::Runs => &[Answer::Close],
         }
     }
@@ -426,9 +431,7 @@ pub(crate) struct Endings {
     question: Option<Question>,
     running: BTreeMap<WorkspaceAddress, Running>,
     /// Those of which a toast says how it went.
-    said: BTreeSet<WorkspaceAddress>,
-    /// Those of which a toast says that nobody knows whether they ended.
-    not_known: NotKnown<WorkspaceAddress>,
+    said: SaidToasts<WorkspaceAddress>,
 }
 
 fn subject(workspace: &WorkspaceAddress) -> ToastSubject {
@@ -446,7 +449,10 @@ impl Endings {
         workspace: WorkspaceAddress,
         end: WorkspaceEnd,
     ) -> Vec<InboxEvent> {
-        self.question = Some(Question::at_stage(workspace, end, Stage::Asks));
+        let asks = Stage::Asks {
+            missing_since: None,
+        };
+        self.question = Some(Question::at_stage(workspace, end, asks));
         vec![
             InboxEvent::QuestionOpened,
             InboxEvent::QuestionScrolled(Toward::Top),
@@ -493,14 +499,13 @@ impl Endings {
             return Vec::new();
         };
         let asked = match std::mem::replace(&mut question.stage, Stage::Runs) {
-            Stage::Asks => Asked::Plainly,
+            Stage::Asks { .. } => Asked::Plainly,
             Stage::Holds(holding) => Asked::Again(holding.now),
             Stage::Runs => return Vec::new(),
         };
         question.at = Answer::Close;
         let (workspace, end) = (question.workspace.clone(), question.end);
-        let unsaid = self.said.remove(&workspace);
-        self.not_known.forget(&workspace);
+        let unsaid = self.said.unsay(&workspace);
         let unsay = unsaid.then(|| InboxEvent::Unsay(subject(&workspace)));
         let running = Running { end, asked };
         self.running.insert(workspace.clone(), running);
@@ -522,7 +527,12 @@ impl Endings {
             return Vec::new();
         };
         let end = running.end;
-        let is_not_known = matches!(outcome, EndOutcome::Failed(Failure::NotKnown { .. }));
+        let says = match &outcome {
+            EndOutcome::Failed(Failure::NotKnown { .. }) => Says::NobodyKnows,
+            EndOutcome::Failed(Failure::NotDone { .. })
+            | EndOutcome::Holds { .. }
+            | EndOutcome::Ended { .. } => Says::HowItWent,
+        };
         let toast = match outcome {
             EndOutcome::Holds {
                 to_give_up: now,
@@ -549,6 +559,7 @@ impl Endings {
                         now,
                         agreed,
                         unfinished,
+                        missing_since: None,
                     });
                     self.question = Some(Question::at_stage(workspace, end, holds));
                     return vec![InboxEvent::QuestionScrolled(Toward::Top)];
@@ -584,34 +595,60 @@ impl Endings {
             false => Vec::new(),
         };
         if let Some(toast) = toast {
-            if is_not_known {
-                self.not_known.insert(workspace.clone());
-            }
-            self.said.insert(workspace);
+            self.said.say(workspace, says);
             events.push(InboxEvent::Say(toast));
         }
         events
     }
 
-    /// Lets go of what `inbox` settles, and returns the toasts that are over: a workspace that is gone did end.
+    /// Lets go of what `inbox` settles: a workspace that is gone did end. So a toast that nobody knows is over, and so is
+    /// the question whether it ends.
     pub(crate) fn settle(
         &mut self,
         inbox: &Inbox,
         settling: &Settling,
         now: Timestamp,
-    ) -> Vec<ToastSubject> {
+    ) -> Vec<InboxEvent> {
         let has_a_row = |it: &WorkspaceAddress| adding::row_of(inbox, it).is_some();
-        let over = self.not_known.follow(has_a_row, settling, now).into_iter();
-        let over = over.map(|workspace| {
-            self.said.remove(&workspace);
-            subject(&workspace)
-        });
-        over.collect()
+        // An end is done only when its row is gone.
+        let over = self.said.settle(|_| false, has_a_row, settling, now);
+        let unsay = over.iter().map(|it| InboxEvent::Unsay(subject(it)));
+        let mut events: Vec<_> = unsay.collect();
+        if let Some(question) = &mut self.question {
+            let is_gone = match &mut question.stage {
+                Stage::Asks { missing_since } | Stage::Holds(Holding { missing_since, .. }) => {
+                    match has_a_row(&question.workspace) {
+                        true => {
+                            *missing_since = None;
+                            false
+                        }
+                        false => settling.is_gone(*missing_since.get_or_insert(now), now),
+                    }
+                }
+                // What comes of the end closes it.
+                Stage::Runs => false,
+            };
+            if is_gone {
+                self.question = None;
+                events.push(InboxEvent::QuestionClosedByItself);
+            }
+        }
+        events
     }
 
     /// When the first of those that the inbox has no more is gone.
     pub(crate) fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
-        self.not_known.wakes_at(settling)
+        let missing = self.question.as_ref().and_then(|it| match &it.stage {
+            Stage::Asks { missing_since } => *missing_since,
+            Stage::Holds(holding) => holding.missing_since,
+            Stage::Runs => None,
+        });
+        let question = missing.and_then(|since| settling.gone_at(since));
+        self.said
+            .wakes_at(settling)
+            .into_iter()
+            .chain(question)
+            .min()
     }
 
     /// Whether the question is open and waits for what comes of ending `workspace`.
@@ -639,7 +676,7 @@ pub(crate) fn view(inbox: &InboxState) -> Option<QuestionView> {
         .map(|row| view::tile_sessions(row, inbox.listing(&[]).sessions))
         .unwrap_or_default();
     let (sessions, holds) = match &question.stage {
-        Stage::Asks => (known_before(sessions), Vec::new()),
+        Stage::Asks { .. } => (known_before(sessions), Vec::new()),
         Stage::Holds(holding) => (holding.sessions(sessions), holding.held()),
         Stage::Runs => (Vec::new(), Vec::new()),
     };
