@@ -3,6 +3,7 @@
 //! It draws what [`JournalView`] shows and decides nothing: a click runs a command of the journal, through the [`Run`]
 //! that the app hands in, and so does how far the list is scrolled.
 
+mod columns;
 mod head;
 
 use std::cell::Cell;
@@ -10,8 +11,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Div, Entity, Focusable, FontWeight, Hsla, ScrollStrategy, SharedString,
-    Stateful, UniformListScrollHandle, Window, div, prelude::*, px, relative, uniform_list,
+    AnyElement, App, Div, Entity, Focusable, FontWeight, Hsla, ScrollHandle, ScrollStrategy,
+    SharedString, Stateful, UniformListScrollHandle, Window, div, prelude::*, px, relative,
+    uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_shell::{Clock, Connection, Focus, Timestamp};
@@ -23,6 +25,7 @@ use crate::lines::{Line, lines};
 use crate::state::{JournalCommand, JournalView, OpenView, ReadingAt};
 use crate::words::{self, Sign, Text, Who};
 
+use columns::names;
 use head::head;
 
 /// What a click of the view does: it runs a command of the journal.
@@ -61,9 +64,12 @@ pub struct Around {
 /// What the list was last scrolled for: the entry that is selected, and how often it went to the newest.
 type ScrolledFor = (Option<u64>, u64);
 
-/// What the view of the journal holds between two frames: the field of its words, and how far its list is scrolled.
+/// What the view of the journal holds between two frames: the field of its words, and how far its lists are scrolled.
 pub struct JournalPane {
     words: Entity<InputState>,
+    menu_lines: ScrollHandle,
+    /// The line of the menu that was last brought in sight.
+    menu_at: Cell<Option<usize>>,
     rows: UniformListScrollHandle,
     scrolled_for: Cell<ScrolledFor>,
     /// The selected entry is brought in sight as the list is drawn next, which knows its line.
@@ -88,6 +94,8 @@ impl JournalPane {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             words: cx.new(|cx| InputState::new(window, cx).placeholder("Filter")),
+            menu_lines: ScrollHandle::new(),
+            menu_at: Cell::default(),
             rows: UniformListScrollHandle::default(),
             scrolled_for: Cell::default(),
             brings: Rc::default(),
@@ -128,13 +136,19 @@ impl JournalPane {
         self.words.update(cx, |words, cx| words.focus(window, cx));
     }
 
-    /// Puts the words of `view` in their field, and remembers what has to come in sight, when it has another entry selected
-    /// or went to the newest.
+    /// Puts the words of `view` in their field, and remembers what has to come in sight, when it has another entry or line
+    /// selected or went to the newest.
     pub fn show(&self, view: &JournalView, window: &mut Window, cx: &mut App) {
         let words = &view.filter.words;
         if self.words.read(cx).value().as_ref() != words {
             self.words
                 .update(cx, |field, cx| field.set_value(words.clone(), window, cx));
+        }
+        let menu_at = view.menu.as_ref().map(|it| it.at);
+        if self.menu_at.replace(menu_at) != menu_at
+            && let Some(at) = menu_at
+        {
+            self.menu_lines.scroll_to_item(at);
         }
         let entries = view.entries.as_ref();
         let selected = view.place().and_then(|at| entries?.get(at));
@@ -182,7 +196,7 @@ impl JournalPane {
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(names(room, theme))
+                .child(names(self, view, room, theme, run))
                 .child(self.entries(entries, view, room, around.clock, theme, run)),
             None => {
                 let (line, under) = words::no_entry(around.connection, view.older, &view.filter);
@@ -192,7 +206,11 @@ impl JournalPane {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .children(view.entries.is_some().then(|| names(room, theme)))
+                    .children(
+                        view.entries
+                            .is_some()
+                            .then(|| names(self, view, room, theme, run)),
+                    )
                     .child(says)
             }
         };
@@ -356,23 +374,6 @@ fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room) -> E {
         .child(rest)
 }
 
-/// The line that says what each column has.
-fn names(room: Room, theme: &Theme) -> Div {
-    let named = |name: &'static str| div().child(name);
-    let columns = Cells {
-        time: named("Time"),
-        who: named("Who"),
-        icon: div(),
-        what: named("What"),
-        pull_request: div(),
-        place: Some(named("Where")),
-    };
-    cells(div(), columns, room)
-        .border_color(theme.line)
-        .text_size(theme.small_size)
-        .text_color(theme.faint)
-}
-
 fn day(day: &str, date: Option<&str>, theme: &Theme) -> Div {
     div()
         .h(px(LINE))
@@ -500,7 +501,12 @@ fn pill(says: String, theme: &Theme) -> Div {
 }
 
 fn icon(sign: Sign, theme: &Theme) -> gpui::Svg {
-    let (icon, colour): (Icon, Hsla) = match sign {
+    let (icon, colour) = sign_as_drawn(sign, theme);
+    icon.in_colour(colour)
+}
+
+fn sign_as_drawn(sign: Sign, theme: &Theme) -> (Icon, Hsla) {
+    match sign {
         Sign::Done => (Icon::Tick, theme.green),
         Sign::Failed => (Icon::Cross, theme.red),
         Sign::Waits => (Icon::StandsStill, theme.blue),
@@ -515,8 +521,7 @@ fn icon(sign: Sign, theme: &Theme) -> gpui::Svg {
         Sign::Forge => (Icon::LeadsOut, theme.muted),
         Sign::Daemon => (Icon::Daemon, theme.muted),
         Sign::Unknown => (Icon::Question, theme.muted),
-    };
-    icon.in_colour(colour)
+    }
 }
 
 /// What lists everything again that the filter leaves out.

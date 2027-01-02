@@ -8,7 +8,7 @@ use komrade_hq_shell::SentBy;
 use komrade_journal_api::{Entry, JournalChange, Keeping, Tail};
 use komrade_kernel::{EntryId, WorkspaceAddress};
 
-use crate::filter::{Filter, Shown};
+use crate::filter::{Column, Filter, Menu, Shown};
 use crate::words;
 
 /// A message of the live stream of the journal.
@@ -57,6 +57,14 @@ pub enum JournalCommand {
     DropWords,
     /// The keys went from the field to something else.
     LeaveWords,
+    OpenMenu(Column),
+    NextLine,
+    PreviousLine,
+    /// Chooses the line of the menu that I am at.
+    ChooseTheLine,
+    /// I pressed the line at this place in the menu.
+    PressLine(usize),
+    CloseMenu,
     /// Filters by nothing any more.
     Widen,
 }
@@ -79,6 +87,12 @@ impl JournalCommand {
             | Self::KeepWords
             | Self::DropWords
             | Self::LeaveWords
+            | Self::OpenMenu(_)
+            | Self::NextLine
+            | Self::PreviousLine
+            | Self::ChooseTheLine
+            | Self::PressLine(_)
+            | Self::CloseMenu
             | Self::Widen => SentBy::Me,
         }
     }
@@ -111,6 +125,7 @@ pub struct JournalView {
     pub selected: Option<Selected>,
     /// It stays as it is while I am elsewhere.
     pub filter: Filter,
+    pub menu: Option<Menu>,
     /// How many came while I read, and are not listed yet.
     pub came: usize,
     pub older: Older,
@@ -205,6 +220,7 @@ impl Default for JournalView {
             entries: None,
             selected: None,
             filter: Filter::default(),
+            menu: None,
             came: 0,
             older: Older::None,
             keeping: Keeping::Kept,
@@ -385,14 +401,18 @@ impl JournalState {
                 return workspace.map(JournalEvent::WorkspaceAsked);
             }
             JournalCommand::Scrolled(reading_at) => self.view.reading_at = reading_at,
-            JournalCommand::Show(shown) => self.filters(|filter| filter.shown = shown),
+            JournalCommand::Show(shown) => self.filters(|filter| filter.shows(shown)),
             JournalCommand::ShowTheOther => self.filters(|filter| {
-                filter.shown = match filter.shown {
+                filter.shows(match filter.shown {
                     Shown::Facts => Shown::Everything,
                     Shown::Everything => Shown::Facts,
-                };
+                });
             }),
-            JournalCommand::GoToWords => return Some(JournalEvent::FieldEntered),
+            JournalCommand::GoToWords => {
+                self.view.menu = None;
+                self.holds_still();
+                return Some(JournalEvent::FieldEntered);
+            }
             JournalCommand::FilterByWords(words) => self.filters(|filter| filter.words = words),
             JournalCommand::KeepWords => {
                 self.goes_by(|at| at);
@@ -406,6 +426,18 @@ impl JournalState {
                 self.filters(|filter| filter.words.clear());
             }
             JournalCommand::LeaveWords => return Some(JournalEvent::FieldLeft),
+            JournalCommand::OpenMenu(column) => {
+                let entries = self.said.iter().flat_map(|(_, tail)| &tail.entries);
+                self.view.menu = Some(self.view.filter.menu(column, entries));
+            }
+            JournalCommand::NextLine => self.goes_to_a_line(|at| at.saturating_add(1)),
+            JournalCommand::PreviousLine => self.goes_to_a_line(|at| at.saturating_sub(1)),
+            JournalCommand::ChooseTheLine => {
+                let at = self.view.menu.as_ref().map(|it| it.at);
+                at.into_iter().for_each(|at| self.chooses(at));
+            }
+            JournalCommand::PressLine(at) => self.chooses(at),
+            JournalCommand::CloseMenu => self.view.menu = None,
             JournalCommand::Widen => self.filters(|filter| *filter = filter.widened()),
         }
         self.holds_still();
@@ -415,7 +447,23 @@ impl JournalState {
     /// Filters by something else, which lists the newest of it.
     fn filters(&mut self, change: impl FnOnce(&mut Filter)) {
         change(&mut self.view.filter);
+        self.view.menu = None;
         self.goes_to_the_newest();
+    }
+
+    fn goes_to_a_line(&mut self, to: impl Fn(usize) -> usize) {
+        if let Some(menu) = &mut self.view.menu {
+            menu.at = to(menu.at).min(menu.lines.len().saturating_sub(1));
+        }
+    }
+
+    fn chooses(&mut self, line: usize) {
+        let Some(menu) = self.view.menu.take() else {
+            return;
+        };
+        if let Some(choice) = menu.lines.into_iter().nth(line) {
+            self.filters(|filter| filter.chooses(menu.column, choice));
+        }
     }
 
     /// Goes to the entry whose place `to` makes of the one that I am at, or to the first one when I am at none.
@@ -430,10 +478,10 @@ impl JournalState {
         });
     }
 
-    /// Nothing moves under me while I am at an entry or further down, and what came is listed once I am not.
+    /// Nothing moves under me while I am at an entry, further down or in a menu, and what came is listed once I am not.
     fn holds_still(&mut self) {
         let reads = match self.view.reading_at {
-            ReadingAt::TheNewest => self.at.is_some(),
+            ReadingAt::TheNewest => self.at.is_some() || self.view.menu.is_some(),
             ReadingAt::FurtherDown => true,
         };
         if !reads {

@@ -11,7 +11,7 @@ use komrade_journal_api::{
 };
 use komrade_kernel::{Address, WorkspaceAddress};
 
-use crate::filter::{Filter, Shown};
+use crate::filter::{Choice, Column, Filter, Shown, Topic, Within};
 use crate::lines::Line;
 use crate::state::{Kept, Older, OpenView};
 
@@ -513,6 +513,57 @@ pub fn shown(shown: Shown) -> &'static str {
     match shown {
         Shown::Facts => "Facts",
         Shown::Everything => "Everything",
+    }
+}
+
+pub fn column(column: Column) -> &'static str {
+    match column {
+        Column::Who => "Who",
+        Column::What => "What",
+        Column::Where => "Where",
+    }
+}
+
+/// The line of a menu that leaves nothing out.
+pub const ANY: &str = "Everything";
+
+pub fn choice(choice: &Choice) -> String {
+    match choice {
+        Choice::Who(who) => who_in_a_row(who).to_owned(),
+        Choice::What(topic) => self::topic(*topic).to_owned(),
+        Choice::Where(Within::Project(project)) => project.to_string(),
+        Choice::Where(Within::Repository(repository)) => {
+            format!("{}/{}", name(repository.owner()), name(repository.name()))
+        }
+    }
+}
+
+pub fn topic(topic: Topic) -> &'static str {
+    match topic {
+        Topic::Agents => "Agents",
+        Topic::Sessions => "Sessions",
+        Topic::Messages => "Messages",
+        Topic::Workspaces => "Workspaces",
+        Topic::Branches => "Branches",
+        Topic::PullRequests => "Pull requests",
+        Topic::Reviews => "Reviews",
+        Topic::Daemon => "The daemon",
+        Topic::HandedOver => "Messages handed over",
+        Topic::Forges => "Calls to forges",
+    }
+}
+
+pub fn sign_of(topic: Topic) -> Sign {
+    match topic {
+        Topic::Agents => Sign::Waits,
+        Topic::Sessions => Sign::Session,
+        Topic::Messages | Topic::HandedOver => Sign::Message,
+        Topic::Workspaces => Sign::Workspace,
+        Topic::Branches => Sign::Branch,
+        Topic::PullRequests => Sign::PullRequest,
+        Topic::Reviews => Sign::Review,
+        Topic::Daemon => Sign::Daemon,
+        Topic::Forges => Sign::Forge,
     }
 }
 

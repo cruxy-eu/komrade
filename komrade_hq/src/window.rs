@@ -2476,7 +2476,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_journal_is_filtered_by_what_i_type_in_its_field(cx: &mut TestAppContext) {
+    fn the_journal_is_filtered_in_its_field_and_by_the_columns(cx: &mut TestAppContext) {
+        use komrade_hq_journal::{Choice, Column, Topic};
+
         let (hq, mut cx) = at_the_journal(cx);
         let count =
             |cx: &mut VisualTestContext| journal(&hq, cx).entries.expect("the fixtures").len();
@@ -2490,8 +2492,35 @@ mod tests {
         assert_eq!(count(&mut cx), all);
         cx.update(|_, cx| assert_eq!(hq.read(cx).hq.focus(), Focus::Tab));
 
+        for width in [1000., 1440.] {
+            cx.simulate_resize(size(px(width), px(600.)));
+            cx.run_until_parked();
+            for name in ["column:Who", "column:What", "column:Where"] {
+                let column = cx.debug_bounds(name).expect("it is drawn");
+                click(&mut cx, column.center(), 1);
+                let line = cx.debug_bounds("drop-down-line:1").expect("it is open");
+                assert!(line.top() > column.top(), "{name} at {width}");
+                assert!(line.right() <= px(width), "{name} at {width}: {line:?}");
+                // A press beside it closes it, and does nothing else.
+                click(&mut cx, column.center(), 1);
+                assert_eq!(
+                    cx.debug_bounds("drop-down-line:1"),
+                    None,
+                    "{name} at {width}"
+                );
+            }
+        }
+
+        let column = cx.debug_bounds("column:What").expect("it is drawn");
+        click(&mut cx, column.center(), 1);
+        let line = cx.debug_bounds("drop-down-line:1").expect("it is open");
+        click(&mut cx, line.center(), 1);
+        let chosen = journal(&hq, &mut cx).filter.chosen(Column::What);
+        assert_eq!(chosen, Some(Choice::What(Topic::Agents)));
+        assert!(count(&mut cx) < all);
         let everything = cx.debug_bounds("shown:Everything").expect("it is drawn");
         click(&mut cx, everything.center(), 1);
+        cx.simulate_keystrokes("escape");
         assert!(count(&mut cx) > all);
     }
 

@@ -1,8 +1,9 @@
-//! Which entries are listed: the facts or everything, with the words in them.
+//! Which entries are listed: the facts or everything, with the words in them and what I chose of a column.
 
-use komrade_journal_api::{Class, Entry};
+use komrade_journal_api::{Class, Entry, Kind, Subject};
+use komrade_kernel::{ProjectName, Repository};
 
-use crate::words;
+use crate::words::{self, Who};
 
 /// Which of the two sorts of entries are listed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -19,6 +20,128 @@ pub struct Filter {
     pub shown: Shown,
     /// An entry has each of them, in any order.
     pub words: String,
+    pub who: Option<Who>,
+    pub what: Option<Topic>,
+    pub place: Option<Within>,
+}
+
+/// A column that I choose something of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Who,
+    What,
+    Where,
+}
+
+/// What I can choose of a column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    Who(Who),
+    What(Topic),
+    Where(Within),
+}
+
+/// Kinds that I look for together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    Agents,
+    Sessions,
+    Messages,
+    Workspaces,
+    Branches,
+    PullRequests,
+    Reviews,
+    Daemon,
+    HandedOver,
+    Forges,
+}
+
+/// What a place is in. An entry of a change says its repository alone, and no project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Within {
+    Project(ProjectName),
+    Repository(Repository),
+}
+
+/// The choices of a column that are on the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Menu {
+    pub column: Column,
+    /// What came since it opened is not in it, so that nothing moves under me. The first one leaves nothing out.
+    pub lines: Vec<Option<Choice>>,
+    /// The line that I am at.
+    pub at: usize,
+}
+
+impl Topic {
+    const ALL: [Self; 10] = [
+        Self::Agents,
+        Self::Sessions,
+        Self::Messages,
+        Self::Workspaces,
+        Self::Branches,
+        Self::PullRequests,
+        Self::Reviews,
+        Self::Daemon,
+        Self::HandedOver,
+        Self::Forges,
+    ];
+
+    /// None of a kind that this app does not know.
+    fn of(kind: &Kind) -> Option<Self> {
+        Some(match kind {
+            Kind::SessionStatusChanged { .. } => Self::Agents,
+            Kind::SessionStarted | Kind::SessionEnded | Kind::MainSessionNamed => Self::Sessions,
+            Kind::MessageSent { .. } => Self::Messages,
+            Kind::WorkspacePlaced
+            | Kind::WorkspaceAdopted
+            | Kind::WorkspaceArchived
+            | Kind::WorkspaceRemoved
+            | Kind::WorkspaceWithdrawn => Self::Workspaces,
+            Kind::ChangeAppeared | Kind::ChangeMoved { .. } | Kind::ChangeLeft => Self::Branches,
+            Kind::PullRequestChanged { .. } => Self::PullRequests,
+            Kind::VerdictGiven { .. } => Self::Reviews,
+            Kind::DaemonStarted { .. } | Kind::EventsMissed { .. } => Self::Daemon,
+            Kind::MessageHandedOver { .. } => Self::HandedOver,
+            Kind::ForgeAsked { .. } => Self::Forges,
+            Kind::Unknown => return None,
+        })
+    }
+
+    /// Whether there are entries of it among those that are `shown`.
+    fn is_in(self, shown: Shown) -> bool {
+        match (self, shown) {
+            (Self::HandedOver | Self::Forges, Shown::Facts) => false,
+            (_, Shown::Everything)
+            | (
+                Self::Agents
+                | Self::Sessions
+                | Self::Messages
+                | Self::Workspaces
+                | Self::Branches
+                | Self::PullRequests
+                | Self::Reviews
+                | Self::Daemon,
+                Shown::Facts,
+            ) => true,
+        }
+    }
+}
+
+impl Within {
+    fn of(entry: &Entry) -> Option<Self> {
+        if let Some(workspace) = words::workspace_of(entry) {
+            return Some(Self::Project(workspace.project.clone()));
+        }
+        match entry.subject.as_ref()? {
+            Subject::Change { repository, .. } => Some(Self::Repository(repository.clone())),
+            Subject::Forge { .. }
+            | Subject::Workspace { .. }
+            | Subject::Session { .. }
+            | Subject::Message { .. }
+            | Subject::Unknown => None,
+        }
+    }
 }
 
 impl Shown {
@@ -33,21 +156,39 @@ impl Shown {
 
 impl Filter {
     pub(crate) fn lets_in(&self, entry: &Entry) -> bool {
-        self.shown.has(entry) && self.has_the_words(entry)
+        let is_who = |who: &Who| words::who(entry.actor.as_ref()) == *who;
+        self.shown.has(entry)
+            && self.who.as_ref().is_none_or(is_who)
+            && self
+                .what
+                .is_none_or(|it| Topic::of(&entry.kind) == Some(it))
+            && self
+                .place
+                .as_ref()
+                .is_none_or(|it| Within::of(entry).as_ref() == Some(it))
+            && self.has_the_words(entry)
     }
 
     fn has_the_words(&self, entry: &Entry) -> bool {
         if self.words.trim().is_empty() {
             return true;
         }
-        let line = words::line(entry).to_lowercase();
+        let topic = Topic::of(&entry.kind).map_or("", words::topic);
+        let line = format!("{} {topic}", words::line(entry)).to_lowercase();
         let words = self.words.to_lowercase();
         words.split_whitespace().all(|word| line.contains(word))
     }
 
     /// Whether it leaves out more than what is [shown](Shown) does.
     pub fn is_narrowed(&self) -> bool {
-        !self.words.trim().is_empty()
+        let Self {
+            shown: _,
+            words,
+            who,
+            what,
+            place,
+        } = self;
+        !words.trim().is_empty() || who.is_some() || what.is_some() || place.is_some()
     }
 
     /// Without what narrows it.
@@ -57,4 +198,83 @@ impl Filter {
             ..Self::default()
         }
     }
+
+    pub(crate) fn shows(&mut self, shown: Shown) {
+        self.shown = shown;
+        self.what.take_if(|topic| !topic.is_in(shown));
+    }
+
+    /// What I chose of `column`.
+    pub fn chosen(&self, column: Column) -> Option<Choice> {
+        match column {
+            Column::Who => self.who.clone().map(Choice::Who),
+            Column::What => self.what.map(Choice::What),
+            Column::Where => self.place.clone().map(Choice::Where),
+        }
+    }
+
+    pub(crate) fn chooses(&mut self, column: Column, choice: Option<Choice>) {
+        match column {
+            Column::Who => self.who = None,
+            Column::What => self.what = None,
+            Column::Where => self.place = None,
+        }
+        match choice {
+            Some(Choice::Who(who)) => self.who = Some(who),
+            Some(Choice::What(topic)) => self.what = Some(topic),
+            Some(Choice::Where(place)) => self.place = Some(place),
+            None => {}
+        }
+    }
+
+    /// The choices of `column` over `entries`, at the one that I made before.
+    pub(crate) fn menu<'a>(
+        &self,
+        column: Column,
+        entries: impl Iterator<Item = &'a Entry>,
+    ) -> Menu {
+        let entries = entries.filter(|it| self.shown.has(it));
+        let chosen = self.chosen(column);
+        let mut choices: Vec<Choice> = match column {
+            Column::What => Topic::ALL
+                .into_iter()
+                .filter(|it| it.is_in(self.shown))
+                .map(Choice::What)
+                .collect(),
+            Column::Who => each(
+                entries.filter_map(|it| match words::who(it.actor.as_ref()) {
+                    Who::NotSaid => None,
+                    who => Some(Choice::Who(who)),
+                }),
+            ),
+            Column::Where => each(entries.filter_map(Within::of).map(Choice::Where)),
+        };
+        // Its last entry may have fallen out of the tail.
+        choices.extend(chosen.clone().filter(|it| !choices.contains(it)));
+        match column {
+            Column::What => {}
+            Column::Who | Column::Where => choices.sort_by_key(|it| match it {
+                Choice::Who(Who::Me) => (0, String::new()),
+                it => (1, words::choice(it)),
+            }),
+        }
+        let lines: Vec<_> = [None]
+            .into_iter()
+            .chain(choices.into_iter().map(Some))
+            .collect();
+        Menu {
+            column,
+            at: lines.iter().position(|it| *it == chosen).unwrap_or(0),
+            lines,
+        }
+    }
+}
+
+fn each(choices: impl Iterator<Item = Choice>) -> Vec<Choice> {
+    choices.fold(Vec::new(), |mut all, it| {
+        if !all.contains(&it) {
+            all.push(it);
+        }
+        all
+    })
 }

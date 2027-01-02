@@ -4,6 +4,7 @@ use komrade_hq_shell::{
     Binding, Focus, Group, Kind, Named, Offer, Symbol, bound_to, command_for, offered,
 };
 
+use crate::filter::Column;
 use crate::state::{JournalCommand, JournalState};
 
 /// Every named command of the journal. They are for the place in front, and its keys work while the keys are in it.
@@ -77,6 +78,30 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
     .with_symbol(Symbol::Search)
     .with_keys("/", &["/"]),
     Named::new(
+        "Filter the journal by who did it",
+        Group::Journal,
+        Kind::Moves,
+        JournalCommand::OpenMenu(Column::Who),
+        JournalState::is_in_front,
+    )
+    .with_symbol(Symbol::Filter),
+    Named::new(
+        "Filter the journal by what happened",
+        Group::Journal,
+        Kind::Moves,
+        JournalCommand::OpenMenu(Column::What),
+        JournalState::is_in_front,
+    )
+    .with_symbol(Symbol::Filter),
+    Named::new(
+        "Filter the journal by where it was",
+        Group::Journal,
+        Kind::Moves,
+        JournalCommand::OpenMenu(Column::Where),
+        JournalState::is_in_front,
+    )
+    .with_symbol(Symbol::Filter),
+    Named::new(
         "End the filter of the journal",
         Group::Journal,
         Kind::Moves,
@@ -112,6 +137,7 @@ impl JournalState {
     pub fn command_for(&self, key: &str, focus: Focus) -> Option<JournalCommand> {
         match focus {
             Focus::TextInPlace => return bound_to(&FIELD_KEYS, key, focus),
+            Focus::Tab if self.view().menu.is_some() => return in_a_menu(key),
             Focus::Tab | Focus::Commands | Focus::Session | Focus::Text | Focus::Menu => {}
         }
         let mut can_be_done = COMMANDS.iter().filter(|named| (named.when)(self));
@@ -121,5 +147,16 @@ impl JournalState {
     /// The commands that can be done now, as the palette offers them.
     pub fn commands(&self) -> Vec<Offer<JournalCommand>> {
         offered(COMMANDS, self)
+    }
+}
+
+/// While a menu is open it has the keys of the list.
+fn in_a_menu(key: &str) -> Option<JournalCommand> {
+    match key {
+        "j" | "down" => Some(JournalCommand::NextLine),
+        "k" | "up" => Some(JournalCommand::PreviousLine),
+        "enter" => Some(JournalCommand::ChooseTheLine),
+        "escape" => Some(JournalCommand::CloseMenu),
+        _ => None,
     }
 }
