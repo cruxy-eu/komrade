@@ -131,6 +131,17 @@ impl KomradeDirs {
         self.data.join("hq-in-front.toml")
     }
 
+    /// The lock of the one komrade HQ that is open for the daemon on the socket `daemon`, which the system lets go of when
+    /// that app ends. The file itself says nothing.
+    pub fn hq_lock(&self, daemon: &Path) -> PathBuf {
+        self.runtime.join(format!("{}.lock", hq_of(daemon)))
+    }
+
+    /// The Unix socket on which that komrade HQ is asked to bring its window to the front.
+    pub fn hq_socket(&self, daemon: &Path) -> PathBuf {
+        self.runtime.join(format!("{}.sock", hq_of(daemon)))
+    }
+
     /// The archive of the daemon: the database in which komrade keeps what it must not lose.
     pub fn archive_database(&self) -> PathBuf {
         self.data.join("archive.db")
@@ -178,6 +189,16 @@ impl KomradeDirs {
     pub fn socket(&self, name: &str) -> PathBuf {
         self.runtime.join(format!("{name}.sock"))
     }
+}
+
+/// What the files of the komrade HQ for `daemon` are called. The path of a Unix socket may have about a hundred bytes, so the
+/// one of the daemon is hashed: with FNV-1a, as two builds have to find the same name.
+fn hq_of(daemon: &Path) -> String {
+    let bytes = daemon.as_os_str().as_encoded_bytes();
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("hq-{hash:016x}")
 }
 
 /// The komrade-owned files of a repository (or worktree) rooted at a path.
@@ -239,6 +260,23 @@ mod tests {
             Path::new("/k/data/hq-recently-opened.toml")
         );
         assert_eq!(dirs.hq_in_front(), Path::new("/k/data/hq-in-front.toml"));
+    }
+
+    #[test]
+    fn each_daemon_has_an_hq_of_its_own_and_every_build_finds_the_same_one() {
+        let dirs = KomradeDirs::at("/k");
+        let (one, other) = (Path::new("a"), Path::new("/run/other.sock"));
+        // The hash of "a" that the authors of FNV publish.
+        assert_eq!(
+            dirs.hq_lock(one),
+            Path::new("/k/run/hq-af63dc4c8601ec8c.lock")
+        );
+        assert_eq!(
+            dirs.hq_socket(one),
+            Path::new("/k/run/hq-af63dc4c8601ec8c.sock")
+        );
+        assert_ne!(dirs.hq_lock(one), dirs.hq_lock(other));
+        assert_ne!(dirs.hq_socket(one), dirs.hq_socket(other));
     }
 
     #[test]

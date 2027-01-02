@@ -131,6 +131,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | A change is read only once Changes is in sight, and not while I work in a session of its workspace. | [Changes](domains/hq.md#changes) |
 | A session is attached to once it was in front for a quarter of a second. | [Terminal panes](domains/hq.md#terminal-panes) |
 | `⌥` types the character that the keyboard has there, and `esc` serves as Meta. | [Who gets the keys](domains/hq.md#who-gets-the-keys) |
+| When it cannot be told whether the app is open already, its window opens all the same. | [One window](domains/hq.md#one-window) |
 | "Refresh" and "Display options" in the menu bar are grey while something is open over the window. | [The menu bar](domains/hq.md#the-menu-bar) |
 | Archiving and removing are offered for the clone of a project too, and the daemon refuses it. | [Archiving and removing a workspace](domains/hq.md#archiving-and-removing-a-workspace) |
 | Closing the tab of a session asks first when a command is stopped or in the background there, and when the daemon does not say what runs. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
