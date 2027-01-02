@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use komrade_control_api::{RunId, StreamMessage};
 use komrade_hq_shell::SentBy;
-use komrade_journal_api::{Class, Entry, JournalChange, Keeping, Tail};
+use komrade_journal_api::{Entry, JournalChange, Keeping, Tail};
 use komrade_kernel::{EntryId, WorkspaceAddress};
 
+use crate::filter::{Filter, Shown};
 use crate::words;
 
 /// A message of the live stream of the journal.
@@ -30,7 +31,7 @@ pub enum Sight {
 }
 
 /// Something that I do in the journal. The next entry is the one below, which happened before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JournalCommand {
     Next,
     Previous,
@@ -43,10 +44,25 @@ pub enum JournalCommand {
     GoToWorkspace,
     /// The list was scrolled there.
     Scrolled(ReadingAt),
+    Show(Shown),
+    /// Shows everything in place of the facts, or the facts again.
+    ShowTheOther,
+    /// Goes to the field of the words.
+    GoToWords,
+    /// These are the words in the field now.
+    FilterByWords(String),
+    /// Goes from the field to the first entry that has the words.
+    KeepWords,
+    /// Empties the field, and leaves it once it is empty.
+    DropWords,
+    /// The keys went from the field to something else.
+    LeaveWords,
+    /// Filters by nothing any more.
+    Widen,
 }
 
 impl JournalCommand {
-    pub fn sent_by(self) -> SentBy {
+    pub fn sent_by(&self) -> SentBy {
         match self {
             Self::Scrolled(_) => SentBy::TheView,
             Self::Next
@@ -55,7 +71,15 @@ impl JournalCommand {
             | Self::OpenOrClose
             | Self::Leave
             | Self::GoToTheNewest
-            | Self::GoToWorkspace => SentBy::Me,
+            | Self::GoToWorkspace
+            | Self::Show(_)
+            | Self::ShowTheOther
+            | Self::GoToWords
+            | Self::FilterByWords(_)
+            | Self::KeepWords
+            | Self::DropWords
+            | Self::LeaveWords
+            | Self::Widen => SentBy::Me,
         }
     }
 }
@@ -64,6 +88,9 @@ impl JournalCommand {
 pub enum JournalEvent {
     /// I want to go to this workspace.
     WorkspaceAsked(WorkspaceAddress),
+    /// I went to the field of the words.
+    FieldEntered,
+    FieldLeft,
 }
 
 /// Which part of the list I read.
@@ -78,10 +105,12 @@ pub enum ReadingAt {
 /// What the place shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalView {
-    /// The facts, the newest first. Missing until the daemon said what there is. It is the same value for as long as
+    /// Those that the filter lets in, the newest first. Missing until the daemon said what there is. It is the same value for as long as
     /// they are.
     pub entries: Option<Arc<Vec<Entry>>>,
     pub selected: Option<Selected>,
+    /// It stays as it is while I am elsewhere.
+    pub filter: Filter,
     /// How many came while I read, and are not listed yet.
     pub came: usize,
     pub older: Older,
@@ -175,6 +204,7 @@ impl Default for JournalView {
         Self {
             entries: None,
             selected: None,
+            filter: Filter::default(),
             came: 0,
             older: Older::None,
             keeping: Keeping::Kept,
@@ -258,25 +288,26 @@ impl JournalState {
         let Some((_, tail)) = &self.said else {
             let before = std::mem::take(&mut self.view);
             self.view.went_to_the_newest = before.went_to_the_newest;
+            self.view.filter = before.filter;
             return;
         };
-        let facts = || {
-            let entries = tail.entries.iter().rev();
-            entries.filter(|it| match it.class {
-                // What is hidden is missed, so what is not known to be traffic is listed.
-                Class::Fact | Class::Unknown => true,
-                Class::Traffic => false,
-            })
-        };
-        let is_listed = |at: u64| move |it: &&Entry| it.number.get() <= at;
+        let filter = &self.view.filter;
+        let entries = tail.entries.iter().rev();
+        let let_in: Vec<&Entry> = entries.filter(|it| filter.lets_in(it)).collect();
+        let is_listed = |at: u64| move |it: &&&Entry| it.number.get() <= at;
         // Once nothing is left of what I read, there is nothing to hold still.
         self.holds_at
-            .take_if(|at| !facts().any(|it| is_listed(*at)(&it)));
+            .take_if(|at| !let_in.iter().any(|it| is_listed(*at)(&it)));
         let listed: Vec<Entry> = match self.holds_at {
-            Some(at) => facts().filter(is_listed(at)).cloned().collect(),
-            None => facts().cloned().collect(),
+            Some(at) => let_in
+                .iter()
+                .filter(is_listed(at))
+                .copied()
+                .cloned()
+                .collect(),
+            None => let_in.iter().copied().cloned().collect(),
         };
-        self.view.came = facts().count() - listed.len();
+        self.view.came = let_in.len() - listed.len();
         self.view.keeping = tail.keeping.clone();
         let first = tail.entries.front();
         self.view.older = match first.is_some_and(|it| it.number > NonZeroU64::MIN) {
@@ -354,9 +385,37 @@ impl JournalState {
                 return workspace.map(JournalEvent::WorkspaceAsked);
             }
             JournalCommand::Scrolled(reading_at) => self.view.reading_at = reading_at,
+            JournalCommand::Show(shown) => self.filters(|filter| filter.shown = shown),
+            JournalCommand::ShowTheOther => self.filters(|filter| {
+                filter.shown = match filter.shown {
+                    Shown::Facts => Shown::Everything,
+                    Shown::Everything => Shown::Facts,
+                };
+            }),
+            JournalCommand::GoToWords => return Some(JournalEvent::FieldEntered),
+            JournalCommand::FilterByWords(words) => self.filters(|filter| filter.words = words),
+            JournalCommand::KeepWords => {
+                self.goes_by(|at| at);
+                self.holds_still();
+                return Some(JournalEvent::FieldLeft);
+            }
+            JournalCommand::DropWords => {
+                if self.view.filter.words.is_empty() {
+                    return Some(JournalEvent::FieldLeft);
+                }
+                self.filters(|filter| filter.words.clear());
+            }
+            JournalCommand::LeaveWords => return Some(JournalEvent::FieldLeft),
+            JournalCommand::Widen => self.filters(|filter| *filter = filter.widened()),
         }
         self.holds_still();
         None
+    }
+
+    /// Filters by something else, which lists the newest of it.
+    fn filters(&mut self, change: impl FnOnce(&mut Filter)) {
+        change(&mut self.view.filter);
+        self.goes_to_the_newest();
     }
 
     /// Goes to the entry whose place `to` makes of the one that I am at, or to the first one when I am at none.
@@ -388,6 +447,17 @@ impl JournalState {
             self.holds_at = newest.map(|it| it.number.get());
         }
         self.points();
+    }
+
+    pub(crate) fn is_in_front(&self) -> bool {
+        match self.sight {
+            Sight::InFront => true,
+            Sight::Away => false,
+        }
+    }
+
+    pub(crate) fn is_narrowed(&self) -> bool {
+        self.view.filter.is_narrowed()
     }
 
     pub(crate) fn lists_something(&self) -> bool {

@@ -667,7 +667,7 @@ A place is a screen of its own that is about no workspace.
   The tabs are as I left them, with the keys where they were.
 - **The keys of the tabs do nothing in a place**, because the tabs are not in sight.
 - **The Hotline, the Walkie Talkie and the Journal are built**, and the others come with what they show.
-  Of the Journal the [list of the facts](journal.md#what-is-built-of-it) is built, and no filter yet.
+  Of the Journal the [list and its filter](journal.md#what-is-built-of-it) are built.
 - **The main screen draws none of them**, and the list has no rows for them.
   The Hotline and the Briefing are [reached](#reaching-them) by one word above it.
   *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, as the Walkie Talkie and the Journal.

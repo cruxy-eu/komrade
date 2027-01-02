@@ -4585,6 +4585,20 @@ fn the_journal_is_followed_only_while_its_place_is_in_front() {
 }
 
 #[test]
+fn the_words_of_the_journal_are_typed_in_their_field_and_the_keys_come_back() {
+    let mut hq = at_the_journal();
+    press(&mut hq, "/");
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+    assert_eq!(hq.view().keys_in, Area::Main);
+    for key in ["j", "a", "x"] {
+        assert_eq!(hq.command_for(key), None, "{key} is text");
+    }
+    press(&mut hq, "enter");
+    assert_eq!(hq.focus(), Focus::Tab);
+    assert!(hq.view().journal.selected.is_some());
+}
+
+#[test]
 fn escape_closes_the_entry_then_leaves_it_and_then_the_journal() {
     let mut hq = at_the_journal();
     assert_eq!(hq.view().keys_in, Area::Main);
