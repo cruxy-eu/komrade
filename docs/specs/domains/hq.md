@@ -552,8 +552,12 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
   Its clients detach, the sessions run on in tmux, and `tmux attach` from a shell still reaches each.
 - **A terminal is drawn by a terminal emulator**, `alacritty_terminal`, as a grid that gpui draws.
   See [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
-- **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window, and so does the room around it.
+- **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window.
   The size is a [setting](#settings), kept in `hq.toml`.
+- **The cells of a terminal fill its pane**, from its left edge and right under the line of the tabs, with no room at any side.
+  What is left over, because a pane is no whole number of cells, is at the right and at the bottom, in the background of the terminal.
+  The line between two panes covers no cell.
+  *Assumed*: the mouse has that line two points beside it too, so a press on the very edge of a cell there drags the line.
 - **The lines of boxes join** from cell to cell and from row to row, light, heavy, double and dashed ones: HQ draws them, and no font does.
 - **The symbols of a Nerd Font are drawn from one that is installed**, when the font of the terminal lacks them, as those in the prompts of a shell.
   One of symbols alone comes first, then one whose symbols are as wide as a letter, then any other.

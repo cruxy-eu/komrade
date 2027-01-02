@@ -5267,7 +5267,7 @@ mod tests {
         cx.run_until_parked();
         let alone = rooms(&mut cx);
         assert_eq!(alone.len(), 1);
-        assert!(alone[0] > both[0] + both[1], "{alone:?} and {both:?}");
+        assert!(alone[0] >= both[0] + both[1], "{alone:?} and {both:?}");
     }
 
     /// The name of each tab, by pane.
