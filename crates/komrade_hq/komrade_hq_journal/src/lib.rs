@@ -10,11 +10,13 @@
 //! | [`JournalCommand`], [`COMMANDS`] | What I do there, with its names and its keys. |
 //! | [`Filter`], [`Menu`] | Which entries are listed, and the choices of a column. |
 //! | [`lines`] | The entries under the days on which they happened. |
+//! | [`forge`] | What is left at a forge, and what it was asked. |
 //! | [`words`] | What the window says of an entry. |
 
 mod commands;
 mod filter;
 pub mod fixtures;
+pub mod forge;
 mod lines;
 mod state;
 #[cfg(all(feature = "ui", target_os = "macos"))]
