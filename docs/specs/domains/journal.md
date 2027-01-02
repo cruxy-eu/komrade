@@ -315,9 +315,22 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
 - **An entry of a branch or a pull request has a repository and no project**, because it names no workspace.
   Where has the repositories next to the projects for that.
 - **An entry opens next to the list**, with what it holds.
-  `G` `W` goes to its workspace, where it names one.
+- **An open entry leads to what it is about**, with a button for each way that it has.
+  `G` `S` goes to its session, `G` `C` to its changes, and `G` `W` to its workspace.
+  A session that ended has no way to it.
+  The session of a message is the one that sent it.
+  The entry has only its name of then, so HQ goes to the workspace when no session there is called so now.
+- **An open message has its conversation under it**: every message of its safehouse in the tail, and when each was handed over, whether the filter lets them in or not.
+  A reply stands under the message that it replies to, and what is under the same one is in the order in which it happened.
+  A message that is alone has none.
+- **A click on a line of the conversation opens that entry.**
+  *Assumed*: what of the filter keeps it out of the list gives way.
+- **A conversation says that it began before**, when one of its messages replies to one that the tail does not have.
+  A message from before komrade kept it says that it is not known whether it is a reply, and stands for itself.
+- *Assumed*: **a reply stands in by five steps at most**, so that a long exchange keeps room for its words.
 - **Nothing moves while I read.**
   While I am at an entry, further down or in a menu, what comes waits, and a button says how many came that the filter lets in, and goes to them.
+  A conversation has what had happened when I came to its entry.
 - **The journal is followed only while its place is in front.**
   Once I leave it, HQ lets go of the entries.
 - **What is older than the tail is not listed**, and the last line says so.

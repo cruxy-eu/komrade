@@ -793,6 +793,19 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Journal(JournalEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }
+        Event::Journal(JournalEvent::SessionAsked { workspace, session }) => {
+            vec![Routed::Inbox(InboxInput::GoToSession {
+                workspace,
+                session,
+            })]
+        }
+        Event::Journal(JournalEvent::SenderAsked(sender)) => {
+            vec![Routed::Inbox(InboxInput::GoToSender { sender })]
+        }
+        Event::Journal(JournalEvent::ChangesAsked(change)) => {
+            let goes = InboxCommand::GoToChange { change };
+            vec![Routed::Inbox(InboxInput::Command(goes))]
+        }
         Event::Questions(QuestionsEvent::Waits(waits)) => {
             vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]
         }

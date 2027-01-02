@@ -16,6 +16,7 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, InboxInput, SelectedRow,
 };
+use komrade_hq_journal::JournalCommand;
 use komrade_hq_mail::replies::{
     Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
 };
@@ -4627,4 +4628,31 @@ fn an_entry_of_the_journal_leads_to_its_workspace() {
     assert_eq!(hq.view().front, Screen::Workspace);
     let open = hq.view().tabs.open.map(|it| it.name.clone());
     assert_eq!(open.as_deref(), Some("fail-fetch"));
+}
+
+#[test]
+fn an_entry_of_the_journal_leads_to_the_session_that_sent_it_and_to_its_changes() {
+    let goes = |key: &str, is_it: fn(&komrade_journal_client::Kind) -> bool| {
+        let mut hq = at_the_journal();
+        let entries = hq.view().journal.entries.clone().expect("the fixtures");
+        let entry = entries.iter().find(|it| is_it(&it.kind)).expect("one");
+        let press = Command::Journal(JournalCommand::Press(entry.number));
+        hq.handle(Input::Command(press), morning());
+        assert_eq!(hq.key("g", morning()), Pressed::Waits);
+        let Pressed::Runs(goes) = hq.key(key, morning()) else {
+            panic!("it goes there");
+        };
+        hq.handle(Input::Command(goes), morning());
+        assert_eq!(hq.view().front, Screen::Workspace);
+        hq.view().tabs.front().cloned()
+    };
+    let sender = goes(
+        "s",
+        |kind| matches!(kind, komrade_journal_client::Kind::MessageSent { to, .. } if to.to_string() == "claude@platform/backup-resume"),
+    );
+    assert!(matches!(sender, Some(Tab::Session(_))), "{sender:?}");
+    let changes = goes("c", |kind| {
+        matches!(kind, komrade_journal_client::Kind::ChangeMoved { .. })
+    });
+    assert_eq!(changes, Some(Tab::Changes));
 }

@@ -10,7 +10,8 @@ use komrade_hq_shell::{
     Within, WorkspaceLayout, bound_to, offered,
 };
 use komrade_kernel::{
-    FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
+    FolderName, ProjectName, Repository, RepositoryCode, SessionAddress, SessionId,
+    WorkspaceAddress,
 };
 use komrade_review_api::{Group, Inbox, InboxChange, Row};
 use komrade_sessions_api::{SessionList, SessionListChange};
@@ -81,6 +82,8 @@ pub enum InboxInput {
         workspace: WorkspaceAddress,
         session: SessionId,
     },
+    /// Go to the session that had this address when it sent a message, or to its workspace when none is called so now.
+    GoToSender { sender: SessionAddress },
     /// I asked for what GitHub says now, on another screen. When a refresh asks it nothing, I am told why.
     GitHubWanted,
     /// I typed, in a session or in a field, or a field opened: the selection stays at its workspace, whatever I
@@ -569,6 +572,21 @@ impl InboxState {
                     events.push(InboxEvent::SessionChosen(session));
                 }
                 None => events.push(InboxEvent::Say(is_not_listed(&workspace))),
+            },
+            InboxInput::GoToSender { sender } => match self.row_of(&sender.workspace) {
+                Some(row) => {
+                    self.go_there(&row, &mut events);
+                    let tile = view::open_tile(self);
+                    let sessions = tile.map(|it| view::tile_sessions(it.row, &self.sessions));
+                    let mut sessions = sessions.into_iter().flatten();
+                    events.push(
+                        match sessions.find(|it| sender.session.as_str() == it.name) {
+                            Some(session) => InboxEvent::SessionChosen(session.id),
+                            None => InboxEvent::WentToTheWorkspace,
+                        },
+                    );
+                }
+                None => events.push(InboxEvent::Say(is_not_listed(&sender.workspace))),
             },
             InboxInput::WorkspaceMade { workspace } => {
                 // It may have the name of one that ended, whose row I never saw go.

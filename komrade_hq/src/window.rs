@@ -2411,6 +2411,47 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_click_on_a_line_of_a_conversation_opens_it_and_a_way_leads_out(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
+        let reply = entries.iter().find(|it| {
+            let replies = komrade_journal_client::RepliesTo::Message {
+                id: "msg-7f3a9c-813".parse().expect("a message"),
+            };
+            matches!(&it.kind, komrade_journal_client::Kind::MessageSent { replies_to, .. } if *replies_to == replies)
+        });
+        let press =
+            komrade_hq_journal::JournalCommand::Press(reply.expect("the fixtures have one").number);
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| hq.command(Command::Journal(press), window, cx))
+        });
+        cx.run_until_parked();
+
+        let view = journal(&hq, &mut cx);
+        let open = view.open().expect("it is open");
+        let first = open.conversation.as_ref().expect("it has one").lines[0]
+            .entry
+            .number;
+        let selector: &'static str = format!("said-{first}").leak();
+        let line = cx.debug_bounds(selector).expect("it is drawn");
+        click(&mut cx, line.center(), 1);
+        assert_eq!(
+            journal(&hq, &mut cx)
+                .open()
+                .expect("it is open")
+                .entry
+                .number,
+            first
+        );
+
+        let way = cx.debug_bounds("go-to-the-workspace").expect("it is drawn");
+        click(&mut cx, way.center(), 1);
+        let front = cx.update(|_, cx| hq.read(cx).hq.view().front);
+        assert_eq!(front, Screen::Workspace);
+    }
+
+    #[gpui::test]
     fn where_it_was_has_room_in_a_small_window_without_an_open_entry(cx: &mut TestAppContext) {
         let (hq, mut cx) = at_the_journal(cx);
         let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
