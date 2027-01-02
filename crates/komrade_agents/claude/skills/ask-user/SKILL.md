@@ -12,7 +12,7 @@ A good question is decided in seconds, from its own words.
 
 - **The user is talking with you**, and you can do nothing without the answer: use your own question dialog, with the same care.
   It is on the user's list too, and it stops you until it is answered.
-  Say in the description of each answer what it leads to, put "(Recommended)" at the one that you would take, and say in the question when it cannot be undone.
+  Say in the description of each answer what it leads to, give it a sketch in its `preview` when you ask which code to write, put "(Recommended)" at the one that you would take, and say in the question when it cannot be undone.
 - **You work by yourself, or can go on with something else**: `komrade ask '<the question>'`, as below, also before something that cannot be undone. Say `--final` then.
   The answer counts, so do not ask again at your terminal.
 - **Never end a turn with a question in plain text.** It is on no list, and looks like finished work.
@@ -52,6 +52,9 @@ komrade ask 'Which branch does the fix for the lost lock go on?' \
 - **`--without-an-answer`** says what you do when the user says nothing, when you would do something. Never something that is final.
 - **`--ticket SHOP-41`** names the ticket that you work on, by its key, when you know it.
 - **When nobody can decide it without reading the code, say so** in the body, and name the files, the lines and the commit. Otherwise the user should not have to look anything up.
+- **When you ask which code to write, give each answer a short sketch of it**, so that the user can compare them.
+  It stands in a block of code after what the answer leads to, and is only what differs: names, types and a call, 3 to 15 lines.
+- **All of these texts are Markdown**, and the user sees them drawn. Put every name from the code in backticks: `__init__` without them is a bold "init".
 - **Background is a few sentences**, in `--body`. One with a quote in it goes over the standard input:
 
 ```bash
@@ -64,7 +67,26 @@ It's read in one place only, src/sync.rs:88-120 at 4f2c1e9, and written nowhere 
 EOF
 ```
 
-Put each text in single quotes, with no apostrophe in it.
+With sketches:
+
+````bash
+komrade ask 'Who says that a file was read already?' \
+  --option 'the reader: a second read does not compile
+
+```rust
+fn read(self) -> Result<Rows, ReadError>
+```' \
+  --option 'the caller: each caller has to look, and a second read fails when it runs
+
+```rust
+fn read(&mut self) -> Result<Rows, ReadError>
+// ReadError::ReadAlready
+```' \
+  --recommend 'the reader: nobody can forget it' \
+  --can-undo
+````
+
+Put each text in single quotes, with no apostrophe in it, in a sketch neither.
 A `: ` that is part of an answer is written `\: `.
 
 A bad one:

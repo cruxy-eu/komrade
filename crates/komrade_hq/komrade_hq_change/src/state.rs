@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
+use komrade_hq_prose::WebPage;
 use komrade_hq_shell::{
     Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, Sends, SentBy,
     ShownWorktree, StepId, Toast, ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom,
@@ -27,7 +28,6 @@ use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
 use crate::marking::{ChangeMark, Marking, NotMarked};
 use crate::options::{ChangeOptions, DiffScope, FileTree, OpensOn, OverviewLayout};
 use crate::overview::{Overview, OverviewCommand, OverviewEvent, OverviewView};
-use crate::prose::WebPage;
 use crate::ring::{Opens, RingInput};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlasts_the_opening};
 use crate::side::{

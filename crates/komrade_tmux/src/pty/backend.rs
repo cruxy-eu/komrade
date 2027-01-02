@@ -9,6 +9,7 @@ use crate::client::{Client, Execute, NewSessionOutput, Operations};
 use crate::prelude::*;
 use crate::{CarriedOut, Context, TmuxContext, TmuxError};
 
+use super::first_line::with_first_line;
 use super::{TmuxPty, TmuxSession};
 
 /// PTY backend where each session is a tmux session on the default tmux
@@ -202,6 +203,31 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             name: name.clone(),
             reason,
         })
+    }
+
+    fn spawn_shell_after(
+        &self,
+        line: &str,
+        name: &PtyName,
+        cwd: &Path,
+    ) -> exn::Result<TmuxPty<C>, SpawnError> {
+        let failed = |reason: String| SpawnError::ShellFailed {
+            name: name.clone(),
+            reason,
+        };
+        // No session is asked for yet, so whatever becomes of this, none started.
+        let default = self.client().default_shell().execute();
+        let default = default.map_err(|error| failed(error.to_string().trim().to_owned()))?;
+        let created = self
+            .client()
+            .new_session()
+            .detached()
+            .print("#{session_id}")
+            .session_name(name.as_str())
+            .start_directory(&cwd.to_string_lossy())
+            .program(&with_first_line(line, &default))
+            .execute();
+        self.came_to(created, name, cwd, failed)
     }
 
     /// The name is looked up in the list of the sessions: tmux itself takes a name for an ID, a client or a pattern

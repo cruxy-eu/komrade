@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
     Pty, PtyBackend, PtyName, PtySize, PtyStream, RenameError, Sizing, StreamEnd, Streamed,
-    TypeError,
 };
 use komrade_session::{
     Question, QuestionAnswer, Seat as _, SeatError, SeatName, Show, Sits, TerminalName,
@@ -135,18 +134,6 @@ impl Server {
     fn run(&self, args: &[&str]) {
         let ran = self.tmux.backend().command(&Line(args)).output().unwrap();
         assert!(ran.status.success(), "{args:?}: {ran:?}");
-    }
-
-    /// The options of its status line that `session` has of its own.
-    fn status_of(&self, session: &str) -> Vec<String> {
-        let own = Client::with_backend(self.tmux.backend())
-            .show_options()
-            .target(&format!("={session}:"))
-            .execute()
-            .unwrap();
-        let mut lines = own.lines;
-        lines.retain(|line| line.starts_with("status"));
-        lines
     }
 
     fn says(&self, session: &str, format: &str) -> String {
@@ -689,111 +676,6 @@ fn a_client_goes_when_the_daemon_is_killed() {
     assert!(server.session("fix").is_alive().unwrap());
 }
 
-/// Runs `shell` with a configuration of its own in `home`, which takes a second and may set the keys of vi.
-fn slow_shell(shell: &str, vi: Option<&str>, home: &Path) -> String {
-    let (file, start) = match shell {
-        "bash" => (".bashrc", "bash --rcfile \"$HOME/.bashrc\" -i"),
-        "zsh" => (".zshrc", "zsh -i"),
-        "fish" => (".config/fish/config.fish", "fish -i"),
-        other => panic!("{other} is not tried"),
-    };
-    let file = home.join(file);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let configuration = format!("sleep 1\n{}\n", vi.unwrap_or_default());
-    std::fs::write(file, configuration).unwrap();
-    // Ubuntu's own configuration of zsh may ask about the owners of its files.
-    let home = home.display();
-    format!(
-        "HOME='{home}' ZDOTDIR='{home}' skip_global_compinit=1; export HOME ZDOTDIR skip_global_compinit; exec {start}"
-    )
-}
-
-#[test]
-fn what_i_type_while_a_shell_starts_is_not_in_front_of_the_line_that_is_typed_for_me() {
-    let vi = [
-        ("bash", "set -o vi"),
-        ("zsh", "bindkey -v"),
-        ("fish", "fish_vi_key_bindings"),
-    ];
-    for (shell, keys_of_vi) in vi {
-        if Command::new(shell).arg("--version").output().is_err() {
-            assert!(std::env::var_os("CI").is_none(), "`{shell}` is not there");
-            continue;
-        }
-        for vi in [None, Some(keys_of_vi)] {
-            let server = Server::with(&["other"]);
-            let home = server.dir.path().join("home");
-            let start = slow_shell(shell, vi, &home);
-            let name = PtyName::new("shell");
-            let pty = server.sessions().spawn(&start, &name, &home).unwrap();
-            let is_there = |file: &str| home.join(file).exists();
-            let i_type = |keys: &[&str]| {
-                server.run(&[&["send-keys", "-t", "=shell:"], keys].concat());
-            };
-
-            // tmux lets the keys in by itself after 15 seconds, so none is typed near that.
-            let i_type_until = Instant::now() + Duration::from_secs(10);
-            pty.keep_keys_out("it starts").unwrap();
-            let status = server.status_of("shell").join("\n");
-            assert!(status.contains("it starts"), "{status}");
-            assert_eq!(server.says("shell", "#{pane_input_off}").trim(), "1");
-            i_type(&["touch wrong "]);
-            i_type(&["Escape"]);
-            until("the line is typed", || {
-                if Instant::now() < i_type_until {
-                    i_type(&["touch wrong "]);
-                }
-                match pty.type_line("touch right") {
-                    Ok(()) => true,
-                    Err(error) if matches!(*error, TypeError::NotReady) => false,
-                    Err(error) => panic!("{shell}: {error}"),
-                }
-            });
-
-            assert!(server.status_of("shell").is_empty());
-            until("the line runs", || is_there("right"));
-            assert!(!is_there("wrong"), "{shell}, {vi:?}");
-            assert_eq!(server.says("shell", "#{pane_input_off}").trim(), "0");
-            // What the line ran is over, and the shell takes my keys.
-            until("i type again", || {
-                i_type(&["touch after", "Enter"]);
-                is_there("after")
-            });
-        }
-    }
-}
-
-#[test]
-fn keys_that_nobody_lets_in_again_come_in_by_themselves() {
-    let server = Server::with(&["fix", "gone"]);
-    let gone = server.session("gone");
-    let session = server.session("fix");
-    // tmux may take it for the client of whoever keeps them out, and it closes before they come in.
-    let window = server.window("fix");
-
-    gone.keep_keys_out("it starts").unwrap();
-    session.keep_keys_out("it starts").unwrap();
-    gone.kill().unwrap();
-    drop(window);
-
-    let is_off = || server.says("fix", "#{pane_input_off}").trim() == "1";
-    assert!(is_off());
-    until("tmux lets them in", || !is_off());
-    until("it says so no more", || server.status_of("fix").is_empty());
-}
-
-#[test]
-fn a_status_line_that_a_session_has_of_its_own_stays() {
-    let server = Server::with(&["fix"]);
-    server.run(&["set-option", "-t", "=fix:", "status", "off"]);
-    let session = server.session("fix");
-
-    session.keep_keys_out("it starts").unwrap();
-    assert_eq!(server.status_of("fix"), ["status off"]);
-    session.let_keys_in().unwrap();
-    assert_eq!(server.status_of("fix"), ["status off"]);
-}
-
 fn signal(process: u32, signal: Signal) {
     let process = Pid::from_raw(process.try_into().unwrap()).unwrap();
     kill_process(process, signal).unwrap();
@@ -866,4 +748,219 @@ fn a_question_over_a_client_that_shows_another_popup_has_no_answer() {
     });
 
     assert_eq!(ask(&says_yes).unwrap(), QuestionAnswer::Yes);
+}
+
+/// A shell of which tmux starts one in each new pane, with a slow configuration of its own in `home`.
+struct MyShell {
+    program: String,
+    home: std::path::PathBuf,
+    server: Server,
+}
+
+/// What tmux is told of the shell of a new pane.
+#[derive(Debug, Clone, Copy)]
+enum Told {
+    DefaultShell,
+    /// `default-command` too, as the same shell. fish waits then for a shell that it starts.
+    DefaultCommandToo,
+}
+
+impl MyShell {
+    /// `None` when `shell` is not on this machine. CI has them all.
+    fn new(shell: &str, told: Told) -> Option<Self> {
+        let paths = std::env::var_os("PATH").unwrap_or_default();
+        let found = std::env::split_paths(&paths).map(|directory| directory.join(shell));
+        let Some(program) = found.into_iter().find(|file| file.is_file()) else {
+            assert!(std::env::var_os("CI").is_none(), "`{shell}` is not there");
+            return None;
+        };
+        let program = program.to_string_lossy().into_owned();
+        let server = Server::with(&["other"]);
+        let home = server.dir.path().join("home");
+        let posix = "sleep 1\nexport CONFIGURED=yes\n";
+        let files: &[(&str, String)] = match shell {
+            "bash" => &[(
+                ".bash_profile",
+                format!("{posix}hook() {{ export HOOKED=yes; }}\nPROMPT_COMMAND=hook\n"),
+            ), (".bashrc", ". ~/.bash_profile\n".to_owned())],
+            "zsh" => &[(
+                ".zshrc",
+                format!("{posix}hook() {{ export HOOKED=yes; }}\nprecmd_functions=(hook)\n"),
+            )],
+            "fish" => &[(
+                ".config/fish/config.fish",
+                "sleep 1\nset -gx CONFIGURED yes\nfunction hook --on-event fish_prompt\nset -gx HOOKED yes\nend\n"
+                    .to_owned(),
+            )],
+            other => panic!("{other} is not tried"),
+        };
+        for (file, text) in files {
+            let file = home.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let at_home = home.to_str().unwrap();
+        // Ubuntu's own configuration of zsh may ask about the owners of its files.
+        for (name, value) in [
+            ("HOME", at_home),
+            ("ZDOTDIR", at_home),
+            ("skip_global_compinit", "1"),
+        ] {
+            server.run(&["set-environment", "-g", name, value]);
+        }
+        server.run(&["set-option", "-g", "default-shell", &program]);
+        match told {
+            Told::DefaultShell => {}
+            Told::DefaultCommandToo => {
+                server.run(&["set-option", "-g", "default-command", &program]);
+            }
+        }
+        Some(Self {
+            program,
+            home,
+            server,
+        })
+    }
+
+    /// Its configuration does `line` too, as the last thing.
+    fn configured(&self, line: &str) {
+        use std::io::Write as _;
+
+        for file in [".bash_profile", ".zshrc", ".config/fish/config.fish"] {
+            let mut opened = std::fs::OpenOptions::new();
+            if let Ok(mut file) = opened.append(true).open(self.home.join(file)) {
+                writeln!(file, "{line}").unwrap();
+            }
+        }
+    }
+
+    fn runs_first(&self, line: &str) {
+        let name = PtyName::new("shell");
+        let sessions = self.server.sessions();
+        sessions.spawn_shell_after(line, &name, &self.home).unwrap();
+    }
+
+    fn press(&self, keys: &[&str]) {
+        let keys = [&["send-keys", "-t", "=shell:"], keys].concat();
+        self.server.run(&keys);
+    }
+
+    fn has(&self, file: &str) -> bool {
+        self.home.join(file).exists()
+    }
+
+    fn read(&self, file: &str) -> String {
+        std::fs::read_to_string(self.home.join(file)).unwrap_or_default()
+    }
+
+    /// Waits until the shell that follows takes what I type.
+    #[track_caller]
+    fn takes_my_keys(&self) {
+        until("i type in the shell that follows", || {
+            self.press(&["touch after", "Enter"]);
+            self.has("after")
+        });
+    }
+}
+
+/// Each shell with each of what tmux can be told of it.
+fn my_shells() -> impl Iterator<Item = MyShell> {
+    let shells = ["bash", "zsh", "fish"].into_iter();
+    let told = [Told::DefaultShell, Told::DefaultCommandToo];
+    shells.flat_map(move |shell| {
+        told.into_iter()
+            .filter_map(move |told| MyShell::new(shell, told))
+    })
+}
+
+#[test]
+fn a_line_runs_first_with_the_environment_of_my_shell_whatever_i_type_meanwhile_and_my_shell_follows()
+ {
+    for shell in my_shells() {
+        shell.runs_first("echo \"$CONFIGURED $HOOKED it's #1\" > ran; cat > typed");
+        shell.press(&["hello", "Enter"]);
+
+        until("the line runs", || shell.has("typed"));
+        assert_eq!(shell.read("ran"), "yes yes it's #1\n", "{}", shell.program);
+        until("it gets what i typed", || shell.read("typed") == "hello\n");
+
+        shell.press(&["C-c"]);
+        shell.takes_my_keys();
+    }
+}
+
+#[test]
+fn a_program_that_i_stop_comes_back_and_the_pane_is_never_without_it() {
+    for shell in my_shells() {
+        // The `cat` of macOS ends with an error when it is stopped while it reads.
+        shell.runs_first("touch ran; perl -pe 'BEGIN { $| = 1 }' > typed");
+        until("the line runs", || shell.has("typed"));
+
+        for line in ["one", "two"] {
+            shell.press(&["C-z"]);
+            until("it is back", || {
+                shell.press(&[line, "Enter"]);
+                shell.read("typed").contains(line)
+            });
+        }
+
+        shell.press(&["C-c"]);
+        shell.takes_my_keys();
+    }
+}
+
+#[test]
+fn a_program_that_stops_itself_comes_back_next_to_a_job_in_the_background() {
+    for shell in my_shells() {
+        shell.configured("sleep 60 &");
+        shell.runs_first("sh -c 'kill -STOP $$; touch back; cat > typed'");
+        until("it is back", || shell.has("back"));
+
+        shell.press(&["hello", "Enter"]);
+        until("it gets what i type", || shell.read("typed") == "hello\n");
+
+        shell.press(&["C-c"]);
+        shell.takes_my_keys();
+    }
+}
+
+#[test]
+fn my_shell_follows_whatever_job_is_left_in_the_background() {
+    for (configured, line) in [
+        ("sleep 60 &", "touch ran"),
+        ("true &", "sleep 1; touch ran"),
+        ("", "sh -c 'sleep 4; touch kept' & touch ran"),
+    ] {
+        for shell in my_shells() {
+            shell.configured(configured);
+            shell.runs_first(line);
+            until("the line runs", || shell.has("ran"));
+            shell.takes_my_keys();
+            if line.contains("kept") {
+                until(&format!("the job goes on in {}", shell.program), || {
+                    shell.has("kept")
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_as_long_as_a_command_may_be_runs() {
+    for shell in my_shells() {
+        // `CommandLine::LONGEST` of `komrade_sessions_api`.
+        let line = format!("{:<15000}", "touch ran; true");
+        shell.runs_first(&line.replace("  ", " x"));
+        until("the line runs", || shell.has("ran"));
+    }
+}
+
+#[test]
+fn a_line_that_fails_leaves_my_shell() {
+    for line in ["no-such-program-of-mine", "exit 3", "echo 'not closed"] {
+        for shell in my_shells() {
+            shell.runs_first(line);
+            shell.takes_my_keys();
+        }
+    }
 }

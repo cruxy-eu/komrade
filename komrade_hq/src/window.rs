@@ -905,7 +905,9 @@ impl HqWindow {
         if view.focus == Focus::Menu {
             return;
         }
-        let command = self.mail.command_of(event, view.mail, view.focus, cx);
+        let command = self
+            .mail
+            .command_of(event, view.mail, view.focus, window, cx);
         if let Some(command) = command {
             self.command(Command::Mail(command), window, cx);
         }
@@ -923,7 +925,9 @@ impl HqWindow {
         if view.focus == Focus::Menu {
             return;
         }
-        let command = self.journal.command_of(event, view.journal, view.focus, cx);
+        let command = self
+            .journal
+            .command_of(event, view.journal, view.focus, window, cx);
         if let Some(command) = command {
             self.command(Command::Journal(command), window, cx);
         }
@@ -1669,6 +1673,102 @@ mod tests {
         cx.executor().advance_clock(MINUTE);
         cx.run_until_parked();
         assert_eq!(later(&mut cx), 0);
+    }
+
+    #[gpui::test]
+    fn a_sketch_in_a_choice_is_code_and_a_link_in_it_opens_and_answers_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_keystrokes("g b");
+        cx.run_until_parked();
+        let questions = cx.update(|_, cx| hq.read(cx).hq.view().questions.rows.len());
+        for _ in 0..questions {
+            if cx.debug_bounds("leads-to:0:2-1-code").is_some() {
+                break;
+            }
+            cx.simulate_keystrokes("j");
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        let of = |cx: &mut VisualTestContext, name| cx.debug_bounds(name).expect("it is drawn");
+        let long = of(&mut cx, "leads-to:0:1-1-lines");
+        let short = of(&mut cx, "leads-to:0:2-1-lines");
+        let room = of(&mut cx, "leads-to:0:1-1-code");
+        assert!(long.size.width > room.size.width, "no line is broken");
+        assert_eq!(long.size.height, short.size.height * 2.);
+
+        let link = of(&mut cx, "leads-to:0:2-0");
+        let at = point(link.left() + px(5.), link.center().y);
+        cx.simulate_click(at, gpui::Modifiers::default());
+        cx.run_until_parked();
+        let opened = cx.opened_url();
+        assert_eq!(opened.as_deref(), Some("https://example.com/ports"));
+        cx.update(|_, cx| {
+            let leaves = &hq.read(cx).hq.view().questions.leaves;
+            assert!(leaves.is_none(), "it answered");
+        });
+    }
+
+    #[gpui::test]
+    fn a_sketch_next_to_the_list_begins_at_its_left_whatever_the_one_before_was_scrolled_to(
+        cx: &mut TestAppContext,
+    ) {
+        begins_at_the_left("g h enter", cx);
+    }
+
+    #[gpui::test]
+    fn a_sketch_in_the_briefing_begins_at_its_left_whatever_the_one_before_was_scrolled_to(
+        cx: &mut TestAppContext,
+    ) {
+        begins_at_the_left("g b", cx);
+    }
+
+    /// Scrolls the sketch of one question sideways and goes to the next one, which has its own at the same place.
+    fn begins_at_the_left(keys: &str, cx: &mut TestAppContext) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        let open = komrade_hq_questions::fixtures::open_at(Utc::now());
+        let named = |name| ItemId::Question(komrade_hq_questions::fixtures::id_of(name));
+        let one = open
+            .into_iter()
+            .find(|it| it.question.id == named("metrics"));
+        let one = one.expect("one with a sketch");
+        let mut other = one.clone();
+        other.question.id = named("other");
+        cx.update(|_, cx| {
+            hq.update(cx, |hq, cx| {
+                let both = QuestionsInput::Open(vec![one, other]);
+                hq.hq.handle(Input::Questions(both), Utc::now());
+                cx.notify();
+            });
+        });
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().questions.place_of_the_selected())
+        };
+        let code = |cx: &mut VisualTestContext| cx.debug_bounds("leads-to:0:1-1-code").unwrap();
+        let left = |cx: &mut VisualTestContext| {
+            let lines = cx.debug_bounds("leads-to:0:1-1-lines").unwrap();
+            lines.left() - code(cx).left()
+        };
+        let (first, begins) = (at(&mut cx), left(&mut cx));
+        let position = code(&mut cx).center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(-60.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        assert!(left(&mut cx) < begins, "it is scrolled");
+
+        cx.simulate_keystrokes("j");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_ne!(at(&mut cx), first);
+        assert_eq!(left(&mut cx), begins);
     }
 
     /// Turns the wheel over the question to the next one.
@@ -2566,6 +2666,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_field_of_a_place_keeps_the_keys_while_another_window_is_in_front(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        for screen in [Screen::Journal, Screen::WalkieTalkie] {
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    hq.command(Command::Shell(ShellCommand::Show(screen)), window, cx);
+                });
+            });
+            cx.simulate_keystrokes("/");
+            cx.simulate_input("a");
+            cx.deactivate_window();
+            cx.run_until_parked();
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+            cx.update(|_, cx| assert_eq!(hq.read(cx).hq.focus(), Focus::TextInPlace, "{screen:?}"));
+        }
+    }
+
+    #[gpui::test]
     fn the_keys_bring_the_last_entry_of_the_journal_in_sight(cx: &mut TestAppContext) {
         let (hq, mut cx) = at_the_journal(cx);
         let count = journal(&hq, &mut cx).entries.expect("the fixtures").len();
@@ -2715,6 +2834,71 @@ mod tests {
 
         assert!(taken_in.get().is_some_and(|taken| taken <= 1));
         assert_eq!(waiting.available_permits(), BATCHES, "all came in time");
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_session_in_its_card_opens_it_again_after_i_closed_its_tab(
+        cx: &mut TestAppContext,
+    ) {
+        for adoption in [None, Some(komrade_review_client::Adoption::NotAdopted)] {
+            let (effects, _asked) = Effects::held();
+            let (_to_the_window, inputs) = futures::channel::mpsc::unbounded();
+            let feed = Feed::Review {
+                socket: "/run/daemon.sock".into(),
+                effects,
+                inputs,
+            };
+            let (hq, mut cx) = window_over(feed, KeptIn::Nowhere, cx);
+            let InboxMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
+                panic!("the fixtures are a snapshot");
+            };
+            let first = fixtures::first_session();
+            let mut rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
+            let row = rows.find(|row| {
+                row.attachments.iter().any(|it| {
+                    matches!(it, komrade_review_client::Attachment::Session { id, .. } if *id == first)
+                })
+            });
+            let row = row.expect("a workspace has it");
+            // Without an address the window lays its tabs out by itself, and waits for no daemon.
+            row.full_title = None;
+            row.adoption = adoption.clone();
+            let another = komrade_kernel::SessionId::from("b2c3d4e5");
+            row.attachments
+                .push(komrade_review_client::Attachment::Session {
+                    id: another.clone(),
+                    name: Some("another".to_owned()),
+                });
+            // A card has a line for each once the daemon said its sessions, also one that these do not name.
+            let mut sessions = fixtures::sessions_at(Utc::now());
+            if let komrade_control_api::StreamMessage::Snapshot(said) = &mut sessions {
+                said.state.sessions.clear();
+            }
+            let inbox = Input::Review(InboxMessage::Snapshot(snapshot));
+            for input in [Input::Sessions(sessions), inbox] {
+                cx.update(|window, cx| {
+                    hq.update(cx, |hq, cx| hq.arrive(input, Utc::now(), window, cx));
+                });
+            }
+            cx.run_until_parked();
+            cx.simulate_keystrokes("cmd-w cmd-w");
+            cx.run_until_parked();
+            let front = |cx: &mut VisualTestContext| {
+                cx.update(|_, cx| {
+                    let view = hq.read(cx).hq.view();
+                    (view.tabs.front().cloned(), view.focus)
+                })
+            };
+            assert_eq!(front(&mut cx).0, None, "{adoption:?}");
+
+            for session in [another, first] {
+                let line: &'static str = format!("session:{session}").leak();
+                let line = cx.debug_bounds(line).expect("its card has it").center();
+                click(&mut cx, line, 1);
+                let tab = Some(Tab::Session(session));
+                assert_eq!(front(&mut cx), (tab, Focus::Session), "{adoption:?}");
+            }
+        }
     }
 
     #[gpui::test]

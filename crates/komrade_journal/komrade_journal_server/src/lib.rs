@@ -1,7 +1,7 @@
 //! The journal inside a daemon.
 //!
 //! Whoever hosts the features [records](JournalServer::record) what happened, and the control server mounts the journal
-//! as a feature: its last entries as live state, and the operation that reads those before. Both are for me alone: no
+//! as a feature: its last entries and what is left at each forge as live state, and the operation that reads those before. Both are for me alone: no
 //! session and no Komrade.
 //!
 //! The journal is behind a lock, because recording waits for nothing: an entry has its number and its moment when
@@ -242,6 +242,20 @@ impl Shared {
                 Output::Publish(entry) => {
                     let entry = Box::new(wire::entry(&entry));
                     self.publish(&mut held, JournalChange::EntryAdded { entry });
+                    continue;
+                }
+                Output::Budget(budget) => {
+                    let budget = wire::budget(&budget);
+                    self.publish(&mut held, JournalChange::BudgetChanged { budget });
+                    continue;
+                }
+                Output::Refuses(refusal) => {
+                    let refusal = wire::refusal(&refusal);
+                    self.publish(&mut held, JournalChange::ForgeRefuses { refusal });
+                    continue;
+                }
+                Output::AnswersAgain(host) => {
+                    self.publish(&mut held, JournalChange::ForgeAnswersAgain { host });
                     continue;
                 }
                 Output::Keeping(keeping) => {

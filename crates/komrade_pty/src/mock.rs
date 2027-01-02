@@ -1,7 +1,7 @@
 use crate::{
     AliveError, AlivePty, AliveWindow, ConnectError, KillError, Pty, PtyBackend, PtyName, PtySize,
     PtyStream, PtyWindow, RenameError, ResizeStreamError, ScreenError, SetSizingError, Sizing,
-    SpawnError, StartedBy, StreamEnd, StreamError, Streamed, TypeError, WindowError, WindowState,
+    SpawnError, StartedBy, StreamEnd, StreamError, Streamed, WindowError, WindowState,
     WriteStreamError,
 };
 use exn::{Result, bail};
@@ -20,6 +20,8 @@ pub enum MockPtyCall {
     SpawnShell {
         name: PtyName,
         cwd: PathBuf,
+        /// What that shell runs first.
+        first: Option<String>,
     },
     Connect {
         name: PtyName,
@@ -41,17 +43,6 @@ pub enum MockPtyCall {
     SetSizing {
         name: PtyName,
         sizing: Sizing,
-    },
-    TypeLine {
-        name: PtyName,
-        line: String,
-    },
-    KeepKeysOut {
-        name: PtyName,
-        why: String,
-    },
-    LetKeysIn {
-        name: PtyName,
     },
     Rename {
         name: PtyName,
@@ -96,16 +87,10 @@ struct Inner {
     screens: HashMap<PtyName, String>,
     /// Why it is not known whether any session started, when it is not.
     start_not_known: Option<String>,
-    /// Why nothing can be typed in a session, when nothing can.
-    not_typed: Option<String>,
-    /// Why it is not known whether anything was typed in a session, when it is not.
-    typing_not_known: Option<String>,
     /// Why it is not known whether a session was renamed, when it is not.
     rename_not_known: Option<String>,
     /// Whether the session of the next rename went by then.
     goes_before_rename: bool,
-    /// How often a shell is still starting when something is to be typed in it.
-    not_ready: usize,
     /// The streams that were opened, by the number of each.
     streams: Vec<StreamState>,
 }
@@ -201,16 +186,6 @@ impl MockPtyBackend {
         self.inner.lock().unwrap().kill_errors.insert(name.clone());
     }
 
-    /// Have typing in any session fail with `reason`.
-    pub fn fail_to_type(&self, reason: &str) {
-        self.inner.lock().unwrap().not_typed = Some(reason.to_owned());
-    }
-
-    /// Have nobody know whether something was typed in any session, because of `reason`.
-    pub fn typing_is_not_known(&self, reason: &str) {
-        self.inner.lock().unwrap().typing_not_known = Some(reason.to_owned());
-    }
-
     /// Have the next session that is to be renamed go right before that.
     pub fn next_rename_is_too_late(&self) {
         self.inner.lock().unwrap().goes_before_rename = true;
@@ -221,11 +196,6 @@ impl MockPtyBackend {
         self.inner.lock().unwrap().rename_not_known = Some(reason.to_owned());
     }
 
-    /// Have the shell of a session not read yet, the next `times` that something is to be typed in it.
-    pub fn is_not_ready(&self, times: usize) {
-        self.inner.lock().unwrap().not_ready = times;
-    }
-
     /// Have no session listed or found by its name from now on, because of `reason`.
     pub fn fail_to_list(&self, reason: &str) {
         self.inner.lock().unwrap().not_listed = Some(reason.to_string());
@@ -234,6 +204,43 @@ impl MockPtyBackend {
     /// Get all recorded calls.
     pub fn calls(&self) -> Vec<MockPtyCall> {
         self.inner.lock().unwrap().calls.clone()
+    }
+
+    /// What each shell that was started ran first, of those that ran something.
+    pub fn first_lines(&self) -> Vec<String> {
+        let calls = self.calls().into_iter();
+        calls
+            .filter_map(|call| match call {
+                MockPtyCall::SpawnShell { first, .. } => first,
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn start_shell(
+        &self,
+        first: Option<&str>,
+        name: &PtyName,
+        cwd: &Path,
+    ) -> Result<MockPty, SpawnError> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(MockPtyCall::SpawnShell {
+            name: name.clone(),
+            cwd: cwd.to_path_buf(),
+            first: first.map(str::to_owned),
+        });
+        if inner.spawn_errors.contains(name) {
+            bail!(SpawnError::ShellFailed {
+                name: name.clone(),
+                reason: "the mock refuses it".to_owned(),
+            });
+        }
+        inner.says_whether_it_started(name)?;
+        inner.alive.insert(name.clone());
+        inner.dirs.insert(cwd.to_path_buf(), name.clone());
+        inner.started.insert(name.clone());
+        drop(inner);
+        Ok(self.handle(name))
     }
 
     /// Get names from all `Spawn` and `SpawnShell` calls.
@@ -379,23 +386,16 @@ impl PtyBackend for MockPtyBackend {
     }
 
     fn spawn_shell(&self, name: &PtyName, cwd: &Path) -> Result<MockPty, SpawnError> {
-        let mut inner = self.inner.lock().unwrap();
-        inner.calls.push(MockPtyCall::SpawnShell {
-            name: name.clone(),
-            cwd: cwd.to_path_buf(),
-        });
-        if inner.spawn_errors.contains(name) {
-            bail!(SpawnError::ShellFailed {
-                name: name.clone(),
-                reason: "the mock refuses it".to_owned(),
-            });
-        }
-        inner.says_whether_it_started(name)?;
-        inner.alive.insert(name.clone());
-        inner.dirs.insert(cwd.to_path_buf(), name.clone());
-        inner.started.insert(name.clone());
-        drop(inner);
-        Ok(self.handle(name))
+        self.start_shell(None, name, cwd)
+    }
+
+    fn spawn_shell_after(
+        &self,
+        line: &str,
+        name: &PtyName,
+        cwd: &Path,
+    ) -> Result<MockPty, SpawnError> {
+        self.start_shell(Some(line), name, cwd)
     }
 
     fn connect(&self, name: &PtyName) -> Result<MockPty, ConnectError> {
@@ -566,42 +566,6 @@ impl Pty for MockPty {
     fn screen(&self) -> Result<String, ScreenError> {
         let inner = self.inner.lock().unwrap();
         Ok(inner.screens.get(&self.name).cloned().unwrap_or_default())
-    }
-
-    fn type_line(&self, line: &str) -> Result<(), TypeError> {
-        {
-            let mut inner = self.inner.lock().unwrap();
-            if let Some(reason) = inner.not_typed.clone() {
-                bail!(TypeError::NotTyped { reason });
-            }
-            if let Some(reason) = inner.typing_not_known.clone() {
-                bail!(TypeError::NotKnown { reason });
-            }
-            if let Some(left) = inner.not_ready.checked_sub(1) {
-                inner.not_ready = left;
-                bail!(TypeError::NotReady);
-            }
-        }
-        self.record(MockPtyCall::TypeLine {
-            name: self.name.clone(),
-            line: line.to_owned(),
-        });
-        Ok(())
-    }
-
-    fn keep_keys_out(&self, why: &str) -> Result<(), TypeError> {
-        self.record(MockPtyCall::KeepKeysOut {
-            name: self.name.clone(),
-            why: why.to_owned(),
-        });
-        Ok(())
-    }
-
-    fn let_keys_in(&self) -> Result<(), TypeError> {
-        self.record(MockPtyCall::LetKeysIn {
-            name: self.name.clone(),
-        });
-        Ok(())
     }
 
     fn rename(&self, to: &PtyName, whom: &str) -> Result<(), RenameError> {
@@ -850,19 +814,5 @@ mod tests {
 
         pty.kill_window("testing-1").unwrap();
         assert!(pty.windows().unwrap().is_empty());
-    }
-
-    #[test]
-    fn handle_calls_are_recorded_on_the_backend() {
-        let mock = MockPtyBackend::new();
-        let pty = mock
-            .spawn("echo hello", &PtyName::new("test"), Path::new("/tmp"))
-            .unwrap();
-        pty.type_line("ls").unwrap();
-        let typed = MockPtyCall::TypeLine {
-            name: PtyName::new("test"),
-            line: "ls".to_owned(),
-        };
-        assert_eq!(mock.calls().last(), Some(&typed));
     }
 }

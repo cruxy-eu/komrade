@@ -84,6 +84,7 @@ impl From<&api::InTerminal> for OpenQuestion {
                 references: Vec::new(),
                 asked,
                 facts: Facts::default(),
+                code: Vec::new(),
                 asked_at: waits.since,
             },
             standing: Standing::StandsStill { since: waits.since },
@@ -108,6 +109,7 @@ impl From<&api::Question> for Question {
                 api::Asked::Unknown => Asked::SomethingElse,
             },
             facts: question.facts.clone(),
+            code: question.code.clone(),
             asked_at: question.asked_at,
         }
     }

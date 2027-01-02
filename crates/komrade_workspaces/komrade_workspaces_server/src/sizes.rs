@@ -12,10 +12,10 @@ use komrade_workspaces_api::{
     BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Contents, Tree,
 };
 
-/// What is known of the build directories in every project, and, under no name, of those in none.
+/// What is known of the build directories in every project.
 #[derive(Debug, Default)]
 pub(crate) struct Sizes {
-    projects: BTreeMap<Option<ProjectName>, OfProject>,
+    projects: BTreeMap<ProjectName, OfProject>,
     /// The worktrees that are still to be measured.
     due: BTreeSet<PathBuf>,
     /// The one that is being measured, and whether that began before it was cleaned.
@@ -57,10 +57,10 @@ struct OfProject {
 }
 
 /// A change to publish: the project it is of, its revision, and what it is.
-pub(crate) type Published = (Option<ProjectName>, Revision, BuildSizeChange);
+pub(crate) type Published = (ProjectName, Revision, BuildSizeChange);
 
 impl OfProject {
-    fn publish(&mut self, project: &Option<ProjectName>, change: BuildSizeChange) -> Published {
+    fn publish(&mut self, project: &ProjectName, change: BuildSizeChange) -> Published {
         self.sizes.apply(change.clone());
         self.revision = self.revision.next();
         (project.clone(), self.revision, change)
@@ -80,10 +80,8 @@ impl Sizes {
     pub(crate) fn listed(&mut self, tree: &Tree) -> Vec<Published> {
         let projects = tree.projects.iter();
         let mut now: BTreeMap<_, _> = projects
-            .map(|project| (Some(project.name.clone()), worktrees_in(&project.contents)))
+            .map(|project| (project.name.clone(), worktrees_in(&project.contents)))
             .collect();
-        let outside = tree.outside.iter().map(|it| it.worktree.path.clone());
-        now.insert(None, outside.collect());
         for name in now.keys() {
             self.projects.entry(name.clone()).or_default();
         }
@@ -110,7 +108,7 @@ impl Sizes {
     }
 
     /// Takes who follows the build directories of `project` now. The first who does has all of them measured.
-    pub(crate) fn followed(&mut self, project: &Option<ProjectName>, followed: Followed) {
+    pub(crate) fn followed(&mut self, project: &ProjectName, followed: Followed) {
         let Some(known) = self.projects.get_mut(project) else {
             return;
         };
@@ -198,7 +196,7 @@ impl Sizes {
     /// The build directories of `project` as they are known now. None when the tree has no such project.
     pub(crate) fn snapshot(
         &self,
-        project: &Option<ProjectName>,
+        project: &ProjectName,
         run: RunId,
     ) -> Option<Snapshot<BuildSizes>> {
         let known = self.projects.get(project).filter(|it| it.is_in_tree)?;
@@ -210,12 +208,12 @@ impl Sizes {
     }
 }
 
-/// Every worktree in `tree`, also those in no project.
+/// Every worktree in `tree`.
 pub(crate) fn every_worktree_in(tree: &Tree) -> BTreeSet<PathBuf> {
     let projects = tree.projects.iter();
-    let in_projects = projects.flat_map(|project| worktrees_in(&project.contents));
-    let outside = tree.outside.iter().map(|it| it.worktree.path.clone());
-    in_projects.chain(outside).collect()
+    projects
+        .flat_map(|project| worktrees_in(&project.contents))
+        .collect()
 }
 
 /// The worktrees in `contents`, of a workspace and discovered.
@@ -240,8 +238,8 @@ mod tests {
     const MAIN: &str = "/git/kp/main";
     const AUTHZ: &str = "/git/kp/authz";
 
-    fn kp() -> Option<ProjectName> {
-        Some(ProjectName::new("kp").expect("a project name"))
+    fn kp() -> ProjectName {
+        ProjectName::new("kp").expect("a project name")
     }
 
     fn target(bytes: u64) -> Option<Vec<BuildDirectory>> {
@@ -261,7 +259,7 @@ mod tests {
         });
         Tree {
             projects: vec![ProjectTree {
-                name: kp().expect("a name"),
+                name: kp(),
                 status: ProjectStatus::Ready,
                 contents: Contents {
                     discovered: discovered.collect(),

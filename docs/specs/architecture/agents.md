@@ -57,7 +57,7 @@ The first ends in the same command, which asks the daemon for the model and the 
 
 1. Whoever starts the session hands them to the daemon with [`start-session-with-agent`](control-plane.md#sessions).
    The daemon holds them in memory, for as long as that operation runs: twenty seconds or so at most.
-2. The daemon types `env KOMRADE_SOCKET='<socket>' '/path/of/komrade' agent claude --asked <ticket>` in the shell of the new session, once that shell reads what is typed.
+2. The shell of the new session starts with `env KOMRADE_SOCKET='<socket>' '/path/of/komrade' agent claude --asked <ticket>` as [the first thing that it runs](../domains/sessions.md#what-the-feature-serves).
    The line says nothing of the message.
 3. The command looks for `claude` on the `PATH` of that shell, takes what is asked with the operation `take-agent-start`, and becomes `claude`, with the message as its last argument.
    What is taken is forgotten by the daemon, so it is taken once.
@@ -72,12 +72,11 @@ The first ends in the same command, which asks the daemon for the model and the 
   A process of mine that reads that terminal, or the list of processes, in those seconds could take the message first: nothing tells it from the command.
 - **A command that comes too late, or a second time, starts nothing.**
   It says in the terminal that the message is gone, and how I start the agent by hand.
-- **A shell that is slow to start is waited for**, ten seconds at most, and then nothing is typed.
-  The refusal says so, and `komrade` says with it how I start the agent in that terminal.
-  What I type there meanwhile is [dropped](../domains/sessions.md#what-the-feature-serves), so that it never runs with the line.
-- **A question that the configuration of my shell asks can get the line as its answer**, as with [any command that is typed](../domains/sessions.md#what-the-feature-serves).
-  The agent does not start then, and `start-session-with-agent` refuses ten seconds later, saying that something else may have read the line.
-  When the question took its first letter alone, the shell may wait for the end of the quote: `Ctrl-C` ends that.
+- **A shell that is slow to start is waited for**, twenty seconds at most, and the line comes after its configuration, however long that takes.
+  After that time `start-session-with-agent` refuses, and its reason says that the configuration of the shell may still run, or may have started another program in its place.
+  A command that comes later starts nothing, as above.
+- **An agent that did not start is said in HQ**, with the reason and with how I start it by hand, and that stays until I close it.
+  The log of the daemon has the reason too.
 
 - **The first message reaches `claude` whole**, whatever is in it: quotes, line breaks, a dash at its start.
   No shell reads it, and it is in no file, no log and no record.
@@ -117,7 +116,7 @@ The first ends in the same command, which asks the daemon for the model and the 
     One that has no text is only named, and nothing is said of it.
 - **When the agent cannot start, the session stays, with my shell.**
   The command says why in the terminal, as that `claude` is not on the `PATH`, and `start-session-with-agent` refuses with `agent-not-started` and the same words.
-  So it is too when nothing answers in the terminal within ten seconds.
+  So it is too when nothing answers in the terminal within twenty seconds.
 - **`start-session-with-agent` answers once the command took the message, and that is before `claude` runs.**
   When the command then cannot start what watches the agent, or cannot become `claude`, whoever asked was told that the agent starts, and the message is gone.
   The terminal says that it was not delivered, and how I start the agent by hand.
@@ -127,6 +126,7 @@ The first ends in the same command, which asks the daemon for the model and the 
 
 - **`komrade agent` becomes the agent.**
   It replaces itself with `claude`, so the agent is the job of my shell: `Ctrl-C`, `Ctrl-Z`, a new size, every signal and the exit code go between the two as if komrade were not there.
+  In a session that started with its agent, `Ctrl-Z` [brings the agent back](../domains/sessions.md#what-the-feature-serves), because no prompt is under it yet.
 - **A small process of komrade's stays next to it, and the agent does not need it.**
   It is no child of the agent, so the agent never waits for it and it leaves no zombie there: `komrade agent` starts it through a process that exits before `claude` is there.
   It is in no terminal, so no key reaches it, and closing the pane or the session neither waits for it nor ends it before it reported.
@@ -161,14 +161,15 @@ Nothing that was said in it is kept.
   | HQ that starts, shows a workspace or passes one, comes to the front, or finds its daemon again: the list and the stream of a terminal | Nothing: a stream of a terminal that is down says that the session ended, and starts none. |
   | A daemon that starts, also after the machine did | Nothing: it lists the sessions that are down. |
 
-- **The line is typed in a terminal that was just started, once.**
-  The shell starts and is shown, and the daemon types `komrade agent claude --resume` in it, with the whole path as [above](#starting-an-agent).
+- **The agent goes on in a terminal that starts, once.**
+  The first thing that the shell there runs is `komrade agent claude --resume`, with the whole path as [above](#starting-an-agent).
   The command becomes `claude --resume <id>`, so I see the conversation as I left it, and it waits for my prompt.
   For a long one Claude Code can first ask "Resume this conversation?", and waits for my answer.
-  A terminal that started and could not be shown is typed in too, because the next open finds it running.
+  It does so too in a terminal that could not be shown, because the next open finds it running.
   A daemon that is told to stop meanwhile starts no other terminal, and answers until the agent starts, for twelve seconds at most.
+  A new agent whose shell takes longer than that finds its first message gone, and its terminal says so.
 - **Several opens at once give one agent.**
-  The daemon does one at a time: the first starts the terminal, and each later one finds that it runs, also while the line is still to be typed.
+  The daemon does one at a time: the first starts the terminal, and each later one finds that it runs, also while its shell still starts.
   A second `komrade agent` in a session with an agent refuses, whoever types it.
 - **A terminal that runs is shown as it is**, also when its agent exited.
   `komrade agent claude --resume`, which I type there, goes on with the conversation, and `komrade agent claude` starts a new one.
@@ -178,8 +179,6 @@ Nothing that was said in it is kept.
   The command says which conversation it goes on with, and how I start a new one, before it becomes `claude`.
   Claude Code removes a conversation after 30 days, unless I set that otherwise; it then says that it found none, and exits, and the shell stays.
 - **When `claude` is not on the `PATH`, the terminal says so**, and the conversation stays kept.
-- **When the shell does not read what is typed within ten seconds, nothing is typed**, and the status line of that terminal says so in place of what it showed.
-  What I type there before the line comes is [dropped](../domains/sessions.md#what-the-feature-serves), so that it never runs with it.
 - **The directory of the session has to be there**, as for any terminal.
   Claude Code finds a conversation by its ID from any directory, since 2.1.223.
 - **komrade does not hand the model again**, because Claude Code goes on with the one that the conversation had, also when I changed it with `/model`.

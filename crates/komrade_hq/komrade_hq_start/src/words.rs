@@ -68,8 +68,9 @@ pub(crate) const PROJECT_IS: &str = "A project is a directory on this machine fo
      that belong together. komrade makes a workspace in it: a worktree of each repository, on a \
      branch of its own. Each project belongs to a factory, which can have several. No project is \
      declared yet, so there is nowhere to make a workspace.";
-pub(crate) const PROJECT_KEEPS: &str = "Your own worktrees and the projects in your config \
-     stay as they are. In your terminal, with names, a directory and a repository of your own:";
+pub(crate) const PROJECT_KEEPS: &str = "Your own worktrees stay as they are: the ones in the \
+     directory of a project are listed as not adopted, and you choose which to adopt. In your \
+     terminal, with names, a directory and a repository of your own:";
 
 /// The command that makes a project in the first of `factories`, or a factory with a project in it when there is none.
 pub(crate) fn make_a_project(factories: &[FactoryName]) -> String {
@@ -464,28 +465,11 @@ pub(crate) fn half_way(outcome: &Outcome, not_told: Option<&NotTold>) -> Option<
             },
             go_on: "Go to the workspace: its card says which sessions it has.".to_owned(),
         }),
-        Outcome::CommandNotStarted {
-            workspace, reason, ..
-        } => Some(HalfWay {
-            title: format!("{workspace} is made, and its command was not started"),
-            reason: format!("Its session runs with a plain shell: {}", sentence(reason)),
-            go_on: "Go to the workspace, whose session is open there, and type the command."
-                .to_owned(),
-        }),
-        Outcome::CommandNotKnown {
-            workspace, reason, ..
-        } => Some(HalfWay {
-            title: format!("{workspace} is made, and it is not known whether its command started"),
-            reason: sentence(reason),
-            go_on: "Go to the workspace, whose session is open there, and look whether the command ran before you type \
-                    it."
-                .to_owned(),
-        }),
         Outcome::AgentNotStarted {
             workspace, reason, ..
         } => Some(HalfWay {
             title: format!("{workspace} is made, and Claude did not start"),
-            reason: format!("Its session runs with a plain shell: {}", sentence(reason)),
+            reason: sentence(reason),
             go_on: AgentCli::Claude.by_hand(),
         }),
         Outcome::Made { .. } | Outcome::NotMade { .. } | Outcome::NotAnswered { .. } => None,
@@ -517,8 +501,6 @@ pub(crate) fn toast(
         Outcome::Unfinished { .. }
         | Outcome::SessionNotStarted { .. }
         | Outcome::SessionNotAnswered { .. }
-        | Outcome::CommandNotStarted { .. }
-        | Outcome::CommandNotKnown { .. }
         | Outcome::AgentNotStarted { .. } => {
             let said = half_way(outcome, not_told)?;
             (

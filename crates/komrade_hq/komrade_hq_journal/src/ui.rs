@@ -117,6 +117,7 @@ impl JournalPane {
         event: &InputEvent,
         view: &JournalView,
         focus: Focus,
+        window: &Window,
         cx: &App,
     ) -> Option<JournalCommand> {
         match (event, focus) {
@@ -125,7 +126,10 @@ impl JournalPane {
                 (view.filter.words != words).then_some(JournalCommand::FilterByWords(words))
             }
             (InputEvent::Focus, Focus::Commands | Focus::Tab) => Some(JournalCommand::GoToWords),
-            (InputEvent::Blur, Focus::TextInPlace) => Some(JournalCommand::LeaveWords),
+            // Behind another window I am where I was.
+            (InputEvent::Blur, Focus::TextInPlace) => window
+                .is_window_active()
+                .then_some(JournalCommand::LeaveWords),
             (InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. }, _) => None,
         }
     }

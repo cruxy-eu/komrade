@@ -249,8 +249,20 @@ pub struct StartTerminal {
 pub enum Runs {
     /// My shell, as tmux starts it for a session I make by hand.
     Shell,
+    /// The same, once it ran `line` as the first thing. It stays when that ends.
+    ShellAfter { line: String },
     /// A command, and the terminal ends when it does.
     Command { command: String },
+}
+
+impl Runs {
+    /// My shell, which runs `first` first when there is such a line.
+    pub fn shell(first: Option<String>) -> Self {
+        match first {
+            Some(line) => Self::ShellAfter { line },
+            None => Self::Shell,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

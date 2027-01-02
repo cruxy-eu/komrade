@@ -1,6 +1,7 @@
 name: CI
 
 # Each job runs one recipe of the justfile, so CI and `just ci` run the same commands.
+# The `fmt` job runs `lock` too, which takes seconds.
 # The `checks` recipe is split: the `xtask` job builds the checks once and lists them,
 # and the `check` job runs that binary once per check, as `cargo xtask <name>` does.
 # Branch protection requires the `CI` job alone, which passes only when every other job passed.
@@ -30,6 +31,9 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      # Before any other cargo command of this job, which could bring the lock file up to date.
+      - name: The lock file matches the manifests
+        run: just lock
       - run: just fmt --check
 
   # The checks read the sources and `cargo metadata`, and compile nothing, so one build serves them all.
@@ -111,7 +115,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       # komrade runs its sessions in tmux, which the runner lacks, so no test that reaches it is skipped.
-      # What it types there has to read the same in fish and zsh.
+      # The line that a shell there runs first has to work the same in fish and zsh.
       - run: sudo apt-get update && sudo apt-get install --yes tmux fish zsh
       - run: just test
 

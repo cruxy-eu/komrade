@@ -11,9 +11,9 @@ use komrade_control_server::{
     StreamBacklog,
 };
 use komrade_journal::{
-    Actor, Cut, Entry as Made, EntryNumber, Happened, JournalConfig, JournalStore,
-    JournalStoreError, JournalStores, Keep, KeptJournal, Kind, MemoryJournalStore, Page, Subject,
-    TailLimit, Timestamp,
+    Actor, AskOutcome, AskedBecause, Cut, Entry as Made, EntryNumber, ForgeQuestion, Happened,
+    JournalConfig, JournalStore, JournalStoreError, JournalStores, Keep, KeptJournal, Kind,
+    MemoryJournalStore, Page, Points, Subject, TailLimit, Timestamp,
 };
 use komrade_journal_client::{
     self as client, Entry, EntryId, Journal, JournalChange, JournalClient, Keeping, ReadAfterError,
@@ -196,6 +196,109 @@ async fn a_follower_has_the_tail_and_then_each_entry_as_it_is_made() {
     let entry = Box::new(entry);
     state.apply(JournalChange::EntryAdded { entry });
     assert_eq!(served.client().tail().await, Ok(state));
+}
+
+#[tokio::test]
+async fn a_follower_is_told_what_is_left_at_a_forge_and_who_comes_later_has_it_too() {
+    let served = Served::start(2, 256).await;
+    let mut stream = served.client().follow().await.expect("a stream");
+    let StreamMessage::Snapshot(Snapshot { mut state, .. }) = next(&mut stream).await else {
+        panic!("the snapshot comes first");
+    };
+    assert_eq!(state.budgets, []);
+    let resets_at: Timestamp = "2026-12-28T14:51:53Z".parse().expect("a moment");
+    let points = Points {
+        cost: 1,
+        remaining: 4943,
+        limit: 5000,
+        resets_at,
+    };
+    let host: komrade_kernel::ForgeHost = "github.com".parse().expect("a host");
+    served.journal.record(Happened {
+        actor: Some(Actor::Daemon),
+        subject: Some(Subject::Forge { host: host.clone() }),
+        kind: Kind::ForgeAsked {
+            question: ForgeQuestion::PullRequests,
+            because: AskedBecause::ToldToAsk,
+            took_ms: 412,
+            outcome: AskOutcome::Answered {
+                points: Some(points),
+            },
+        },
+    });
+
+    let (added_as, asked) = added(&mut stream).await;
+    let StreamMessage::Change(change) = next(&mut stream).await else {
+        panic!("what is left comes after its entry");
+    };
+
+    let budget = client::Budget {
+        host,
+        said_at: asked.at,
+        remaining: 4943,
+        limit: 5000,
+        resets_at,
+    };
+    let changed = JournalChange::BudgetChanged { budget };
+    assert_eq!(change.change, changed);
+    assert_eq!(change.revision.number(), added_as + 1);
+
+    let entry = Box::new(asked);
+    state.apply(JournalChange::EntryAdded { entry });
+    state.apply(changed);
+    for events in 1..=3 {
+        served.journal.record(missed(events));
+        let (_, entry) = added(&mut stream).await;
+        let entry = Box::new(entry);
+        state.apply(JournalChange::EntryAdded { entry });
+    }
+    assert_eq!(counted(&state.entries), [(4, 2), (5, 3)]);
+    assert_eq!(served.client().tail().await, Ok(state));
+}
+
+#[tokio::test]
+async fn a_follower_is_told_that_a_forge_refuses_and_that_it_answers_again() {
+    let served = Served::start(10, 256).await;
+    let mut stream = served.client().follow().await.expect("a stream");
+    let StreamMessage::Snapshot(Snapshot { mut state, .. }) = next(&mut stream).await else {
+        panic!("the snapshot comes first");
+    };
+    let host: komrade_kernel::ForgeHost = "github.com".parse().expect("a host");
+    let until: Timestamp = "2026-12-28T14:51:53Z".parse().expect("a moment");
+    let refusal = client::Refusal {
+        host: host.clone(),
+        until,
+    };
+    for (outcome, says) in [
+        (
+            AskOutcome::MustWait { until },
+            JournalChange::ForgeRefuses { refusal },
+        ),
+        (
+            AskOutcome::Answered { points: None },
+            JournalChange::ForgeAnswersAgain { host: host.clone() },
+        ),
+    ] {
+        served.journal.record(Happened {
+            actor: Some(Actor::Daemon),
+            subject: Some(Subject::Forge { host: host.clone() }),
+            kind: Kind::ForgeAsked {
+                question: ForgeQuestion::PullRequests,
+                because: AskedBecause::ToldToAsk,
+                took_ms: 412,
+                outcome,
+            },
+        });
+        let (_, entry) = added(&mut stream).await;
+        let entry = Box::new(entry);
+        state.apply(JournalChange::EntryAdded { entry });
+        let StreamMessage::Change(change) = next(&mut stream).await else {
+            panic!("it comes after its entry");
+        };
+        assert_eq!(change.change, says);
+        state.apply(change.change);
+        assert_eq!(served.client().tail().await, Ok(state.clone()));
+    }
 }
 
 #[tokio::test]

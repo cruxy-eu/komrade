@@ -5,10 +5,10 @@ use std::num::NonZeroU64;
 
 use komrade_control_api::{Feature, OperationRequest};
 use komrade_journal_api::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, Class, EntriesAfter, Entry, ForgeQuestion, Head,
-    Journal, JournalChange, JournalOperation, Keeping, Kind, MessageKind, Points,
-    PullRequestBecame, ReadAfter, ReadAfterError, RepliesTo, Subject, Tail, Timestamp,
-    UnreadableEntry, Verdict, WaitsFor,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Budget, Class, EntriesAfter, Entry,
+    ForgeQuestion, Head, Journal, JournalChange, JournalOperation, Keeping, Kind, MessageKind,
+    Points, PullRequestBecame, ReadAfter, ReadAfterError, Refusal, RepliesTo, Subject, Tail,
+    Timestamp, UnreadableEntry, Verdict, WaitsFor,
 };
 use komrade_kernel::{CommitId, EntryId, ItemNumber, MessageId};
 use serde::Serialize;
@@ -37,6 +37,8 @@ fn tail(most: usize, entries: impl IntoIterator<Item = Entry>) -> Tail {
         keeping: Keeping::Kept,
         most,
         entries: entries.into_iter().collect(),
+        budgets: vec![],
+        refusals: vec![],
     }
 }
 
@@ -719,6 +721,8 @@ fn the_state_and_its_change() {
             "keeping": { "is": "kept" },
             "most": 2000,
             "entries": [json],
+            "budgets": [],
+            "refusals": [],
         }),
     );
     let reason = "the disk is full".to_owned();
@@ -737,6 +741,86 @@ fn the_state_and_its_change() {
         },
         &json!({ "change": "entry-added", "entry": json }),
     );
+}
+
+fn budget(host: &str, remaining: u32) -> Budget {
+    Budget {
+        host: host.parse().expect("a host"),
+        said_at: at(AT),
+        remaining,
+        limit: 5000,
+        resets_at: at(LATER),
+    }
+}
+
+#[test]
+fn what_is_left_at_a_forge_and_its_change() {
+    let json = json!({
+        "host": "github.com", "said_at": AT, "remaining": 4943, "limit": 5000, "resets_at": LATER,
+    });
+    let budget = budget("github.com", 4943);
+    is_written_as(&budget, &json);
+    is_written_as(
+        &JournalChange::BudgetChanged { budget },
+        &json!({ "change": "budget-changed", "budget": json }),
+    );
+}
+
+#[test]
+fn a_forge_refuses_until_it_answers_again() {
+    let refusal = |host: &str, until: &str| Refusal {
+        host: host.parse().expect("a host"),
+        until: at(until),
+    };
+    let refuses = |refusal| JournalChange::ForgeRefuses { refusal };
+    let json = json!({ "host": "github.com", "until": LATER });
+    is_written_as(
+        &refuses(refusal("github.com", LATER)),
+        &json!({ "change": "forge-refuses", "refusal": json }),
+    );
+    let host = "github.com".parse().expect("a host");
+    let answers = JournalChange::ForgeAnswersAgain { host };
+    is_written_as(
+        &answers,
+        &json!({ "change": "forge-answers-again", "host": "github.com" }),
+    );
+
+    let mut tail = tail(2000, []);
+    for (host, until) in [
+        ("github.com", AT),
+        ("git.example.org", AT),
+        ("github.com", LATER),
+    ] {
+        tail.apply(refuses(refusal(host, until)));
+    }
+    let other = refusal("git.example.org", AT);
+    assert_eq!(tail.refusals, [other.clone(), refusal("github.com", LATER)]);
+    tail.apply(answers);
+    assert_eq!(tail.refusals, [other]);
+}
+
+#[test]
+fn a_state_of_an_older_daemon_has_no_budgets_and_no_refusals() {
+    let older = json!({
+        "journal": "7f3a9c", "started": 1, "keeping": { "is": "kept" }, "most": 2000, "entries": [],
+    });
+    let read: Tail = serde_json::from_value(older).expect("read");
+    assert_eq!(read, tail(2000, []));
+}
+
+#[test]
+fn a_change_of_what_is_left_takes_the_place_of_what_the_same_forge_said_before() {
+    let mut tail = tail(2000, []);
+    for (host, left) in [
+        ("github.com", 10),
+        ("git.example.org", 70),
+        ("github.com", 9),
+    ] {
+        let budget = budget(host, left);
+        tail.apply(JournalChange::BudgetChanged { budget });
+    }
+    let by_host = [budget("git.example.org", 70), budget("github.com", 9)];
+    assert_eq!(tail.budgets, by_host);
 }
 
 #[test]
@@ -891,7 +975,7 @@ fn a_key_that_is_named_as_a_field_of_an_entry_is_that_field_whatever_the_kind() 
 #[test]
 fn a_change_of_a_later_version_leaves_the_entries_as_they_are() {
     let change: JournalChange =
-        serde_json::from_value(json!({ "change": "budget-changed", "left": 3 })).expect("read");
+        serde_json::from_value(json!({ "change": "totals-changed", "left": 3 })).expect("read");
     let mut tail = tail(2, [numbered(1, Kind::ChangeLeft)]);
     let before = tail.clone();
 

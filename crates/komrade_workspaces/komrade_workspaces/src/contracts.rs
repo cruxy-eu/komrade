@@ -11,7 +11,7 @@ use komrade_kernel::{
     AskedBy, BranchName, ProjectName, RemoteUrl, Repository, SessionId, WorkspaceAddress,
 };
 
-use crate::discovered::{FoundCheckouts, OutsideWorktree};
+use crate::discovered::FoundCheckouts;
 use crate::files::{TrackedFilesError, WorktreeIndex};
 use crate::panes::PaneLayout;
 use crate::workspace::{Workspace, WorkspaceDir};
@@ -302,22 +302,6 @@ pub trait Checkouts: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{reason}")]
 pub struct FetchBranchError {
-    pub reason: String,
-}
-
-/// The worktrees of this machine that are in no project: those of the projects configured in `[projects]`, and those of
-/// the repositories that sessions live in.
-///
-/// It leaves with `[projects]`.
-pub trait OutsideProjects: Send + Sync {
-    /// Every one that is there now. It may name one that is in a project too.
-    fn find(&self) -> impl Future<Output = Result<Vec<OutsideWorktree>, FindOutsideError>> + Send;
-}
-
-/// Why it is not known which worktrees are in no project. What was known of them stands.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the worktrees in no project are not known: {reason}")]
-pub struct FindOutsideError {
     pub reason: String,
 }
 

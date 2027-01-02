@@ -612,14 +612,18 @@ pub fn no_entry(
     filter: &Filter,
 ) -> (&'static str, &'static str) {
     match connection {
-        Connection::Live if filter.is_narrowed() => ("No entry has all of this.", ""),
-        Connection::Live => match older {
-            Older::None => ("Nothing happened yet, Komrade.", ""),
-            Older::NotListed => (
-                "No fact is among the last entries.",
-                "Older entries are not listed here.",
-            ),
-        },
+        Connection::Live => {
+            let line = match (filter.is_narrowed(), older) {
+                (true, _) => "No entry has all of this.",
+                (false, Older::None) => "Nothing happened yet, Komrade.",
+                (false, Older::NotListed) => "No fact is among the last entries.",
+            };
+            let under = match older {
+                Older::None => "",
+                Older::NotListed => "Older entries are not listed here.",
+            };
+            (line, under)
+        }
         Connection::Connecting => ("Reading the journal…", ""),
         Connection::NoDaemon => (
             "No daemon answers.",
@@ -830,6 +834,17 @@ mod tests {
             "Older entries are not listed here.",
         );
         assert_eq!(of_traffic, expected);
+        let narrowed = Filter {
+            words: "links".to_owned(),
+            ..Filter::default()
+        };
+        let why = |older| no_entry(Connection::Live, older, &narrowed);
+        assert_eq!(why(Older::None), ("No entry has all of this.", ""));
+        let expected = (
+            "No entry has all of this.",
+            "Older entries are not listed here.",
+        );
+        assert_eq!(why(Older::NotListed), expected);
     }
 
     #[test]
