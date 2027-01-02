@@ -45,7 +45,11 @@ jobs:
           # The commit that `just hq-needed` compares with.
           fetch-depth: 0
       - run: rustup toolchain install
+      # Each job with a cache reads the one of main, and main alone saves one. What a pull request saves, no other one
+      # can read, and it pushes the caches of main out: GitHub keeps 10 GB of them for a repository.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --release --package komrade_checks
       # The list comes from the checks themselves, so a new check gets its job without a change here.
       - id: list
@@ -98,6 +102,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - run: just clippy
 
@@ -109,6 +115,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       # komrade runs its sessions in tmux, which the runner lacks, so no test that reaches it is skipped.
       # What it types there has to read the same in fish and zsh.
@@ -129,6 +137,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - run: just hq-checks
 
