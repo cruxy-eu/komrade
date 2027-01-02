@@ -16,8 +16,8 @@ use crate::new_tab;
 use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
 use crate::panes::{PaneId, Room, Way};
 use crate::tabs::{
-    AllTabs, DragCommand, Failure, KeysGo, Loading, NewSession, OpenWorkspace, SessionName,
-    SessionStart, StartAnswer, Tab, TabCommand, TabsEvent, TabsView,
+    AllTabs, DragCommand, EndsWithIt, Failure, KeysGo, Loading, NewSession, OpenWorkspace,
+    SessionName, SessionStart, StartAnswer, StartedBy, Tab, TabCommand, TabsEvent, TabsView,
 };
 use crate::toasts::{Asks, ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 use crate::words;
@@ -458,7 +458,8 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Tabs,
         Kind::Acts,
         ShellCommand::Tabs(TabCommand::CloseFront),
-        |shell: &Shell| shell.shows_tabs() && shell.tabs.front().is_some(),
+        // With a session that komrade started, the palette has "End the session…".
+        |shell: &Shell| shell.shows_tabs() && shell.only_closes_the_front(),
     )
     .with_keys("⌘W", &["cmd-w"])
     .in_fields_too(),
@@ -715,6 +716,11 @@ pub enum ShellInput {
     Typed(TypedIn),
     /// I did something else than typing, so the line that I typed in a session is over.
     DidSomethingElse,
+    /// The answer to [`TabsEvent::CloseAsked`].
+    Closes {
+        session: SessionName,
+        ends: EndsWithIt,
+    },
     /// What came of [`TabsEvent::EndAsked`]: it ended, or why it did not.
     EndAnswered {
         session: SessionName,
@@ -1117,6 +1123,13 @@ impl Shell {
                 let done = self.tabs.comes(session);
                 self.tell(done)
             }
+            ShellInput::Closes { session, ends } => match ends {
+                EndsWithIt::Nothing => {
+                    let done = self.tabs.nothing_ends_with(session);
+                    self.tell(done)
+                }
+                EndsWithIt::AProgram | EndsWithIt::NotKnown => self.asks_as_it_closes(session, now),
+            },
             ShellInput::EndAnswered { session, answer } => {
                 let Err(failure) = answer else {
                     return Vec::new();
@@ -1608,6 +1621,40 @@ impl Shell {
         };
         let ways = [Way::Right, Way::Left, Way::Up, Way::Down];
         ways.into_iter().filter(is_offered).collect()
+    }
+
+    /// Asks whether `session` ends, whose tab I closed, unless I went on to something else since.
+    fn asks_as_it_closes(&mut self, session: SessionName, now: Timestamp) -> Vec<ShellEffect> {
+        let is_closing = self.tabs.is_closing(&session.id);
+        let is_here = self.tabs.named(&session.id).is_some();
+        if !is_closing || !is_here || !self.shows_tabs() || self.over != Over::Nothing {
+            return Vec::new();
+        }
+        let tab = Tab::Session(session.id.clone());
+        let effects = match self.tabs.front() == Some(&tab) {
+            true => Vec::new(),
+            false => {
+                let done = self.tabs.run(TabCommand::GoTo(tab));
+                self.tell(done)
+            }
+        };
+        let menu = SessionMenu::asking(session, MenuAt::Button);
+        self.open(Over::SessionMenu(menu));
+        // The question comes by itself, and enter may have been for the session.
+        self.keys_rest_until = Some(now + KEYS_REST_FOR);
+        effects
+    }
+
+    /// Whether closing the tab in front ends nothing.
+    fn only_closes_the_front(&self) -> bool {
+        match self.tabs.front() {
+            None => false,
+            Some(Tab::Changes) => true,
+            Some(Tab::Session(id)) => match self.tabs.named(id).map(|it| it.started_by) {
+                Some(StartedBy::Komrade) => false,
+                Some(StartedBy::NotKnown) | None => true,
+            },
+        }
     }
 
     fn session_in_front(&self) -> Option<SessionName> {

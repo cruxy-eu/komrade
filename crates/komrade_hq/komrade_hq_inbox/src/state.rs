@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, Focus, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SESSIONS_HOLD_FOR,
+    ChangeRef, Focus, MenuAt, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SESSIONS_HOLD_FOR,
     SelectedBy, ShownWorktree, Symbol, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts,
     Within, WorkspaceLayout, bound_to, offered,
 };
@@ -94,6 +94,10 @@ pub enum InboxInput {
         workspace: WorkspaceAddress,
         session: SessionOfThen,
     },
+    /// I am ending this session, so its card has no line for it any more.
+    SessionEnds { session: SessionId },
+    /// It did not end, so its card has one again.
+    SessionStays { session: SessionId },
     /// I asked for what GitHub says now, on another screen. When a refresh asks it nothing, I am told why.
     GitHubWanted,
     /// I typed, in a session or in a field, or a field opened: the selection stays at its workspace, whatever I
@@ -152,6 +156,12 @@ pub enum InboxCommand {
     ChangeIn { changed_in: ChangedIn },
     /// Go to the tile of `row`, and to `session` of it.
     GoToSession { row: RowId, session: SessionId },
+    /// The same, and open its menu at `at`.
+    OpenSessionMenu {
+        row: RowId,
+        session: SessionId,
+        at: MenuAt,
+    },
     /// Go to the tile of `row`, and to what that row changes.
     GoToChanges { row: RowId },
     /// Do what the selected line does: the last line of the list widens the window of time one step, a heading
@@ -214,6 +224,7 @@ impl InboxCommand {
             | Self::ShowItems { .. }
             | Self::ChangeIn { .. }
             | Self::GoToSession { .. }
+            | Self::OpenSessionMenu { .. }
             | Self::GoToChanges { .. }
             | Self::OpenSelected
             | Self::SelectHeading { .. }
@@ -244,6 +255,7 @@ impl InboxCommand {
                 | Self::PreviousWorkspace
                 | Self::GoTo { .. }
                 | Self::GoToSession { .. }
+                | Self::OpenSessionMenu { .. }
                 | Self::GoToChanges { .. }
                 | Self::GoToChange { .. }
                 | Self::SelectRow { .. }
@@ -283,6 +295,11 @@ pub enum InboxEvent {
     WentToTheWorkspace,
     /// I chose this session of the selected tile.
     SessionChosen(SessionId),
+    /// I want the menu of a session of the selected tile, after I chose it.
+    SessionMenuAsked {
+        session: SessionId,
+        at: MenuAt,
+    },
     /// I chose what the selected row changes.
     ChangesChosen,
     /// I want to go into the selected tile.
@@ -591,6 +608,8 @@ impl InboxState {
                 }
                 None => events.push(InboxEvent::Say(is_not_listed(&workspace))),
             },
+            InboxInput::SessionEnds { session } => self.sessions.ends(session),
+            InboxInput::SessionStays { session } => self.sessions.did_not_end(&session),
             InboxInput::GoToSession { workspace, session } => match self.row_of(&workspace) {
                 Some(row) => {
                     self.go_there(&row, &mut events);
@@ -1118,6 +1137,11 @@ impl InboxState {
             InboxCommand::GoToSession { row, session } => {
                 self.go_there(row.as_str(), events);
                 events.push(InboxEvent::SessionChosen(session));
+            }
+            InboxCommand::OpenSessionMenu { row, session, at } => {
+                self.go_there(row.as_str(), events);
+                events.push(InboxEvent::SessionChosen(session.clone()));
+                events.push(InboxEvent::SessionMenuAsked { session, at });
             }
             InboxCommand::GoToChanges { row } => {
                 self.go_there(row.as_str(), events);

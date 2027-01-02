@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 
 use komrade_hq_shell::{
-    Failure, Focus, MenuAt, MenuCommand, MenuLine, NewSession, OpenWorkspace, Over, Page, RowId,
-    Screen, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, StartAnswer,
-    TOLD_FOR, Tab, TabCommand, TabsEvent, Timestamp, TypedIn, WorkspaceKind,
+    EndsWithIt, Failure, Focus, MenuAt, MenuCommand, MenuLine, NewSession, OpenWorkspace, Over,
+    Page, RowId, Screen, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput,
+    StartAnswer, StartedBy, TOLD_FOR, Tab, TabCommand, TabsEvent, Timestamp, TypedIn,
+    WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 
@@ -17,6 +18,7 @@ fn named(id: &str) -> SessionName {
     SessionName {
         id: SessionId::from(id),
         name: format!("the {id}"),
+        started_by: StartedBy::Komrade,
     }
 }
 
@@ -299,7 +301,12 @@ fn a_shell_that_does_not_start_is_said_and_a_pull_request_alone_starts_none() {
 
 #[test]
 fn the_plus_offers_the_sessions_without_a_tab_a_shell_and_changes() {
-    let mut shell = with(&["a", "b"]);
+    let mut shell = Shell::new();
+    let mut open_one = workspace(&["a", "b"]);
+    for session in &mut open_one.sessions {
+        session.started_by = StartedBy::NotKnown;
+    }
+    open(&mut shell, open_one);
     press(&mut shell, "t");
     press(&mut shell, "cmd-w");
     let offers = shell.new_tab_offers();
@@ -344,7 +351,6 @@ fn the_menu_of_a_session_goes_to_it_and_asks_before_it_ends_it() {
         [
             "> Open in my terminal",
             "Move the tab right",
-            "Close the tab",
             "End the session…"
         ]
     );
@@ -357,8 +363,8 @@ fn the_menu_of_a_session_goes_to_it_and_asks_before_it_ends_it() {
         Some("End the b? What runs in it stops.")
     );
     assert_eq!(view.opened, at);
-    assert_eq!(menu(&shell), ["> Keep it running", "End the b"]);
-    press(&mut shell, "enter");
+    assert_eq!(menu(&shell), ["> End the b", "Keep it running"]);
+    press(&mut shell, "escape");
     assert_eq!(shell.session_menu(), None);
     assert_eq!(tabs(&shell), "the a [the b]");
     assert_eq!(shell.focus(), Focus::Session);
@@ -367,8 +373,130 @@ fn the_menu_of_a_session_goes_to_it_and_asks_before_it_ends_it() {
 /// Ends the session in front, by its question.
 fn end(shell: &mut Shell) -> Vec<TabsEvent> {
     run(shell, ShellCommand::AskToEnd);
-    press(shell, "down");
     press(shell, "enter")
+}
+
+fn closes(shell: &mut Shell, id: &str, ends: EndsWithIt) -> Vec<TabsEvent> {
+    let session = named(id);
+    let effects = shell.handle(ShellInput::Closes { session, ends }, now());
+    let told = effects.into_iter().filter_map(|effect| match effect {
+        ShellEffect::Tell(event) => Some(event),
+        _ => None,
+    });
+    told.collect()
+}
+
+#[test]
+fn a_session_with_only_a_prompt_ends_as_i_close_its_tab() {
+    let mut shell = with(&["a", "b"]);
+    press(&mut shell, "t");
+    assert_eq!(
+        press(&mut shell, "cmd-w"),
+        [TabsEvent::CloseAsked(named("a"))]
+    );
+    assert_eq!(press(&mut shell, "cmd-w"), [], "it is asked once");
+    assert_eq!(tabs(&shell), "[the a] the b", "nothing is known yet");
+
+    let events = closes(&mut shell, "a", EndsWithIt::Nothing);
+    assert_eq!(events.last(), Some(&TabsEvent::EndAsked(named("a"))));
+    assert_eq!(tabs(&shell), "[the b]");
+    assert_eq!(shell.focus(), Focus::Session);
+    assert!(shell.tabs().without_a_tab.is_empty(), "it is gone");
+}
+
+#[test]
+fn a_program_in_it_is_asked_about_first_and_so_is_what_nobody_knows() {
+    for ends in [EndsWithIt::AProgram, EndsWithIt::NotKnown] {
+        let asks = |shell: &mut Shell| {
+            press(shell, "cmd-w");
+            assert_eq!(closes(shell, "a", ends), []);
+            let view = shell.session_menu().expect("it asks");
+            let question = "End the a? What runs in it stops.";
+            assert_eq!(view.asks.as_deref(), Some(question));
+            assert!(shell.keys_rest(now()), "what I typed on is no answer");
+        };
+        let mut shell = with(&["a", "b"]);
+        press(&mut shell, "t");
+        asks(&mut shell);
+        assert_eq!(press(&mut shell, "escape"), []);
+        assert_eq!(tabs(&shell), "[the a] the b");
+        assert_eq!(shell.focus(), Focus::Session);
+
+        asks(&mut shell);
+        let events = press(&mut shell, "enter");
+        assert_eq!(events.last(), Some(&TabsEvent::EndAsked(named("a"))));
+        assert_eq!(tabs(&shell), "[the b]");
+    }
+}
+
+#[test]
+fn a_session_that_komrade_did_not_start_is_never_ended_with_its_tab() {
+    let not_ours = |id: &&str| SessionName {
+        started_by: StartedBy::NotKnown,
+        ..named(id)
+    };
+    let mut shell = Shell::new();
+    let sessions = ["a", "b"].iter().map(not_ours).collect();
+    open(
+        &mut shell,
+        OpenWorkspace {
+            sessions,
+            ..workspace(&[])
+        },
+    );
+    press(&mut shell, "t");
+    let events = press(&mut shell, "cmd-w");
+    assert!(matches!(
+        events[..],
+        [TabsEvent::SessionLeft(_), TabsEvent::InSight { .. }]
+    ));
+    assert_eq!(tabs(&shell), "[the b]");
+    assert_eq!(closes(&mut shell, "a", EndsWithIt::Nothing), []);
+
+    let goes = TabCommand::GoTo(Tab::Session(SessionId::from("a")));
+    run(&mut shell, ShellCommand::Tabs(goes));
+    assert_eq!(tabs(&shell), "the b [the a]");
+    let at = MenuAt::Button;
+    let session = SessionId::from("a");
+    run(&mut shell, ShellCommand::OpenSessionMenu { session, at });
+    assert!(menu(&shell).contains(&"Close the tab".to_owned()));
+}
+
+#[test]
+fn what_i_went_on_to_is_in_the_way_of_the_question_and_not_of_an_end_without_one() {
+    let elsewhere = |shell: &mut Shell| {
+        let another = OpenWorkspace {
+            row: RowId::new("two"),
+            ..workspace(&["c"])
+        };
+        let a = (SessionId::from("a"), RowId::new("one"));
+        let c = (SessionId::from("c"), RowId::new("two"));
+        let sessions_at = [a, c].into();
+        let open = Some(another);
+        shell.handle(ShellInput::Opened { open, sessions_at }, now());
+    };
+    let closed = || {
+        let mut shell = with(&["a"]);
+        press(&mut shell, "t");
+        press(&mut shell, "cmd-w");
+        shell
+    };
+    let mut shell = closed();
+    elsewhere(&mut shell);
+    let (front, focus) = (tabs(&shell), shell.focus());
+    assert_eq!(closes(&mut shell, "a", EndsWithIt::AProgram), []);
+    assert_eq!(shell.session_menu(), None);
+
+    let mut shell = closed();
+    elsewhere(&mut shell);
+    let events = closes(&mut shell, "a", EndsWithIt::Nothing);
+    assert_eq!(events.last(), Some(&TabsEvent::EndAsked(named("a"))));
+    assert_eq!((tabs(&shell), shell.focus()), (front, focus));
+
+    let mut shell = closed();
+    press(&mut shell, "cmd-k");
+    assert_eq!(closes(&mut shell, "a", EndsWithIt::AProgram), []);
+    assert_eq!(shell.session_menu(), None, "I am in the palette");
 }
 
 #[test]

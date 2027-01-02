@@ -13,8 +13,8 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_shell::{
     ChangeRef, Failure, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
-    SessionName, ShownWorktree, Symbol, Then, Toast, ToastButton, ToastTone, UnreadCounts, Within,
-    WorkspaceKind, WorkspaceLayout, bound_to, command_for,
+    SessionName, ShownWorktree, StartedBy, Symbol, Then, Toast, ToastButton, ToastTone,
+    UnreadCounts, Within, WorkspaceKind, WorkspaceLayout, bound_to, command_for,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
@@ -2044,6 +2044,7 @@ fn the_main_area_is_about_the_selected_tile_with_its_sessions_by_name() {
         sessions: vec![SessionName {
             id: id.clone(),
             name: session.to_owned(),
+            started_by: StartedBy::NotKnown,
         }],
         has_changes: true,
         directory: None,

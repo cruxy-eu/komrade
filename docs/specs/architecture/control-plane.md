@@ -863,7 +863,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 | `remove-clone` | Removes a whole discovered clone, with every branch in it. It answers with what is `left` when not all of it could be deleted. | The same, and `is-no-clone` for anything else. |
 | `clean-build-directories` | Removes the [build directories](../domains/workspaces.md#build-directories) of a worktree that is in the tree, by its path, and answers with how many `bytes` went, and which were `kept` because a repository is in them. | `unknown-worktree`, or `not-cleaned` with why. |
 | `place-tab` | Opens a tab of a workspace in a pane, opens one again that was closed, or moves one: `in` a pane, in front of the tab `before` or last, or into a new pane `beside` one or `beside-all`, on the `way` it says. Like the two below, it answers with `run`, `revision` and the [`layout`](#the-live-state-of-the-layouts) as it is then, with the current revision when it changed nothing, and waits for no other request, and `sessions` says which sessions of the workspace the client knows of. | `unknown-workspace`, `not-loaded`, `unavailable`, `unknown-pane`, `session-ended`, `unknown-tab` for a kind that the daemon does not know, `too-many-panes`, `too-many-tabs`, `session-id-too-long`, and `not-read` when what was kept of the layouts cannot be read, also not when it is tried again for this change. |
-| `close-tab` | Closes a tab. A session runs on without it. | As `place-tab`. |
+| `close-tab` | Closes a tab, and ends nothing: who wants the session to end asks for `end-session`. | As `place-tab`. |
 | `share-split` | Gives the first side of a split another share of it, in millionths. | As `place-tab`, `unknown-split`, and `bad-share` for nothing or all of it. |
 
 ```json

@@ -1,7 +1,7 @@
 //! The tabs of the main area: those of each workspace that I opened, in one [pane](crate::PaneId) until I split it, and
 //! which one each pane shows.
 //!
-//! A session has a tab until I close it, and Changes has one once I ask for it. What a tab shows is a feature's: here
+//! A session has a tab until I close it, which ends one that komrade started, and Changes has one once I ask for it. What a tab shows is a feature's: here
 //! are its name and its place alone.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,6 +69,27 @@ pub enum WorkspaceKind {
 pub struct SessionName {
     pub id: SessionId,
     pub name: String,
+    pub started_by: StartedBy,
+}
+
+/// Who started a session, as far as the daemon says it. That decides what closing its tab does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartedBy {
+    /// It is one of komrade's own, which ends with its tab.
+    Komrade,
+    /// Nothing says that it is, so it is never ended with its tab.
+    NotKnown,
+}
+
+/// What ends with a session, as the daemon says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndsWithIt {
+    /// No more than a prompt.
+    Nothing,
+    /// An agent or another command.
+    AProgram,
+    /// The daemon did not say it.
+    NotKnown,
 }
 
 /// What names one session that I asked for, until it is answered.
@@ -135,7 +156,7 @@ pub enum TabCommand {
     Enter,
     /// Go to the session in front, or to the first one of the workspace.
     GoToSession,
-    /// Close the tab in front. Its session runs on.
+    /// Close the tab in front. A session that komrade started ends with it.
     CloseFront,
     /// Close this tab.
     Close(Tab),
@@ -216,6 +237,8 @@ pub enum TabsEvent {
     TerminalAsked(SessionName),
     /// I want this session.
     StartAsked(SessionStart),
+    /// I closed the tab of this session. What ends with it is asked first, and the tab stays until that is answered.
+    CloseAsked(SessionName),
     /// I want this session to end, and what runs in it to stop.
     EndAsked(SessionName),
     /// I changed how the tabs of a workspace are laid out. No other change of it is asked before this one is answered.
@@ -354,6 +377,8 @@ pub(crate) struct AllTabs {
     ending: BTreeSet<SessionId>,
     /// Those of them of which the daemon says that they ended, whoever ended them. The rows may have them still.
     ended: BTreeSet<SessionId>,
+    /// The sessions whose tab I closed while it is not known yet what would end with them.
+    closing: BTreeSet<SessionId>,
     /// None once I did something else: what I went to stays in front.
     coming: Option<Coming>,
     last_start: StartId,
@@ -380,6 +405,7 @@ impl Default for AllTabs {
             sessions_at: BTreeMap::new(),
             ending: BTreeSet::new(),
             ended: BTreeSet::new(),
+            closing: BTreeSet::new(),
             coming: None,
             last_start: StartId::default(),
             dragged: None,
@@ -706,17 +732,40 @@ impl AllTabs {
 
     /// Takes the tab of `session` away, and asks to end it. It keeps its place until it ended.
     pub fn end(&mut self, session: &SessionId) -> (Vec<TabsEvent>, KeysGo) {
-        let Some(named) = self.named(session) else {
-            return (Vec::new(), KeysGo::Nowhere);
-        };
+        match self.named(session) {
+            Some(named) => self.end_wherever_it_is(named),
+            None => (Vec::new(), KeysGo::Nowhere),
+        }
+    }
+
+    /// The same, also when I went to another workspace since. The keys stay there then.
+    fn end_wherever_it_is(&mut self, session: SessionName) -> (Vec<TabsEvent>, KeysGo) {
+        let is_open = self.named(&session.id).is_some();
         self.stay_here();
         let before = self.in_sight();
         let mut events = Vec::new();
-        self.ending.insert(session.clone());
+        self.ending.insert(session.id.clone());
         self.draw_every_one(&mut events);
         self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
-        events.push(TabsEvent::EndAsked(named));
-        (events, self.to_what_is_left())
+        events.push(TabsEvent::EndAsked(session));
+        let keys = match is_open {
+            true => self.to_what_is_left(),
+            false => KeysGo::Nowhere,
+        };
+        (events, keys)
+    }
+
+    /// Nothing but a prompt ends with `session`, whose tab I closed.
+    pub fn nothing_ends_with(&mut self, session: SessionName) -> (Vec<TabsEvent>, KeysGo) {
+        match self.is_closing(&session.id) {
+            true => self.end_wherever_it_is(session),
+            false => (Vec::new(), KeysGo::Nowhere),
+        }
+    }
+
+    /// Whether I closed the tab of `session` and it is there still. It is no longer being closed after that.
+    pub fn is_closing(&mut self, session: &SessionId) -> bool {
+        self.closing.remove(session) && self.has_session(session) && !self.ending.contains(session)
     }
 
     /// Where the keys go once I took a tab away.
@@ -890,6 +939,20 @@ impl AllTabs {
                 let Some(tab) = tab.filter(|tab| panes.holder_of(tab).is_some()) else {
                     return (events, KeysGo::Nowhere);
                 };
+                let session = match &tab {
+                    Tab::Session(id) => self.named(id),
+                    Tab::Changes => None,
+                };
+                if let Some(session) = session {
+                    match session.started_by {
+                        StartedBy::Komrade => {
+                            let is_asked = !self.closing.insert(session.id.clone());
+                            events.extend((!is_asked).then_some(TabsEvent::CloseAsked(session)));
+                            return (events, KeysGo::Nowhere);
+                        }
+                        StartedBy::NotKnown => {}
+                    }
+                }
                 self.edit_the_open(Edit::Close(tab), &mut events);
                 self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
                 return (events, self.to_what_is_left());

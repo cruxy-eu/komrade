@@ -290,8 +290,8 @@ HQ follows it as it follows a change, and a [tab](hq.md#the-tabs-of-a-workspace)
 - **A session on another machine is the same stream**, which my daemon follows on that machine over the mesh.
 - **Following a terminal ends nothing when it stops.**
   The session runs on in tmux.
-- *Assumed*: **closing its tab in HQ is only that**: HQ stops following, and the session runs on without a tab.
-  Ending a session is `end-session`, a command of its own.
+- **Closing its tab in HQ ends a session that komrade started**, [as HQ says](hq.md#the-tabs-of-a-workspace): HQ asks `what-runs`, and then for `end-session`.
+  Of any other it only stops following.
 - **`open-terminal` still shows a session in my own terminal**, from the picker, from the CLI and as "Open in my terminal" in HQ.
 - **A session that starts with a command of mine runs it first**, and is my shell after that.
 - *Assumed*: **an agent that starts for an issue or a pull request gets its text as its first message**, unless I switch that off.

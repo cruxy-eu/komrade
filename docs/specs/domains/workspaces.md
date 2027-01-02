@@ -515,6 +515,7 @@ What is on disk and which branch is checked out is not kept: see [what is kept a
 The hub also keeps how the tabs of a workspace are laid out in [panes](hq.md#terminal-panes), so every HQ on the same daemon shows the same, and what I do in one shows in the others.
 
 - **It keeps which tabs there are, in which order, how the panes are split and what each side of a split takes**, and which sessions have their tab closed.
+  Closing the tab of a session that komrade started ends the session, so only another one stays there without a tab.
   Which tab or pane I am in, what is folded, and how wide a sidebar or a window is, is of each HQ and is not told.
 - **A change says one thing that I did**, and is made on the layout as it is then.
   Of two at once both count, and when both are about the same tab or line the later one stays.

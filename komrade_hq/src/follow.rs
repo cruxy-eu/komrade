@@ -32,7 +32,7 @@ use komrade_hq_mail::replies::{Outcome, RepliesInput};
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, CodeSaid, LogSaid, LookedUp, QuestionsInput};
 use komrade_hq_shell::{
-    ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
+    ChangeRef, EndsWithIt, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
 use komrade_journal_client::JournalClient;
 use komrade_questions_client::{
@@ -43,7 +43,7 @@ use komrade_review_client::{
     ReadFile, Refresh, ReviewClient, TakeCommentsToSend, Timestamp, Unread,
 };
 use komrade_sessions_client::{
-    EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
+    EndSession, EndSessionError, OpenTerminal, Running, SessionsClient, TerminalOf, WhatRuns,
 };
 use komrade_walkie_talkie_client::{
     MailText, MarkError, MessageReference, MessagesError, Reply, Scope, Send,
@@ -960,6 +960,31 @@ async fn serve(
                             );
                         }
                         Input::StartAnswered { start, answer }
+                    }
+                    .boxed(),
+                );
+            }
+            Effect::AskWhatEnds { session } => {
+                let sessions = sessions.clone();
+                let what = WhatRuns {
+                    id: session.id.clone(),
+                };
+                answer(
+                    async move {
+                        let ends = match sessions.what_runs(what).await {
+                            Ok(Ok(Running::Nothing)) => EndsWithIt::Nothing,
+                            Ok(Ok(Running::AProgram)) => EndsWithIt::AProgram,
+                            Ok(Err(refused)) => {
+                                tracing::warn!(session = %session.id, "what runs in it: {refused}");
+                                EndsWithIt::NotKnown
+                            }
+                            // An older daemon does not know the question.
+                            Err(error) => {
+                                tracing::warn!(session = %session.id, "what runs in it: {error:?}");
+                                EndsWithIt::NotKnown
+                            }
+                        };
+                        Input::Closes { session, ends }
                     }
                     .boxed(),
                 );

@@ -8,7 +8,7 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::TimeDelta;
-use komrade_hq_shell::{ChangeRef, RowId, SessionName, Timestamp};
+use komrade_hq_shell::{ChangeRef, RowId, SessionName, StartedBy, Timestamp};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, Looked, Source, SourceKind};
 
@@ -232,6 +232,7 @@ impl ChangesThere {
 struct Home {
     row: RowId,
     name: String,
+    started_by: StartedBy,
     /// That its row does not name it, while it does not.
     missing: Option<Missing>,
 }
@@ -284,6 +285,7 @@ impl Homes {
                 named.entry(id).or_insert_with(|| Home {
                     row: RowId::new(&row.id),
                     name: tile_session(row, id, terminal, Some(said)).name,
+                    started_by: said.started_by(id),
                     missing: None,
                 });
             }
@@ -330,6 +332,7 @@ impl Homes {
             Some(SessionName {
                 id: id.clone(),
                 name: home.name.clone(),
+                started_by: home.started_by,
             })
         };
         let is_listed = |id: &SessionId| lists.iter().any(|it| it.id == *id);

@@ -373,10 +373,19 @@ The main area is the open workspace, as tabs.
   It is a command of the palette too.
 - *Assumed*: **it is not offered where it would be [refused](workspaces.md#adding-a-repository)**: for a pull request with no workspace, and for a workspace whose directory is a worktree itself, that is archived, or whose worktrees are not all made.
   The daemon says [which can join](../architecture/control-plane.md#the-live-state-of-workspaces).
-- *Assumed*: **closing a tab leaves its session running.**
-  The menu of the "+" brings it back.
-  [Ending a session](#ending-a-session) is a command of its own.
-- **A session has a menu**, behind the `…` at the right of the tabs or with a right click on its tab: open it in my terminal, move its tab, close its tab, and end it.
+- **Closing a tab ends the thing.**
+  `×` and `⌘W` on the tab of a session that komrade started end that session, and it goes from its card at once.
+  With only a prompt in it there is no question.
+  When an agent or another command runs in it, [the question](#ending-a-session) comes first: `⏎` ends it, and `esc` leaves it all as it was.
+  *Assumed*: a command that is stopped or in the background counts too, and the question also comes when the daemon does not say what runs.
+  *Assumed*: the question does not come once I went on to something else, and the tab stays then.
+- **A session that komrade did not start is never ended so.**
+  Its tab closes, tmux goes on, and a click on it in its card opens it again, as does the menu of the "+".
+  What decides is what the daemon says of the session, and never its name: when it does not list the session as one of its own, nothing is ended.
+- **The tab Changes only closes**, and quitting HQ or closing its window ends nothing.
+- **A session has a menu**, behind the `…` at the right of the tabs, or with a right click on its tab or on its line in the card: open it in my terminal, move its tab, and end it.
+  One that komrade did not start has "Close the tab" there too.
+  *Assumed*: a right click in the card goes to the session first.
 - **A workspace with no tab says so**, and offers Claude, a plain shell, and Changes when it has any.
   Opening a workspace starts nothing by itself.
 - *Assumed*: **a session that I start here comes to the front with the keys**, as soon as the list has it in its workspace.
@@ -415,7 +424,7 @@ The main area is the open workspace, as tabs.
 - **A workspace that is opened for the first time has a tab for each of its sessions.**
   Changes has none until I ask for it.
   A pull request with no workspace has Changes alone, and no session can start there.
-- **A session has a tab unless I closed it.**
+- **A session has a tab unless I closed it**, which leaves only one that komrade did not start without a tab.
   One that starts later gets its tab after the others, and takes neither the front nor the keys.
   *Assumed*: it comes into the first pane that has a session, in every HQ, and one that I start from the "+" of a pane or into a new one comes there.
   One that goes to another workspace has its tab there, and HQ stays attached to it.
@@ -451,10 +460,11 @@ A session without a tab says it in the menu of the "+", with the same icon.
 ### Ending a session
 
 "End the session…" is the last line of its menu, and a command of the palette.
-It has no key.
+It has no key, and [closing its tab](#the-tabs-of-a-workspace) ends it too.
 
 - **It asks first**, in the same menu: "End claude? What runs in it stops."
-  "Keep it running" is the choice I am on.
+  "End claude" is the choice I am on, so `⏎` ends it, and `esc` or "Keep it running" does not.
+  *Assumed*: a question that comes as I close a tab takes no key for half a second, because I may have typed it for the session.
 - **Its tab goes with it**, and the workspace, its worktrees and its other sessions stay.
   *Assumed*: it goes at once, and the keys go where they go when I close a tab.
   When the session does not end, its tab comes back where it was, and a [toast](#toasts) says why.
@@ -536,7 +546,7 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
   By that moment a workspace that I came to with the keys counts as chosen too, which is when [what it changes is read](#changes).
   tmux runs the hooks of my configuration for each attach, so there are as few as can be.
 - **A tab that is not in sight stays attached**, so it is there at once when I come back.
-  Closing the tab lets go of its session.
+  Closing the tab lets go of its session, and [ends it](#the-tabs-of-a-workspace) when komrade started it.
 - **The window I am in always fits.**
   A session has the size of its pane while its tab is in sight and HQ is in front, so several sessions fit at once.
   Otherwise HQ gives up its say over the size, and the other terminals of that session decide.
@@ -1912,7 +1922,7 @@ The bindings are fixed in the first version.
 | `⌘R` | [Refresh](#connection): ask review to ask its forges now |
 | `⌘1` … `⌘9` | A tab of the pane |
 | `⇧⌘]` / `⇧⌘[` | Next and previous tab |
-| `⌘W` | Close the tab |
+| `⌘W` | Close the tab, which [ends a session](#the-tabs-of-a-workspace) that komrade started |
 | `⌘D` | A new shell in a pane on the right |
 | `⇧⌘` and an arrow | Move the tab that way, into a new pane when there is none |
 | `⌥⌘` and an arrow | Go to the pane that way |

@@ -106,9 +106,9 @@ pub use shell::{
     UnreadCounts, Within,
 };
 pub use tabs::{
-    DragCommand, DraggedTab, Failure, Loading, NewSession, OpenWorkspace, PaneView, SessionName,
-    SessionStart, StartAnswer, StartId, Tab, TabCommand, TabView, TabsEvent, TabsView,
-    WorkspaceKind,
+    DragCommand, DraggedTab, EndsWithIt, Failure, Loading, NewSession, OpenWorkspace, PaneView,
+    SessionName, SessionStart, StartAnswer, StartId, StartedBy, Tab, TabCommand, TabView,
+    TabsEvent, TabsView, WorkspaceKind,
 };
 pub use toasts::{
     Copied, CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastButton, ToastCommand, ToastId,

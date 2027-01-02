@@ -37,7 +37,7 @@ use komrade_hq_questions::{
     QuestionsView, Shown, Stands,
 };
 use komrade_hq_shell::{
-    Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, History, KeyLine,
+    Area, Attention, ChangeRef, Connection, EndsWithIt, Failure, FilePath, Focus, History, KeyLine,
     LayoutAnswer, LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page,
     PaletteCommand, PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy,
     SentBy, SessionMenuView, SessionName, SessionStart, Shell, ShellCommand, ShellEffect,
@@ -216,6 +216,11 @@ pub enum Input {
     StartAnswered {
         start: SessionStart,
         answer: StartAnswer,
+    },
+    /// What came of [`Effect::AskWhatEnds`].
+    Closes {
+        session: SessionName,
+        ends: EndsWithIt,
     },
     /// What came of [`Effect::EndSession`]: it ended, or why it did not.
     EndAnswered {
@@ -439,6 +444,8 @@ pub enum Effect {
     OpenSession { session: SessionName },
     /// Start a session in a workspace that is there. What comes of it comes back as [`Input::StartAnswered`].
     StartInTabs(SessionStart),
+    /// Ask what would end with `session`, whose tab I closed. It comes back as [`Input::Closes`].
+    AskWhatEnds { session: SessionName },
     /// End `session`, and what runs in it. What comes of it comes back as [`Input::EndAnswered`].
     EndSession { session: SessionName },
     /// Follow the terminal of `session` until [`Effect::Detach`], and open its stream again when it breaks off. What it
@@ -681,6 +688,10 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::SessionChosen(session)) => {
             vec![in_the_tabs(TabCommand::GoTo(Tab::Session(session)))]
         }
+        Event::Inbox(InboxEvent::SessionMenuAsked { session, at }) => {
+            let opens = ShellCommand::OpenSessionMenu { session, at };
+            vec![Routed::Shell(ShellInput::Command(opens))]
+        }
         Event::Inbox(InboxEvent::ChangesChosen) | Event::Change(ChangeEvent::FileChosen) => {
             vec![in_the_tabs(TabCommand::GoTo(Tab::Changes))]
         }
@@ -728,8 +739,17 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Tabs(TabsEvent::LayoutAsked(request)) => {
             vec![Routed::Task(Effect::ChangeLayout(request))]
         }
+        Event::Tabs(TabsEvent::CloseAsked(session)) => {
+            vec![Routed::Task(Effect::AskWhatEnds { session })]
+        }
         Event::Tabs(TabsEvent::EndAsked(session)) => {
-            vec![Routed::Task(Effect::EndSession { session })]
+            let ends = InboxInput::SessionEnds {
+                session: session.id.clone(),
+            };
+            vec![
+                Routed::Inbox(ends),
+                Routed::Task(Effect::EndSession { session }),
+            ]
         }
         Event::Terminal(event) => vec![match event {
             TerminalEvent::Attach {
@@ -1646,8 +1666,17 @@ impl Hq {
             Input::StartAnswered { start, answer } => {
                 vec![Routed::Shell(ShellInput::StartAnswered { start, answer })]
             }
+            Input::Closes { session, ends } => {
+                vec![Routed::Shell(ShellInput::Closes { session, ends })]
+            }
             Input::EndAnswered { session, answer } => {
-                vec![Routed::Shell(ShellInput::EndAnswered { session, answer })]
+                let stays = answer.as_ref().err().map(|_| {
+                    Routed::Inbox(InboxInput::SessionStays {
+                        session: session.id.clone(),
+                    })
+                });
+                let answered = Routed::Shell(ShellInput::EndAnswered { session, answer });
+                stays.into_iter().chain([answered]).collect()
             }
             Input::TerminalAnswered { session, answer } => {
                 vec![Routed::Shell(ShellInput::TerminalAnswered {
@@ -1886,6 +1915,7 @@ impl Hq {
                     InboxInput::Command(
                         InboxCommand::GoTo { .. }
                             | InboxCommand::GoToSession { .. }
+                            | InboxCommand::OpenSessionMenu { .. }
                             | InboxCommand::GoToChanges { .. }
                             | InboxCommand::GoToChange { .. }
                     )
@@ -2344,7 +2374,7 @@ pub mod fixtures {
     use komrade_hq_mail::replies::{Outcome, RepliesInput};
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
     use komrade_hq_questions::AnswerOutcome;
-    use komrade_hq_shell::{ChangeRef, Timestamp};
+    use komrade_hq_shell::{ChangeRef, EndsWithIt, Timestamp};
     use komrade_hq_start::Places;
     pub use komrade_hq_start::fixtures::Creating;
     use komrade_hq_terminal::fixtures::Fixture;
@@ -2686,6 +2716,10 @@ pub mod fixtures {
                 Effect::StartInTabs(start) => {
                     let answer = komrade_hq_shell::StartAnswer::Failed(nothing("nothing starts"));
                     vec![Input::StartAnswered { start, answer }]
+                }
+                Effect::AskWhatEnds { session } => {
+                    let ends = EndsWithIt::AProgram;
+                    vec![Input::Closes { session, ends }]
                 }
                 Effect::EndSession { session } => {
                     let answer = Err(nothing("nothing ends"));
