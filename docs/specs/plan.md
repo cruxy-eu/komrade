@@ -865,12 +865,13 @@ Delivers:
    `⌘Z` takes back an answer that did not leave yet, as a step of the [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
+   What an agent wrote is [drawn as Markdown](domains/hq.md#the-briefing), with its sketches of code.
 4. To change an answer that left, with "Change": built.
 5. The command that a session wants to run, on its row and in the Briefing: built.
    `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
 6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
-   Built: a question can have [its code](domains/questions.md#the-code-it-is-about), and the archive keeps it.
-   Not yet: that `komrade ask` takes it, that it travels to a client, and that HQ shows it.
+   Built: a question can have [its code](domains/questions.md#the-code-it-is-about), the archive keeps it, it travels to a client, `komrade ask` takes it, and HQ reads it.
+   Not yet: that HQ shows it, and that a skill tells agents of it.
 
 Later:
 
@@ -953,9 +954,12 @@ Delivers:
 - `komrade_hq_journal`, in four parts:
   1. The place, with the [facts of the tail](domains/journal.md#what-is-built-of-it) as a list, live, and an entry that opens.
      Built.
-  2. The filter.
+  2. The [filter](domains/journal.md#what-is-built-of-it), in HQ alone.
+     Built.
   3. The budget of each forge, which the live state of the journal says then.
   4. The conversation: which message an entry replies to is kept, and drawn as a thread.
+     Built: an entry of a message keeps and says which one it replies to, and `komrade journal` prints it.
+     Not yet: the thread in HQ.
 
 Depends on: C1.
 

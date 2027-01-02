@@ -2158,6 +2158,7 @@ impl AgentsAsk {
                 refs: Vec::new(),
                 standing: komrade_questions_api::Standing::StandsStill,
                 facts: komrade_questions_api::Facts::default(),
+                code: vec![],
                 asked: Asked::Choice { parts: Vec::new() },
                 asked_at: nine(),
             },
@@ -3065,6 +3066,7 @@ fn happened(number: u64) -> Entry {
         at: nine(),
         actor: None,
         subject: None,
+        class: komrade_journal_client::Class::Fact,
         kind: komrade_journal_client::Kind::EventsMissed { events: number },
     }
 }

@@ -1,7 +1,7 @@
 # HQ
 
 HQ is the desktop app: where I oversee the fleet, work in its sessions and look at what they changed.
-Its crates are `komrade_hq`, its features `komrade_hq_inbox`, `komrade_hq_terminal`, `komrade_hq_change`, `komrade_hq_start`, `komrade_hq_mail`, `komrade_hq_questions`, `komrade_hq_board`, `komrade_hq_komrades`, `komrade_hq_journal` and `komrade_hq_fleet`, and what those share: `komrade_hq_shell`, `komrade_hq_theme` and `komrade_hq_code`.
+Its crates are `komrade_hq`, its features `komrade_hq_inbox`, `komrade_hq_terminal`, `komrade_hq_change`, `komrade_hq_start`, `komrade_hq_mail`, `komrade_hq_questions`, `komrade_hq_board`, `komrade_hq_komrades`, `komrade_hq_journal` and `komrade_hq_fleet`, and what those share: `komrade_hq_shell`, `komrade_hq_theme`, `komrade_hq_code` and `komrade_hq_prose`.
 It is where I work in my sessions, with no terminal window of their own, and how I look at review.
 It is a native window, dark and quiet, and every part of it answers to a key.
 
@@ -555,6 +555,10 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 - **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window, and so does the room around it.
   The size is a [setting](#settings), kept in `hq.toml`.
 - **The lines of boxes join** from cell to cell and from row to row, light, heavy, double and dashed ones: HQ draws them, and no font does.
+- **The symbols of a Nerd Font are drawn from one that is installed**, when the font of the terminal lacks them, as those in the prompts of a shell.
+  One of symbols alone comes first, then one whose symbols are as wide as a letter, then any other.
+  A symbol stays in its cells, and is drawn smaller when it is wider than those.
+  Letters stay in the font of the terminal, and without a Nerd Font a symbol is a box.
 - **No two characters are drawn as one**, so `->` stays two characters, and the cursor is on one of them.
 - **Why a terminal is not live is said in a line over its last rows**, which has "Show again" when it ended.
   The terminal keeps its size meanwhile, and what was on it stays in sight.
@@ -669,7 +673,7 @@ A place is a screen of its own that is about no workspace.
   The tabs are as I left them, with the keys where they were.
 - **The keys of the tabs do nothing in a place**, because the tabs are not in sight.
 - **The Hotline, the Walkie Talkie and the Journal are built**, and the others come with what they show.
-  Of the Journal the [list of the facts](journal.md#what-is-built-of-it) is built, and no filter yet.
+  Of the Journal the [list and its filter](journal.md#what-is-built-of-it) are built.
 - **The main screen draws none of them**, and the list has no rows for them.
   The Hotline and the Briefing are [reached](#reaching-them) by one word above it.
   *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, as the Walkie Talkie and the Journal.
@@ -827,6 +831,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   What waits is the number of a pull request when its words begin with that and name no other, and all its words otherwise.
   In `Decided` the columns are what waited, my answer and the time, with my own words in quotation marks.
   A question that nobody answered says so there, and never looks like one that I answered.
+- **What an agent wrote is on one line there, without the marks of its Markdown** and without its code, unless it wrote nothing but code.
 - **`⏎` or a click opens a question**, with its answers, and the list stays next to it, narrow.
   `esc` goes back to the table, and from there to where I came from.
   *Assumed*: the design shows the table alone, and not how a question is opened.
@@ -913,6 +918,11 @@ The Briefing is a [place](#places) without any list, so one question has the win
 - **A key that I hold brings the next question only when the one before is there.**
 - **Nothing moves by itself.**
   A question that comes joins at the end with a bar of its own, and one that waits no more stays and says so.
+- **What an agent wrote is drawn as Markdown**: the question, its background, each answer with what it leads to, and why it recommends one.
+  It is read as in [the overview](#the-overview): a link opens only when it goes to `http` or `https`, no image is loaded, and code is never wrapped.
+  A tag of HTML is no tag there but words, because an agent asks about a `Vec<Order>` without marking it as code.
+- **Over a block of code in such a text stands "Sketch"**, in quiet letters: its agent wrote it, and it is in no file.
+  The question next to the list is drawn in the same way.
 - **The code that a question is about comes later**, and how is [open](../open-questions.md#code-in-the-briefing).
 
 ### The keys that answer
@@ -2211,7 +2221,7 @@ What I have to send to a message is in the module `replies` of `komrade_hq_mail`
 - **Which screen is in front is the shell's**: a place, or the open workspace with its tabs.
   Where I was before, and where back and forward lead, is kept there.
 
-What the views share to look alike is no feature either: `komrade_hq_theme` holds every colour of the mockup as a named token, its fonts, its icons and its small elements, and `komrade_hq_code` has the colours of code.
+What the views share to look alike is no feature either: `komrade_hq_theme` holds every colour of the mockup as a named token, its fonts, its icons and its small elements, `komrade_hq_code` has the colours of code, and `komrade_hq_prose` reads and draws Markdown.
 
 See [the crate layout](../architecture/crates/hq.md#the-app-is-features-and-a-root).
 

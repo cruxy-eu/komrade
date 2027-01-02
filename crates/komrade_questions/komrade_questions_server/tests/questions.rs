@@ -17,10 +17,11 @@ use komrade_questions::{
     QuestionsEvent, Reaches, SeenInTerminals, StandsStillOn, StillAsks, WantsToRun,
 };
 use komrade_questions_client::{
-    Answer, AnswerError, Answered, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened,
-    EndedWith, Facts, How, Keeping, LeftDialog, OneQuestion, OpenQuestions, Part, PartGiven, Pick,
-    QuestionText, QuestionsChange, QuestionsClient, Reached, ReadLog, ReadLogError,
-    ReadQuestionError, Speaker, Standing, Terminals, TookAnswerError, Waited,
+    Answer, AnswerError, Answered, AnsweredWhere, Ask, Asked, AskedCode, Choice, CodeFrom,
+    CodeLines, CodePiece, CodePlace, CodeShown, DialogEnded, DialogOpened, EndedWith, Facts, How,
+    Keeping, LeftDialog, OneQuestion, OpenQuestions, Part, PartGiven, Pick, QuestionText,
+    QuestionsChange, QuestionsClient, Reached, ReadLog, ReadLogError, ReadQuestionError, Speaker,
+    Standing, Terminals, TookAnswerError, Waited,
 };
 use komrade_questions_server::{LeftIs, NoMail, QuestionsEvents, QuestionsServer};
 use tempfile::TempDir;
@@ -267,6 +268,7 @@ fn ask() -> Ask {
         standing: Standing::StandsStill,
         asked: Asked::Choice { parts: parts() },
         facts: Facts::default(),
+        code: vec![],
         asked_at: "2026-06-25T13:58:02Z".parse().expect("a moment"),
         answered: AnsweredWhere::Here,
         ticket: None,
@@ -453,6 +455,110 @@ async fn a_text_that_is_too_long_is_cut_in_a_dialog_and_refused_from_a_command()
     assert_eq!(served.me().list().await.unwrap().questions, []);
 
     agent.ask(Ask { asked, ..ask() }).await.unwrap().unwrap();
+}
+
+fn code(lines: &[&str]) -> AskedCode {
+    AskedCode {
+        place: CodePlace {
+            repository: None,
+            path: "src/sync.rs".to_owned(),
+            from: CodeFrom::NotCommitted,
+            first: 88.try_into().unwrap(),
+        },
+        lines: lines.iter().copied().map(QuestionText::new).collect(),
+    }
+}
+
+#[tokio::test]
+async fn the_lines_of_a_question_that_ended_are_told_only_when_it_is_read_by_itself() {
+    let store = MemoryQuestionStore::new();
+    let served = Served::over(store.clone()).await;
+    let (me, agent) = (served.me(), served.session(API));
+    let asked = code(&["fn a() {", "\u{202e}}"]);
+    let place = asked.place.clone();
+    let ask = Ask {
+        code: vec![asked],
+        ..ask_and_work_on()
+    };
+    agent.ask(ask).await.unwrap().unwrap();
+
+    let whole = [CodePiece {
+        place: place.clone(),
+        lines: CodeLines::Here {
+            text: vec![QuestionText::new("fn a() {"), QuestionText::new("}")],
+            shown: CodeShown::Cleaned,
+        },
+    }];
+    let its_place = [CodePiece {
+        place,
+        lines: CodeLines::LeftOut { count: 2 },
+    }];
+    let list = me.list().await.unwrap();
+    assert_eq!(list.questions[0].question.code, whole);
+    let found = agent.find_question("q-4k2m".to_owned()).await.unwrap();
+    assert_eq!(found.unwrap().questions[0].code, its_place);
+
+    me.answer(answer(2)).await.unwrap().unwrap();
+    agent.wait_for_answer(id()).await.unwrap().unwrap();
+    agent.took_answer(id()).await.unwrap().unwrap();
+    let list = me.list().await.unwrap();
+    let over = list.over(&id()).unwrap();
+    assert_eq!(over.question.code, its_place);
+    let Ok(OneQuestion::Over { over }) = me.read_question(id()).await.unwrap() else {
+        panic!("it is over")
+    };
+    assert_eq!(over.question.code, whole);
+
+    served.questions.stop(Duration::from_secs(20)).await;
+    let config = QuestionsConfig {
+        over_known: 0,
+        ..Served::config()
+    };
+    let next = Served::with(TwoSessions, config, store).await;
+    let me = next.me();
+    assert!(!next.questions.knows(&id()));
+    let page = me.read_log(ReadLog::default()).await.unwrap().unwrap();
+    assert_eq!(page.questions[0].question.code, its_place);
+    let Ok(OneQuestion::Over { over }) = me.read_question(id()).await.unwrap() else {
+        panic!("it is in the log")
+    };
+    assert_eq!(over.question.code, whole);
+}
+
+#[tokio::test]
+async fn code_that_is_too_much_or_cannot_be_named_is_refused_with_why() {
+    let served = Served::start().await;
+    let agent = served.session(API);
+    let outside = AskedCode {
+        place: CodePlace {
+            path: "../secret.rs".to_owned(),
+            ..code(&[]).place
+        },
+        lines: vec![QuestionText::new("a")],
+    };
+    let later = AskedCode {
+        place: CodePlace {
+            from: CodeFrom::Unknown,
+            ..code(&[]).place
+        },
+        lines: vec![QuestionText::new("a")],
+    };
+    let refused = [
+        (code(&["a"; 201]), "at most 200 lines, and this is 201"),
+        (code(&[]), "at least one line"),
+        (outside, "from the root of the repository"),
+        (later, "does not know where its code was read"),
+    ];
+    for (code, why) in refused {
+        let ask = Ask {
+            code: vec![code],
+            ..ask_and_work_on()
+        };
+        let error = agent.ask(ask).await.unwrap().unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+        assert!(!error.contains("secret"), "{error}");
+    }
+    assert_eq!(served.me().list().await.unwrap().questions, []);
 }
 
 #[tokio::test]

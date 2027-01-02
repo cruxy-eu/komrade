@@ -31,5 +31,7 @@ pub struct Moved {
     pub from: Address,
     pub to: Address,
     pub kind: Kind,
+    /// The message that it replies to, and `None` when it replies to none.
+    pub replies_to: Option<MessageId>,
     pub at: DateTime<Utc>,
 }

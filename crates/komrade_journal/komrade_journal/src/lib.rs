@@ -17,6 +17,7 @@
 //! | [`Entry`], [`EntryNumber`] | What happened, with its place in the journal and when the daemon heard of it. |
 //! | [`JournalStore`], [`JournalStores`] | Where the entries are kept, for as long as [`Keep`] says. |
 //! | [`Reading`], [`EntriesAfter`] | What a reader is given of the entries after one of them. |
+//! | [`Class`] | Whether a kind is a fact or komrade's own traffic. |
 //! | [`Happened`] | [Who](Actor) did [what](Kind) [to what](Subject). |
 
 mod contracts;
@@ -31,8 +32,9 @@ pub use contracts::{
     Page, Span,
 };
 pub use entry::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, EntryNumber, ForgeQuestion, Happened,
-    Head, Kind, MessageKind, Points, PullRequestBecame, ReviewNumber, Subject, Verdict, WaitsFor,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Class, Entry, EntryNumber, ForgeQuestion,
+    Happened, Head, Kind, MessageKind, Points, PullRequestBecame, RepliesTo, ReviewNumber, Subject,
+    Verdict, WaitsFor,
 };
 pub use journal::{Input, Journal, JournalConfig, Keeping, Output, TailLimit, TailLimitError};
 #[cfg(feature = "memory")]

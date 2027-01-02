@@ -11,12 +11,12 @@ use gpui::{
     AnyElement, App, Div, FontWeight, Hsla, Pixels, SharedString, Stateful, Window, div,
     prelude::*, px, relative,
 };
+use komrade_hq_prose::ui::{self as prose, Drawn, Opens};
 use komrade_hq_shell::Connection;
 use komrade_hq_theme::bits::kbd;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_api::{CheckState, Checks, ForgeVerdict, Timestamp};
 
-use super::prose::{self, Drawn, Opens};
 use crate::options::OverviewLayout;
 use crate::overview::{
     Age, CheckLine, ChecksSaid, Did, Entry, InStack, Notice, OverviewCommand, OverviewView, Passed,
@@ -73,6 +73,9 @@ impl Look<'_> {
     fn prose<'a>(&'a self, opens: &'a Opens) -> Drawn<'a> {
         Drawn {
             theme: self.theme,
+            colour: self.theme.text_2,
+            weight: FontWeight::NORMAL,
+            over_code: None,
             // It stands out from what is behind it: the sheet over the code, or the page.
             ground: match self.layout {
                 OverviewLayout::OverTheCode => self.theme.raised,
