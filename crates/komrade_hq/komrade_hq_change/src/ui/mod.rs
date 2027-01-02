@@ -12,7 +12,6 @@ mod finishing;
 mod head;
 mod list;
 mod overview;
-mod prose;
 mod ring;
 mod stamps;
 

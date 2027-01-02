@@ -11,12 +11,12 @@ use gpui::{
     AnyElement, App, Div, FontWeight, Hsla, Pixels, SharedString, Stateful, Window, div,
     prelude::*, px, relative,
 };
+use komrade_hq_prose::ui::{self as prose, Drawn, Opens};
 use komrade_hq_shell::Connection;
 use komrade_hq_theme::bits::kbd;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_api::{CheckState, Checks, ForgeVerdict, Timestamp};
 
-use super::prose::{self, Drawn, Opens};
 use crate::options::OverviewLayout;
 use crate::overview::{
     Age, CheckLine, ChecksSaid, Did, Entry, InStack, Notice, OverviewCommand, OverviewView, Passed,
