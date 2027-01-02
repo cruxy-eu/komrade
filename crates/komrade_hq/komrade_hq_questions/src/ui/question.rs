@@ -10,6 +10,7 @@ use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{PartGiven, QuestionText};
 
 use super::code::{self, CodePane};
+use super::delete;
 use super::written::Writes;
 use super::{Around, DIMMED, Run};
 use crate::code::CodeIs;
@@ -117,6 +118,7 @@ pub(super) fn question(
             Asked::SomethingElse => it.child(heading(words::title(&row.question), theme)),
         })
         .children(how_it_stands(row, around, theme, run))
+        .children(delete::delete(&row.deletion, theme, run))
         .children(not_sent.map(|it| {
             let says = match it.keys {
                 Field::HasTheKeys => words::NOTHING_IS_SENT,

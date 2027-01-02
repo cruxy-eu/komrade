@@ -5,6 +5,7 @@
 
 mod briefing;
 mod code;
+mod delete;
 mod leaves;
 mod list;
 mod question;

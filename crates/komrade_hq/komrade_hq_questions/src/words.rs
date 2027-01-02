@@ -253,6 +253,17 @@ pub fn without_an_answer(ended: &Ended) -> Option<String> {
 pub const CHANGE: &str = "Change";
 pub const LEAVE_IT: &str = "Leave it";
 
+pub const DELETE: &str = "Delete";
+pub const DELETE_FOR_GOOD: &str = "Delete for good";
+pub const KEEP_IT: &str = "Keep it";
+pub const IS_DELETED_FOR_GOOD: &str = "The question goes with its code and its answers, and nothing brings it back. A secret \
+     that was in it has to be replaced in any case.";
+pub const IS_BEING_DELETED: &str = "It is being deleted.";
+
+pub fn was_not_deleted(reason: &str) -> String {
+    format!("It was not deleted: {reason}.")
+}
+
 /// What stands at the answer that counts still, while I choose another one.
 pub fn is_the_one_before(ended: &Ended) -> &'static str {
     match ended.is_told_the_last() {

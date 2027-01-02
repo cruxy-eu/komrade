@@ -386,6 +386,8 @@ pub enum Effect {
     ReadLog(ReadLog),
     /// Read the code of this question of an agent. What comes of it comes back as [`QuestionsInput::CodeRead`], always.
     ReadCode(komrade_kernel::QuestionId),
+    /// Delete this question for good. What comes of it comes back as [`QuestionsInput::CameOfDeleting`], always.
+    DeleteQuestion(komrade_kernel::QuestionId),
     /// Ask whether this question of an agent is over. What comes of it comes back as [`QuestionsInput::LookedUp`], always.
     LookUp(komrade_kernel::QuestionId),
     /// Send this answer to a question of an agent. What comes of it comes back as [`QuestionsInput::Came`], always. The same
@@ -881,6 +883,21 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::CodeAsked { question }) => {
             vec![Routed::Task(Effect::ReadCode(question))]
         }
+        Event::Questions(QuestionsEvent::Deletes { question }) => {
+            vec![Routed::Task(Effect::DeleteQuestion(question))]
+        }
+        Event::Questions(QuestionsEvent::MayBeInTheArchive { question, reason }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("question:{}", question.as_str())),
+                // Nothing else says it, and I have to do something.
+                tone: ToastTone::Failed,
+                title: "The question may still be in the archive".to_owned(),
+                reason: format!(
+                    "{reason}. `komrade delete-question {question}` deletes it again, and says when it is gone."
+                ),
+                button: None,
+            }))]
+        }
         Event::Questions(QuestionsEvent::LooksUp { question }) => {
             vec![Routed::Task(Effect::LookUp(question))]
         }
@@ -891,6 +908,19 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::FieldEntered) => goes_to_a_field(Focus::TextInPlace),
         Event::Questions(QuestionsEvent::FieldLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
+        Event::Questions(QuestionsEvent::NotAnsweredIsOver { question, nth }) => {
+            let about = ToastSubject::new(format!("answer:{}:{nth}", question.as_str()));
+            vec![Routed::Shell(ShellInput::Unsay(about))]
+        }
+        Event::Questions(QuestionsEvent::WentWithItsQuestion { question }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("answer:{}", question.as_str())),
+                tone: ToastTone::Failed,
+                title: "Your answer was not sent".to_owned(),
+                reason: "Its question was deleted.".to_owned(),
+                button: None,
+            }))]
         }
         Event::Questions(QuestionsEvent::NotAnswered {
             question,
@@ -2761,6 +2791,13 @@ pub mod fixtures {
                     Some(Input::Questions(QuestionsInput::CodeRead {
                         question,
                         said,
+                    }))
+                }
+                Effect::DeleteQuestion(question) => {
+                    let outcome = komrade_hq_questions::DeletionOutcome::Deleted;
+                    Some(Input::Questions(QuestionsInput::CameOfDeleting {
+                        question,
+                        outcome,
                     }))
                 }
                 // The daemon that is made up is always heard, so nothing ended while it was not.

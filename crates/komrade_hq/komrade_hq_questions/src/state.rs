@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
-use komrade_control_api::StreamMessage;
+use komrade_control_api::{RunId, StreamMessage};
 use komrade_hq_prose::WebPage;
 use komrade_hq_shell::{
     AnswerStands, AnswerStep, Connection, Names, SessionName, Sight, Timestamp,
@@ -22,6 +22,7 @@ use crate::clock::is_over;
 use crate::code::{
     CodeIs, CodeSaid, CodeShows, ReadCode, Sideways, lines_that_show, rest_of_the_code,
 };
+use crate::deleting::{Deleting, Deletion, DeletionAnswer, DeletionOutcome};
 use crate::log::{Log, LogSaid};
 use crate::motion::{COMES_IN, Motion, Moving, Side};
 use crate::open::{OpenRows, Toward};
@@ -68,6 +69,11 @@ pub enum QuestionsInput {
     CodeRead {
         question: QuestionId,
         said: CodeSaid,
+    },
+    /// What came of a [`QuestionsEvent::Deletes`].
+    CameOfDeleting {
+        question: QuestionId,
+        outcome: DeletionOutcome,
     },
     /// The stream of the sessions brought a message. They say where the one is that asks.
     Sessions(SessionsMessage),
@@ -150,6 +156,14 @@ pub enum QuestionsCommand {
     Change,
     /// Leave that one as it is.
     LeaveChange,
+    /// Delete the question that I am at, once I am asked whether I mean it.
+    Delete,
+    /// Go to the other answer of the two that I have then.
+    OtherAnswer,
+    /// I mean it.
+    DeleteForGood,
+    /// I do not.
+    KeepIt,
     /// Have those back that I left for later.
     BringBackTheLater,
     /// Go to this part of the question, from 0.
@@ -194,6 +208,10 @@ impl QuestionsCommand {
             | Self::Later
             | Self::Change
             | Self::LeaveChange
+            | Self::Delete
+            | Self::OtherAnswer
+            | Self::DeleteForGood
+            | Self::KeepIt
             | Self::BringBackTheLater
             | Self::GoToPart(_)
             | Self::EnterField
@@ -250,6 +268,15 @@ pub enum QuestionsEvent {
     CodeAsked {
         question: QuestionId,
     },
+    /// Delete this question for good. What comes of it is taken in as [`QuestionsInput::CameOfDeleting`], always.
+    Deletes {
+        question: QuestionId,
+    },
+    /// I deleted it, and the archive may still have it: say this. Nothing here shows it any more.
+    MayBeInTheArchive {
+        question: QuestionId,
+        reason: String,
+    },
     /// Ask the daemon whether this question is over. What comes of it is taken in as [`QuestionsInput::LookedUp`], always.
     LooksUp {
         question: QuestionId,
@@ -264,6 +291,15 @@ pub enum QuestionsEvent {
         reason: String,
         /// Which one of those it is, from 1. What I said may be nowhere else, so nothing takes the place of it.
         nth: u64,
+    },
+    /// What [`QuestionsEvent::NotAnswered`] said of the answer `nth` is over: its question was deleted.
+    NotAnsweredIsOver {
+        question: QuestionId,
+        nth: u64,
+    },
+    /// My answer had not left when its question was deleted: say that it is not sent, without what I said.
+    WentWithItsQuestion {
+        question: QuestionId,
     },
     /// My answer to it went to the session at `address`, in which no agent runs that would read it: say this.
     NobodyReads {
@@ -432,6 +468,7 @@ pub struct RowView {
     /// The group that it is listed in. What is decided has none.
     pub section: Option<Section>,
     pub another: Another,
+    pub deletion: Deletion,
     pub code_shows: CodeShows,
 }
 
@@ -493,6 +530,7 @@ impl From<&OpenQuestion> for RowView {
             ended: None,
             section: Some(Section::of(open)),
             another: Another::NotOffered,
+            deletion: Deletion::NotOffered,
             code_shows: CodeShows::default(),
         }
     }
@@ -624,6 +662,7 @@ pub struct QuestionsState {
     open: OpenRows,
     log: Log,
     code: ReadCode,
+    deleting: Deleting,
     /// The questions of which I opened all of the code.
     whole_code: BTreeSet<QuestionId>,
     sessions: Option<SessionList>,
@@ -641,6 +680,10 @@ pub struct QuestionsState {
     answered: BTreeMap<QuestionId, Question>,
     /// How many of my answers were not sent.
     not_sent: u64,
+    /// Which ones of those were said of each question.
+    said_not_sent: BTreeMap<QuestionId, Vec<u64>>,
+    /// The daemon that the stream is from.
+    run: Option<RunId>,
     /// What I have for each question that I did not answer. It is there for as long as the window.
     writing: BTreeMap<QuestionId, Writing>,
     /// What I had typed for a question that ended, when I began to change its answer. It is there again when nothing
@@ -710,6 +753,11 @@ impl QuestionsState {
         let code_was = self.view.code_is.clone();
         let had_a_line_over_it = self.view.may_be_old().is_some();
         let has_ended = matches!(&input, QuestionsInput::Said(message) if ends_something(message));
+        let had_decided = !self.log.rows().is_empty();
+        let was_at_decided = match self.filter {
+            Filter::Decided => self.log.selected().cloned(),
+            Filter::Open => None,
+        };
         // Only what the daemon says changes a question under me.
         let was_asked = match input {
             QuestionsInput::Open(_) | QuestionsInput::Said(_) => Some(self.asks_me()),
@@ -725,7 +773,11 @@ impl QuestionsState {
         match input {
             QuestionsInput::Said(message) => {
                 events.extend(self.nobody_reads(&message));
+                let deleted = deletes(&message).cloned();
                 self.follow(message);
+                if let Some(question) = deleted {
+                    events.extend(self.lets_go(&question, now));
+                }
                 events.extend(self.hears_what_waits(now));
             }
             QuestionsInput::Open(open) => {
@@ -739,14 +791,42 @@ impl QuestionsState {
                 }
                 events.extend(self.tells(AnswersInput::Stands(stands), now));
             }
-            QuestionsInput::LogRead { read, said } => {
+            QuestionsInput::LogRead { read, mut said } => {
+                if let LogSaid::Page(page) = &mut said {
+                    let is_there = |id: &QuestionId| !self.deleting.has_deleted(id);
+                    page.questions.retain(|it| is_there(&it.question.id));
+                    page.unreadable.retain(|it| is_there(&it.id));
+                }
                 let next = self.log.said(&read, said);
                 events.extend(next.map(QuestionsEvent::LogAsked));
             }
             QuestionsInput::LookedUp { question, said } => {
                 events.extend(self.tells(AnswersInput::LookedUp { question, said }, now));
             }
-            QuestionsInput::CodeRead { question, said } => self.code.said(question, said),
+            QuestionsInput::CodeRead { question, said } => {
+                if !self.deleting.has_deleted(&question) {
+                    self.code.said(question, said);
+                }
+            }
+            QuestionsInput::CameOfDeleting { question, outcome } => {
+                self.deleting.came(&question);
+                let id = ItemId::Question(question.clone());
+                let has_it = self.log.rows().iter().any(|it| it.question.id == id);
+                match (outcome, has_it) {
+                    (DeletionOutcome::Deleted, _) => events.extend(self.lets_go(&question, now)),
+                    (DeletionOutcome::MayBeInTheArchive { reason }, _) => {
+                        events.extend(self.lets_go(&question, now));
+                        events.push(QuestionsEvent::MayBeInTheArchive { question, reason });
+                    }
+                    (DeletionOutcome::NotDeleted { reason }, true) => {
+                        self.deleting.is_not_deleted(question, reason);
+                    }
+                    // It is off the list before the archive does it, and nobody knows whether that did.
+                    (DeletionOutcome::NotDeleted { reason }, false) => {
+                        events.push(QuestionsEvent::MayBeInTheArchive { question, reason });
+                    }
+                }
+            }
             QuestionsInput::Sessions(message) => self.take_sessions(message),
             QuestionsInput::SessionsNotServed => self.sessions = None,
             QuestionsInput::Shown(shown) => {
@@ -787,7 +867,14 @@ impl QuestionsState {
                 events.extend(self.tells(AnswersInput::TimePassed, now));
             }
         }
-        if self.filter == Filter::Decided && (was_filter != self.filter || has_ended) {
+        // No key that I press for the question that I read is for the one that takes its place.
+        let is_gone = |id: &ItemId| !self.log.rows().iter().any(|it| it.question.id == *id);
+        if was_at_decided.as_ref().is_some_and(is_gone) {
+            self.look = Look::Table;
+        }
+        // The part of the log that was read may be gone as a whole.
+        let all_went = had_decided && self.log.rows().is_empty();
+        if self.filter == Filter::Decided && (was_filter != self.filter || has_ended || all_went) {
             let last = self.log.read_the_last();
             events.extend(last.map(QuestionsEvent::LogAsked));
         }
@@ -944,6 +1031,11 @@ impl QuestionsState {
         }
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                let before = self.run.replace(snapshot.run);
+                if before.is_some_and(|it| it != snapshot.run) {
+                    self.deleting.is_another_daemon();
+                    self.log.is_another_daemon();
+                }
                 self.followed = Some(snapshot.state);
                 self.log.was_not_told();
                 self.code.tries_all_again();
@@ -957,6 +1049,58 @@ impl QuestionsState {
         if let Some(followed) = &self.followed {
             self.said = Said::Open(said::open(followed));
             self.log.hears(&followed.over);
+        }
+    }
+
+    /// Nothing here has the question `id` any more.
+    fn lets_go(&mut self, id: &QuestionId, now: Timestamp) -> Vec<QuestionsEvent> {
+        let gone = ItemId::Question(id.clone());
+        // The daemon may say it only after it said that it is done.
+        if let Some(followed) = &mut self.followed {
+            followed.apply(QuestionsChange::QuestionDeleted { id: id.clone() });
+        }
+        self.deleting.is_gone(id);
+        self.log.lets_go(id);
+        self.open.lets_go(&gone);
+        self.code.lets_go(id);
+        self.whole_code.remove(id);
+        self.changing.take_if(|it| it.question == *id);
+        let question = id.clone();
+        let mut events = self.tells(AnswersInput::Deleted { question }, now);
+        let said = self.said_not_sent.remove(id).unwrap_or_default();
+        events.extend(said.into_iter().map(|nth| {
+            let question = id.clone();
+            QuestionsEvent::NotAnsweredIsOver { question, nth }
+        }));
+        self.answered.remove(id);
+        self.writing.remove(id);
+        self.before_the_change.remove(id);
+        self.parts.retain(|it| it.question != *id);
+        events
+    }
+
+    /// The question that I am at, when I can delete it.
+    pub(crate) fn can_be_deleted(&self) -> Option<&QuestionId> {
+        let row = self.selected().filter(|_| self.shows_the_question())?;
+        match (&row.deletion, &row.question.id) {
+            (Deletion::Offered | Deletion::NotDeleted { .. }, ItemId::Question(id)) => Some(id),
+            (Deletion::Offered | Deletion::NotDeleted { .. }, ItemId::Terminal { .. })
+            | (Deletion::NotOffered | Deletion::IsAsked { .. } | Deletion::OnItsWay, _) => None,
+        }
+    }
+
+    pub(crate) fn is_asked_to_delete(&self) -> bool {
+        self.answer_to_deleting().is_some()
+    }
+
+    /// The answer that I am at, while I am asked whether to delete the question.
+    fn answer_to_deleting(&self) -> Option<DeletionAnswer> {
+        match self.selected()?.deletion {
+            Deletion::IsAsked { at } => Some(at),
+            Deletion::NotOffered
+            | Deletion::Offered
+            | Deletion::OnItsWay
+            | Deletion::NotDeleted { .. } => None,
         }
     }
 
@@ -1077,6 +1221,9 @@ impl QuestionsState {
                 let reason = words::dropped(known.as_ref(), &given, counts.as_deref());
                 Some(self.not_answered(question, reason))
             }
+            AnswersEvent::WentWithItsQuestion { question } => {
+                Some(QuestionsEvent::WentWithItsQuestion { question })
+            }
             AnswersEvent::TookBack {
                 question,
                 was: Was::AnotherAnswer,
@@ -1106,6 +1253,8 @@ impl QuestionsState {
 
     fn not_answered(&mut self, question: QuestionId, reason: String) -> QuestionsEvent {
         self.not_sent += 1;
+        let said = self.said_not_sent.entry(question.clone()).or_default();
+        said.push(self.not_sent);
         QuestionsEvent::NotAnswered {
             question,
             reason,
@@ -1145,6 +1294,13 @@ impl QuestionsState {
         if self.changing.as_ref().is_some_and(|it| it.question == *id) {
             return Another::IsWritten;
         }
+        match self.deleting.stands(id) {
+            Deletion::OnItsWay => return Another::NotOffered,
+            Deletion::NotOffered
+            | Deletion::Offered
+            | Deletion::IsAsked { .. }
+            | Deletion::NotDeleted { .. } => {}
+        }
         let mut sessions = self.sessions.iter().flat_map(|it| &it.sessions);
         let session = sessions.find(|it| it.id == row.question.asker.session);
         // One in no workspace has no address, so no mail reaches it.
@@ -1168,29 +1324,36 @@ impl QuestionsState {
                 let mine = self.mine.to(id);
                 let mine = mine.filter(|it| it.instead_of.is_some() && is_under_way(it));
                 row.mine = mine.cloned();
+                // What I am about to say instead would go with it.
+                row.deletion = match (row.another, &row.mine) {
+                    (Another::IsWritten, _) | (_, Some(_)) => Deletion::NotOffered,
+                    (Another::NotOffered | Another::Offered, None) => self.deleting.stands(id),
+                };
             }
         }
         rows
     }
 
-    /// What I am changing is what I am at, or I left it.
-    fn leaves_a_change_out_of_sight(&mut self) {
+    /// What I am changing, or am asked to delete, is what I am at, or I left it.
+    fn leaves_what_is_out_of_sight(&mut self) {
         let at = match self.filter {
             Filter::Decided => self.log.selected().filter(|_| self.shows_the_question()),
             Filter::Open => None,
         };
+        self.deleting.is_at(at);
         self.changing
             .take_if(|it| at != Some(&ItemId::Question(it.question.clone())));
     }
 
+    fn keys_rest(&self, now: Timestamp) -> bool {
+        // A clock that was set back holds no key for longer than it should.
+        let rests = |until: Timestamp| now < until && until <= now + ANSWERS_REST_FOR;
+        self.rests_until.is_some_and(rests)
+    }
+
     /// The question that a key answers at `now`, if one does.
     fn takes_an_answer(&self, now: Timestamp) -> Option<&Question> {
-        // A clock that was set back holds no key for longer than it should.
-        let rests = |until: Timestamp, so_long| now < until && until <= now + so_long;
-        let rests = self.moving.is_coming(now)
-            || self
-                .rests_until
-                .is_some_and(|until| rests(until, ANSWERS_REST_FOR));
+        let rests = self.moving.is_coming(now) || self.keys_rest(now);
         let row = self.selected().filter(|it| it.takes_an_answer())?;
         (self.shows_the_question() && !rests).then_some(&row.question)
     }
@@ -1325,6 +1488,18 @@ impl QuestionsState {
                     self.look = Look::WithTheQuestion;
                     return None;
                 }
+                match self.answer_to_deleting() {
+                    // The key that made HQ ask may be pressed twice.
+                    Some(_) if self.keys_rest(now) => return None,
+                    Some(DeletionAnswer::KeepIt) => {
+                        self.deleting.leaves();
+                        return None;
+                    }
+                    Some(DeletionAnswer::DeleteForGood) => {
+                        return self.deletes(now).map(Wants::Event);
+                    }
+                    None => {}
+                }
                 match self.filter {
                     Filter::Open if self.open.is_at_later() => {
                         return Some(Wants::Answer(AnswerCommand::BringBackTheLater));
@@ -1376,9 +1551,21 @@ impl QuestionsState {
                     if let Some(before) = before {
                         self.before_the_change.insert(id.clone(), before);
                     }
+                    self.deleting.leaves();
                     self.begins_to_change(&id);
                 }
             }
+            QuestionsCommand::Delete => {
+                if self.keys_rest(now) {
+                    return None;
+                }
+                let question = self.can_be_deleted()?.clone();
+                self.deleting.asks(question);
+                self.rests_until = Some(now + ANSWERS_REST_FOR);
+            }
+            QuestionsCommand::OtherAnswer => self.deleting.goes_to_the_other_answer(),
+            QuestionsCommand::DeleteForGood => return self.deletes(now).map(Wants::Event),
+            QuestionsCommand::KeepIt => self.deleting.leaves(),
             QuestionsCommand::LeaveChange => {
                 let changing = self.changing.take()?;
                 self.forgets_the_change(&changing.question);
@@ -1447,6 +1634,14 @@ impl QuestionsState {
             }
         }
         None
+    }
+
+    fn deletes(&mut self, now: Timestamp) -> Option<QuestionsEvent> {
+        if self.keys_rest(now) {
+            return None;
+        }
+        let question = self.deleting.agrees()?;
+        Some(QuestionsEvent::Deletes { question })
     }
 
     fn go(&mut self, toward: Toward, now: Timestamp) -> Option<QuestionsEvent> {
@@ -1539,7 +1734,7 @@ impl QuestionsState {
     }
 
     fn renew(&mut self, list: Listing) {
-        self.leaves_a_change_out_of_sight();
+        self.leaves_what_is_out_of_sight();
         let now: Option<&[_]> = match &self.said {
             Said::Open(open) => Some(open),
             Said::NotYet => None,
@@ -1856,6 +2051,21 @@ fn ends_something(message: &QuestionsMessage) -> bool {
     }
 }
 
+/// The question that `message` says I deleted.
+fn deletes(message: &QuestionsMessage) -> Option<&QuestionId> {
+    let StreamMessage::Change(change) = message else {
+        return None;
+    };
+    match &change.change {
+        QuestionsChange::QuestionDeleted { id } => Some(id),
+        QuestionsChange::QuestionChanged { .. }
+        | QuestionsChange::QuestionLeft { .. }
+        | QuestionsChange::InTerminalsChanged { .. }
+        | QuestionsChange::KeepingChanged { .. }
+        | QuestionsChange::Unknown => None,
+    }
+}
+
 /// Whether the question `id`, which was open, is so no more once `message` came.
 fn ends(message: &QuestionsMessage, id: &QuestionId) -> bool {
     match message {
@@ -1882,6 +2092,7 @@ impl From<DecidedQuestion> for RowView {
             ended: None,
             section: None,
             another: Another::NotOffered,
+            deletion: Deletion::NotOffered,
             code_shows: CodeShows::default(),
         }
     }

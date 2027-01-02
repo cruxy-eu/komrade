@@ -167,6 +167,8 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | An answer leaves after 8 seconds, and can be taken back until then. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 | An answer that the daemon refuses puts its question back, and a toast says why. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 | The first 16 lines of the code of a question show, and `Space` shows all. | [The Briefing](domains/hq.md#the-briefing) |
+| A question is deleted only from where I see it in `Decided`: not in the table, and not on a row of `Open` whose question ended while I was there. | [Deleting a question](domains/hq.md#deleting-a-question) |
+| A question cannot be deleted from HQ while another answer to it is written or on its way. | [Deleting a question](domains/hq.md#deleting-a-question) |
 
 #### What is assumed of the stamps
 

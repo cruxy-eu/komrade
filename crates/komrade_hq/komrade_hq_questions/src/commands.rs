@@ -98,6 +98,22 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
     )
     .with_keys("C", &["c"]),
     Named::new(
+        "Delete this question for good",
+        Group::Questions,
+        Kind::Acts,
+        QuestionsCommand::Delete,
+        |it: &QuestionsState| it.can_be_deleted().is_some(),
+    )
+    .with_keys("⌫", &["backspace"]),
+    Named::new(
+        "Go to the other answer",
+        Group::Questions,
+        Kind::Moves,
+        QuestionsCommand::OtherAnswer,
+        QuestionsState::is_asked_to_delete,
+    )
+    .with_keys("⇥", &["tab", "shift-tab"]),
+    Named::new(
         "Go to the session that asks",
         Group::Questions,
         Kind::Often,
@@ -176,13 +192,14 @@ impl QuestionsState {
     }
 
     /// The command that `key` runs when nobody else has it, before it leaves the screen: from another answer back to the one
-    /// that counts, and from a question back to the table.
+    /// that counts, from a question that I am asked to delete, and from a question back to the table.
     pub fn goes_back_by(&self, key: &str) -> Option<QuestionsCommand> {
         let is_at_one = self.shown() == Shown::List && self.selected().is_some();
         let is_it = key == "escape" && is_at_one && self.shows_the_question();
-        is_it.then(|| match self.is_changing() {
-            true => QuestionsCommand::LeaveChange,
-            false => QuestionsCommand::ShowTable,
+        is_it.then(|| match (self.is_asked_to_delete(), self.is_changing()) {
+            (true, _) => QuestionsCommand::KeepIt,
+            (false, true) => QuestionsCommand::LeaveChange,
+            (false, false) => QuestionsCommand::ShowTable,
         })
     }
 

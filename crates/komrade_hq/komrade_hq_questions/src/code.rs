@@ -154,6 +154,12 @@ impl ReadCode {
         self.read.drain(..too_many);
     }
 
+    pub(crate) fn lets_go(&mut self, question: &QuestionId) {
+        self.read.retain(|(it, _)| it != question);
+        self.on_the_way.remove(question);
+        self.not_read.remove(question);
+    }
+
     /// What was not read of `question` is tried once more, as when I come to it again.
     pub(crate) fn tries_again(&mut self, question: &ItemId) {
         if let ItemId::Question(id) = question {

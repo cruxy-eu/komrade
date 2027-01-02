@@ -64,6 +64,10 @@ pub enum AnswersInput {
         question: QuestionId,
         outcome: AnswerOutcome,
     },
+    /// This question was deleted, so what I answered to it goes as well.
+    Deleted {
+        question: QuestionId,
+    },
     /// The moment came that [`Answers::wakes_at`] named.
     TimePassed,
 }
@@ -214,6 +218,10 @@ pub enum AnswersEvent {
         question: QuestionId,
         given: Vec<PartGiven>,
         counts: Option<Vec<PartGiven>>,
+    },
+    /// It had not left when its question was deleted.
+    WentWithItsQuestion {
+        question: QuestionId,
     },
     TookBack {
         question: QuestionId,
@@ -420,6 +428,15 @@ impl Answers {
             }
             AnswersInput::Came { question, outcome } => {
                 self.came(question, outcome, now).into_iter().collect()
+            }
+            AnswersInput::Deleted { question } => {
+                let had_not_left = self.leaves_at.contains_key(&question);
+                self.forgets(&question);
+                self.looked_up.remove(&question);
+                self.known.over.remove(&question);
+                self.known.last_at.remove(&question);
+                let went = had_not_left.then_some(AnswersEvent::WentWithItsQuestion { question });
+                went.into_iter().collect()
             }
             AnswersInput::TimePassed => Vec::new(),
         };
