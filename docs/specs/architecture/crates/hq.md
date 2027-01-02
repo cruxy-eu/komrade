@@ -46,7 +46,6 @@ flowchart BT
   MA --> SH
   QU --> SH
   QU --> PR
-  QU --> CO
   JO --> SH
   IN -.->|ui| TH
   CH -.->|ui| TH
@@ -56,6 +55,7 @@ flowchart BT
   CO --> TH
   MA -.->|ui| TH
   QU -.->|ui| TH
+  QU -.->|ui| CO
   JO -.->|ui| TH
   HQ --> IN
   HQ --> CH

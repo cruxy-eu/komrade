@@ -10,7 +10,8 @@ use gpui::{Div, FontWeight, ScrollHandle, SharedString, StyledText, div, point, 
 use komrade_hq_code::{Colours, colours_of};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::{kbd, once};
-use komrade_questions_api::{CodeLines, CodePiece};
+use komrade_hq_theme::fade::fades_where_it_goes_on;
+use komrade_questions_api::{CodeLines, CodePiece, CodeShown};
 
 use super::Run;
 use crate::code::{CodeIs, CodeShows, Sideways, rest_of_the_code};
@@ -153,7 +154,11 @@ pub(super) fn code(
                 .restrict_scroll_to_axis()
                 .track_scroll(&pane.scrolled)
                 .whitespace_nowrap()
-                .child(lines),
+                .child(
+                    lines
+                        .relative()
+                        .child(fades_where_it_goes_on(theme.panel_2)),
+                ),
         )
         .children(files);
     let quiet = |says: String| {
@@ -170,6 +175,17 @@ pub(super) fn code(
         CodeLines::Unknown => true,
         CodeLines::Here { .. } | CodeLines::LeftOut { .. } => false,
     });
+    let was_cleaned = code.iter().any(|it| match &it.lines {
+        CodeLines::Here { shown, .. } => match shown {
+            CodeShown::Cleaned => true,
+            CodeShown::AsRead | CodeShown::Unknown => false,
+        },
+        CodeLines::LeftOut { .. } | CodeLines::Unknown => false,
+    });
+    let was_cleaned = was_cleaned.then(|| {
+        quiet(words::CODE_WAS_CLEANED.to_owned())
+            .debug_selector(|| "the-code-was-cleaned".to_owned())
+    });
     Some(
         div()
             .debug_selector(|| "the-code".to_owned())
@@ -183,6 +199,7 @@ pub(super) fn code(
             .gap(px(8.))
             .child(shown)
             .children(stands)
+            .children(was_cleaned)
             .children(is_not_all.then(|| quiet(words::CODE_NOT_SHOWN.to_owned())))
             .children(the_rest(row, is, theme, run)),
     )

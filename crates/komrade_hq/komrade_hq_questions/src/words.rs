@@ -68,6 +68,9 @@ pub const NOT_KNOWN_WITH_WHAT: &str = "You answered in its terminal, and nobody 
 pub const SKETCH: &str = "Sketch";
 pub const SHOWS_ALL: &str = "shows all";
 pub const SHOWS_THE_FIRST: &str = "shows the first lines";
+/// As `komrade questions` says it.
+pub const CODE_WAS_CLEANED: &str =
+    "The file has characters there that cannot be shown, and its lines are without them.";
 pub const CODE_NOT_SHOWN: &str = "This komrade cannot show some of these lines.";
 
 pub fn so_many_lines(count: usize) -> String {

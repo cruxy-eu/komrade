@@ -8,6 +8,7 @@
 //! |---|---|
 //! | [`theme`] | Every colour of the mockup as a named token, and its fonts. |
 //! | [`icons`] | The icons of the mockup, and the source the app loads them from. |
+//! | [`fade`] | The shade at the side of a box that its lines go on to. |
 //! | [`toast`] | The small cards over the window that say something for a while. |
 //! | [`bits`] | The small elements that several views share. |
 //!
@@ -18,6 +19,7 @@
 #![cfg(target_os = "macos")]
 
 pub mod bits;
+pub mod fade;
 pub mod icons;
 pub mod theme;
 pub mod toast;

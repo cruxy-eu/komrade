@@ -1705,6 +1705,7 @@ mod tests {
             cx.debug_bounds(name).expect("it is drawn")
         };
         let (line, numbers) = (of(&mut cx, "code-line"), of(&mut cx, "code-numbers"));
+        of(&mut cx, "the-code-was-cleaned");
         cx.simulate_keystrokes("right right");
         let scrolled = of(&mut cx, "code-line");
         assert!(scrolled.left() < line.left(), "it is wider than its room");

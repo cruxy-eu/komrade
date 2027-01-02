@@ -15,7 +15,6 @@ use super::{
     Around, LIGHTS, Leave, Movement, OnTurn, QuestionsPane, Run, Scrolled, no_question, question,
     way_back,
 };
-use crate::code::CodeIs;
 use crate::motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
 use crate::question::ItemId;
 use crate::state::{QuestionsCommand, QuestionsView, RowIs, RowView};
@@ -55,7 +54,7 @@ pub(super) fn screen(
                 let answering = pane.answering(view).filter(|_| is_here);
                 let code_is = match is_here {
                     true => &view.code_is,
-                    false => &CodeIs::Here,
+                    false => &view.code_that_leaves,
                 };
                 let code = (code_is, &scrolled.code);
                 let width = around.width;

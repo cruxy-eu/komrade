@@ -2,7 +2,7 @@
 
 use komrade_control_api::{Change, Revision, StreamMessage};
 use komrade_hq_questions::{
-    COMES_IN, CodeIs, CodeSaid, CodeShows, Filter, ItemId, QuestionId, QuestionsCommand,
+    COMES_IN, CodeIs, CodeSaid, CodeShows, Filter, ItemId, LogSaid, QuestionId, QuestionsCommand,
     QuestionsEvent, QuestionsInput, QuestionsMessage, QuestionsState, Shown, Sideways, fixtures,
 };
 use komrade_hq_shell::{Focus, Timestamp};
@@ -114,6 +114,44 @@ fn an_open_question_has_its_lines_from_the_first_moment() {
     assert_eq!(goes_to(&mut state, "backup"), None);
     assert_eq!(state.view().code_is, CodeIs::Here);
     assert!(lines_of(&state) > 0);
+}
+
+#[test]
+fn a_late_failure_of_one_question_leaves_what_is_said_of_another() {
+    let mut state = at_decided();
+    let (read, other) = (ReadLog::default(), fixtures::id_of("other"));
+    let LogSaid::Page(mut page) = fixtures::log_at(NOW, &read) else {
+        panic!("the fixture has a page")
+    };
+    let mut like_it = page.questions[0].clone();
+    assert_eq!(like_it.question.id, missed());
+    like_it.question.id = other.clone();
+    page.questions.insert(1, like_it);
+    // A second look at the log is asked for as I come back to it.
+    does(&mut state, QuestionsCommand::Show(Filter::Open));
+    does(&mut state, QuestionsCommand::Show(Filter::Decided));
+    let said_page = LogSaid::Page(page);
+    state.handle(
+        QuestionsInput::LogRead {
+            read,
+            said: said_page,
+        },
+        NOW,
+    );
+
+    assert_eq!(goes_to(&mut state, "missed"), Some(missed()));
+    assert_eq!(goes_to(&mut state, "other"), Some(other.clone()));
+    let not_read = |reason: &str| CodeSaid::NotRead {
+        reason: reason.to_owned(),
+    };
+    let of_other = QuestionsInput::CodeRead {
+        question: other,
+        said: not_read("the row is damaged"),
+    };
+    state.handle(of_other, NOW);
+    assert_eq!(said(&mut state, not_read("no daemon answers")), None);
+    let reason = "the row is damaged".to_owned();
+    assert_eq!(state.view().code_is, CodeIs::NotRead { reason });
 }
 
 #[test]
@@ -241,13 +279,13 @@ fn only_code_scrolls_sideways() {
 }
 
 #[test]
-fn the_first_16_lines_show_over_all_pieces_and_then_all_of_them() {
+fn of_16_lines_each_piece_shows_some_and_then_all_of_them() {
     let mut state = at_an_open_one("backup");
     let show = |state: &QuestionsState| {
         let row = state.selected().expect("I am at one");
         row.lines_that_show(&state.view().code_is)
     };
-    assert_eq!(show(&state), [16, 0]);
+    assert_eq!(show(&state), [14, 2]);
     does(&mut state, QuestionsCommand::ToggleCode);
     let all = show(&state);
     assert_eq!(all.iter().sum::<usize>(), lines_of(&state));
@@ -255,7 +293,7 @@ fn the_first_16_lines_show_over_all_pieces_and_then_all_of_them() {
     // One whose lines are on their way has their room, and none when they do not come.
     let mut state = at_decided();
     goes_to(&mut state, "missed");
-    assert_eq!(show(&state), [16, 0]);
+    assert_eq!(show(&state), [14, 2]);
     does(&mut state, QuestionsCommand::ToggleCode);
     assert_eq!(show(&state), all);
     let reason = "the disk does not answer".to_owned();

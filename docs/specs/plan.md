@@ -869,6 +869,7 @@ Delivers:
 Later:
 
 - [Allowing a command](open-questions.md#allowing-a-command-without-its-terminal) without its terminal, when that is settled.
+- The files of the change that a question is about in the Briefing, and the way from there to Changes.
 - Gates, with [step D4](#d4-the-board-in-hq).
 - A time at which an agent [goes on by itself](open-questions.md#an-agent-that-goes-on-by-itself), when that is settled.
 - [One question over everything](open-questions.md#one-question-over-everything), when it is missed.

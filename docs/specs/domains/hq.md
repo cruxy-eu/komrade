@@ -920,9 +920,11 @@ The Briefing is a [place](#places) without any list, so one question has the win
 - **[The code that a question is about](questions.md#the-code-it-is-about) stands between its text and its answers**, here, next to the list and in `Decided`.
   Over each piece stand its file with the lines, and the short commit, or "not committed".
   The lines have their numbers and the colours of code, and are no diff.
+  When characters were taken out of them that cannot be shown, a quiet line says so.
 - **No line of it is ever wrapped.**
   All pieces scroll sideways as one, and the numbers and the files stay.
-- **Its first 16 lines show**, over all pieces, so that the answers stay near, with how many there are under them (*Assumed*).
+- **16 of its lines show at first**, so that the answers stay near, with how many there are under them (*Assumed*).
+  Each piece has some of them, from its beginning, so no file stands there without a line.
   `Space` shows all of it, and the first ones again. What I opened stays so for as long as the window.
   It never scrolls up and down by itself, because the wheel is for the question.
 - **Of a question that is over HQ reads the lines once I am at it.**
