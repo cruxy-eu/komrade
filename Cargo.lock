@@ -6684,6 +6684,7 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "komrade_control_api",
+ "komrade_hq_prose",
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_kernel",

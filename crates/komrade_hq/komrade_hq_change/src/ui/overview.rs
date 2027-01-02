@@ -73,6 +73,9 @@ impl Look<'_> {
     fn prose<'a>(&'a self, opens: &'a Opens) -> Drawn<'a> {
         Drawn {
             theme: self.theme,
+            colour: self.theme.text_2,
+            weight: FontWeight::NORMAL,
+            over_code: None,
             // It stands out from what is behind it: the sheet over the code, or the page.
             ground: match self.layout {
                 OverviewLayout::OverTheCode => self.theme.raised,

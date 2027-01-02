@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Div, MouseButton, Pixels, Point, SharedString,
-    UniformListDecoration, Window, div, prelude::*, px, size,
+    AnyElement, App, AvailableSpace, Bounds, Div, FontWeight, MouseButton, Pixels, Point,
+    SharedString, UniformListDecoration, Window, div, prelude::*, px, size,
 };
 use komrade_hq_prose::ui::{self as prose, Opens};
 use komrade_hq_shell::Clock;
@@ -111,7 +111,10 @@ impl UnderItsLine {
         let id = format!("said:{}", said.number);
         let drawn = prose::Drawn {
             theme,
+            colour: theme.text_2,
+            weight: FontWeight::NORMAL,
             ground: theme.raised,
+            over_code: None,
             opens,
         };
         let blocks: Vec<Div> = said

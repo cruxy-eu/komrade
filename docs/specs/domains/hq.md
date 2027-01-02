@@ -825,6 +825,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   What waits is the number of a pull request when its words begin with that and name no other, and all its words otherwise.
   In `Decided` the columns are what waited, my answer and the time, with my own words in quotation marks.
   A question that nobody answered says so there, and never looks like one that I answered.
+- **What an agent wrote is on one line there, without the marks of its Markdown** and without its code, unless it wrote nothing but code.
 - **`⏎` or a click opens a question**, with its answers, and the list stays next to it, narrow.
   `esc` goes back to the table, and from there to where I came from.
   *Assumed*: the design shows the table alone, and not how a question is opened.
@@ -911,6 +912,11 @@ The Briefing is a [place](#places) without any list, so one question has the win
 - **A key that I hold brings the next question only when the one before is there.**
 - **Nothing moves by itself.**
   A question that comes joins at the end with a bar of its own, and one that waits no more stays and says so.
+- **What an agent wrote is drawn as Markdown**: the question, its background, each answer with what it leads to, and why it recommends one.
+  It is read as in [the overview](#the-overview): a link opens only when it goes to `http` or `https`, no image is loaded, and code is never wrapped.
+  A tag of HTML is no tag there but words, because an agent asks about a `Vec<Order>` without marking it as code.
+- **Over a block of code in such a text stands "Sketch"**, in quiet letters: its agent wrote it, and it is in no file.
+  The question next to the list is drawn in the same way.
 - **The code that a question is about comes later**, and how is [open](../open-questions.md#code-in-the-briefing).
 
 ### The keys that answer

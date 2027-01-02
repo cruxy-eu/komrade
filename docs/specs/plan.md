@@ -860,6 +860,7 @@ Delivers:
    `⌘Z` takes back an answer that did not leave yet, as a step of the [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
+   What an agent wrote is [drawn as Markdown](domains/hq.md#the-briefing), with its sketches of code.
 4. To change an answer that left, with "Change": built.
 5. The command that a session wants to run, on its row and in the Briefing: built.
    `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
