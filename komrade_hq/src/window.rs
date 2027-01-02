@@ -274,6 +274,7 @@ impl HqWindow {
         };
         let inbox = InboxPane::new(window, cx);
         let mail = MailPane::new(window, cx);
+        let journal = JournalPane::new(window, cx);
         let questions = QuestionsPane::new(window, cx);
         let change = ChangePane::new(window, cx);
         let palette = PalettePane::new(window, cx);
@@ -288,6 +289,7 @@ impl HqWindow {
             cx.subscribe_in(inbox.field(), window, Self::search_changed),
             cx.subscribe_in(mail.field(), window, Self::mail_search_changed),
             cx.subscribe_in(mail.reply_field(), window, Self::mail_reply_changed),
+            cx.subscribe_in(journal.field(), window, Self::words_of_the_journal_changed),
             cx.subscribe_in(questions.field(), window, Self::own_words_changed),
             cx.subscribe_in(change.field(), window, Self::words_on_the_code_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
@@ -365,7 +367,7 @@ impl HqWindow {
             },
             inbox,
             mail,
-            journal: JournalPane::default(),
+            journal,
             questions,
             change,
             terminal: TerminalPane::new(native_key::typed_now, window, cx),
@@ -689,7 +691,7 @@ impl HqWindow {
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
         self.mail.show(view.mail, window, cx);
-        self.journal.show(view.journal);
+        self.journal.show(view.journal, window, cx);
         self.questions.show(view.questions, window, cx);
         let review = view.finishing.as_ref();
         self.change
@@ -727,6 +729,11 @@ impl HqWindow {
             Focus::TextInPlace if view.front == Screen::Workspace => {
                 if !self.change.has_the_keys(window) {
                     self.change.take_the_keys(window, cx);
+                }
+            }
+            Focus::TextInPlace if view.front == Screen::Journal => {
+                if !self.journal.has_the_keys(window, cx) {
+                    self.journal.take_the_keys(window, cx);
                 }
             }
             Focus::TextInPlace if !self.mail.has_the_keys(view.mail, window, cx) => {
@@ -901,6 +908,24 @@ impl HqWindow {
         let command = self.mail.command_of(event, view.mail, view.focus, cx);
         if let Some(command) = command {
             self.command(Command::Mail(command), window, cx);
+        }
+    }
+
+    /// The field of the words of the journal changed, or the keys came to it or left it.
+    fn words_of_the_journal_changed(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.hq.view();
+        if view.focus == Focus::Menu {
+            return;
+        }
+        let command = self.journal.command_of(event, view.journal, view.focus, cx);
+        if let Some(command) = command {
+            self.command(Command::Journal(command), window, cx);
         }
     }
 
@@ -2448,6 +2473,26 @@ mod tests {
             }
             assert_eq!(in_sight > 0, width >= 1200., "at {width}");
         }
+    }
+
+    #[gpui::test]
+    fn the_journal_is_filtered_by_what_i_type_in_its_field(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        let count =
+            |cx: &mut VisualTestContext| journal(&hq, cx).entries.expect("the fixtures").len();
+        let all = count(&mut cx);
+        cx.simulate_keystrokes("/");
+        cx.simulate_input("sent a");
+        cx.run_until_parked();
+        assert_eq!(journal(&hq, &mut cx).filter.words, "sent a");
+        assert!(count(&mut cx) < all);
+        cx.simulate_keystrokes("escape escape");
+        assert_eq!(count(&mut cx), all);
+        cx.update(|_, cx| assert_eq!(hq.read(cx).hq.focus(), Focus::Tab));
+
+        let everything = cx.debug_bounds("shown:Everything").expect("it is drawn");
+        click(&mut cx, everything.center(), 1);
+        assert!(count(&mut cx) > all);
     }
 
     #[gpui::test]

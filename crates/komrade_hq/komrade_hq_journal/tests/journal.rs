@@ -3,7 +3,7 @@
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_journal::{
     JournalCommand, JournalEvent, JournalInput, JournalState, JournalView, Kept, Older, ReadingAt,
-    Sight, fixtures,
+    Shown, Sight, fixtures,
 };
 use komrade_hq_shell::{Focus, Timestamp};
 use komrade_journal_api::{Actor, Class, Entry, JournalChange, Keeping, Kind, Tail};
@@ -136,7 +136,7 @@ fn what_the_daemon_says_of_an_entry_decides_whether_it_is_listed_and_not_its_kin
 fn an_entry_opens_and_closes_by_a_press_and_by_the_keys() {
     let mut journal = over(1..=5);
     let press = JournalCommand::Press(2.try_into().unwrap());
-    does(&mut journal, press);
+    does(&mut journal, press.clone());
     assert_eq!(open(journal.view()), Some(2));
     let id = "entry-7f3a9c-2".parse().unwrap();
     assert_eq!(kept(journal.view()), Kept::As(id));
@@ -188,7 +188,7 @@ fn nothing_moves_while_i_am_at_an_entry_and_what_came_is_listed_after_that() {
 fn nothing_moves_while_i_read_further_down_until_i_go_to_the_newest() {
     let mut journal = over(1..=4);
     let further_down = JournalCommand::Scrolled(ReadingAt::FurtherDown);
-    does(&mut journal, further_down);
+    does(&mut journal, further_down.clone());
     journal.handle(happens(6));
     assert_eq!(listed(journal.view()), [4, 2]);
     let went = journal.view().went_to_the_newest;
@@ -197,7 +197,7 @@ fn nothing_moves_while_i_read_further_down_until_i_go_to_the_newest() {
     assert_eq!(listed(journal.view()), [6, 4, 2]);
     assert_ne!(journal.view().went_to_the_newest, went);
 
-    does(&mut journal, further_down);
+    does(&mut journal, further_down.clone());
     journal.handle(happens(8));
     assert_eq!(journal.view().came, 1);
     does(&mut journal, JournalCommand::Scrolled(ReadingAt::TheNewest));
@@ -341,7 +341,7 @@ fn what_waited_is_listed_once_the_number_i_am_at_is_given_again() {
 fn nothing_moves_further_down_also_once_all_that_i_read_fell_out_of_the_tail() {
     let mut journal = over(1..=4);
     let further_down = JournalCommand::Scrolled(ReadingAt::FurtherDown);
-    does(&mut journal, further_down);
+    does(&mut journal, further_down.clone());
     for number in 5..=9 {
         journal.handle(happens(number));
     }
@@ -349,4 +349,114 @@ fn nothing_moves_further_down_also_once_all_that_i_read_fell_out_of_the_tail() {
     journal.handle(happens(10));
     assert_eq!(listed(journal.view()), [8, 6]);
     assert_eq!(journal.view().came, 1);
+}
+
+/// The place in front, over the journal of the fixtures.
+fn over_the_fixtures() -> JournalState {
+    let mut journal = JournalState::new();
+    journal.handle(JournalInput::InSight(Sight::InFront));
+    journal.handle(JournalInput::Said(fixtures::journal_at(now())));
+    journal
+}
+
+fn press(journal: &mut JournalState, key: &str) -> Vec<JournalEvent> {
+    let command = journal.command_for(key, Focus::Tab);
+    does(journal, command.expect("the key runs a command"))
+}
+
+fn words(journal: &mut JournalState, words: &str) -> Vec<u64> {
+    does(journal, JournalCommand::FilterByWords(words.to_owned()));
+    listed(journal.view())
+}
+
+#[test]
+fn a_shows_everything_and_then_the_facts_again() {
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::Next);
+    press(&mut journal, "a");
+    assert_eq!(journal.view().filter.shown, Shown::Everything);
+    assert_eq!(listed(journal.view()), [4, 3, 2, 1]);
+    assert_eq!(selected(journal.view()), None, "it begins at the newest");
+
+    does(&mut journal, JournalCommand::Next);
+    journal.handle(happens(5));
+    assert_eq!(journal.view().came, 1, "traffic waits too");
+    press(&mut journal, "a");
+    assert_eq!(listed(journal.view()), [4, 2]);
+    assert_eq!(journal.view().came, 0);
+}
+
+#[test]
+fn an_entry_has_each_of_the_words_in_any_order_whichever_column_they_are_in() {
+    let mut journal = over_the_fixtures();
+    let all = listed(journal.view());
+    let has = |journal: &JournalState, number: u64| listed(journal.view()).contains(&number);
+    // What was sent, to whom, by whom and where.
+    let sent = words(&mut journal, "  BACKUP note  you claude ");
+    assert_eq!(sent, [] as [u64; 0], "no entry has all four");
+    let sent = words(&mut journal, "NOTE  fail-fetch sent ");
+    assert!(!sent.is_empty() && sent.len() < all.len(), "{sent:?}");
+    assert_eq!(words(&mut journal, "sent fail-fetch note"), sent);
+    words(&mut journal, "#412");
+    assert!(!listed(journal.view()).is_empty());
+    words(&mut journal, "asked");
+    assert!(!has(&journal, 4782), "it is among the facts alone");
+    does(&mut journal, JournalCommand::Show(Shown::Everything));
+    assert!(has(&journal, 4782));
+    assert_eq!(
+        words(&mut journal, " ").len(),
+        22,
+        "no word leaves none out"
+    );
+}
+
+#[test]
+fn what_waits_is_counted_by_the_filter() {
+    let mut journal = over([2]);
+    words(&mut journal, "missed 2");
+    does(&mut journal, JournalCommand::Next);
+    journal.handle(happens(4));
+    assert_eq!(journal.view().came, 0);
+    journal.handle(happens(20));
+    assert_eq!(journal.view().came, 1);
+}
+
+#[test]
+fn escape_leaves_the_entry_then_the_filter_and_then_the_place() {
+    let mut journal = over(1..=4);
+    words(&mut journal, "missed");
+    does(&mut journal, JournalCommand::Next);
+    press(&mut journal, "escape");
+    assert_eq!(selected(journal.view()), None);
+    assert!(journal.view().filter.is_narrowed());
+    press(&mut journal, "escape");
+    assert!(!journal.view().filter.is_narrowed());
+    assert_eq!(journal.command_for("escape", Focus::Tab), None);
+}
+
+#[test]
+fn the_field_gives_the_keys_back_at_the_first_entry_or_once_it_is_empty() {
+    let mut journal = over(1..=4);
+    assert_eq!(press(&mut journal, "/"), [JournalEvent::FieldEntered]);
+    let typed = |journal: &JournalState, key: &str| journal.command_for(key, Focus::TextInPlace);
+    assert_eq!(typed(&journal, "a"), None, "it is text");
+    words(&mut journal, "missed 2");
+    let keeps = typed(&journal, "enter").expect("it leaves the field");
+    assert_eq!(does(&mut journal, keeps), [JournalEvent::FieldLeft]);
+    assert_eq!(selected(journal.view()), Some(2));
+
+    let drops = typed(&journal, "escape").expect("it empties the field");
+    assert_eq!(does(&mut journal, drops.clone()), []);
+    assert_eq!(listed(journal.view()), [4, 2]);
+    assert_eq!(does(&mut journal, drops), [JournalEvent::FieldLeft]);
+}
+
+#[test]
+fn the_filter_is_as_i_left_it_when_i_come_back() {
+    let mut journal = over(1..=4);
+    words(&mut journal, "missed 2");
+    journal.handle(JournalInput::InSight(Sight::Away));
+    journal.handle(JournalInput::InSight(Sight::InFront));
+    journal.handle(snapshot(1, tail(1..=4)));
+    assert_eq!(listed(journal.view()), [2]);
 }
