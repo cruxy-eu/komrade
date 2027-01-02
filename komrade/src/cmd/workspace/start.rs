@@ -276,12 +276,9 @@ async fn start_from(
 /// That the workspace at `address` is there, and why its session did not start as asked.
 fn without_session(address: &WorkspaceAddress, error: &StartSessionError) -> String {
     match error {
-        StartSessionError::AgentNotStarted { .. } | StartSessionError::CommandNotKnown { .. } => {
+        StartSessionError::AgentNotStarted { .. } => {
             let why = not_started(error);
             format!("The workspace `{address}` is there, with a terminal: {why}")
-        }
-        StartSessionError::CommandNotStarted { .. } => {
-            format!("The workspace `{address}` is there, with a terminal: {error}")
         }
         StartSessionError::NotKnown { reason } => format!(
             "The workspace `{address}` is there, and whether its terminal started is not known: {reason}. Look with \
@@ -1189,34 +1186,6 @@ mod tests {
         assert!(
             said.contains("not known whether the workspace was made"),
             "{said}"
-        );
-    }
-
-    #[test]
-    fn a_session_whose_command_did_not_start_is_there_as_a_terminal() {
-        let error = StartSessionError::CommandNotStarted {
-            id: "a1b2c3d4".into(),
-            reason: "no tmux".to_owned(),
-        };
-
-        let said = without_session(&"kp/metrics".parse().unwrap(), &error);
-
-        assert!(said.contains("is there, with a terminal: "), "{said}");
-    }
-
-    #[test]
-    fn a_command_that_may_have_started_is_looked_for_before_i_type_it() {
-        let error = StartSessionError::CommandNotKnown {
-            id: "a1b2c3d4".into(),
-            reason: "tmux hangs".to_owned(),
-        };
-
-        let said = without_session(&"kp/metrics".parse().unwrap(), &error);
-
-        assert_eq!(
-            said,
-            "The workspace `kp/metrics` is there, with a terminal: the session runs, and whether its command started is \
-             not known: tmux hangs. Look in its terminal whether it ran before you type it."
         );
     }
 

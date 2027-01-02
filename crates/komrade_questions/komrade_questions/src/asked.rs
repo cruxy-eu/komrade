@@ -80,13 +80,13 @@ pub struct Choice {
 
 impl Choice {
     pub const LONGEST: usize = 200;
-    pub const LEADS_TO_LONGEST: usize = 600;
+    /// Long enough for a sketch of some 60 lines of code, which is set next to that of another answer.
+    pub const LEADS_TO_LONGEST: usize = 4_000;
 
     pub fn new(answer: &str, leads_to: Option<&str>) -> Self {
-        let leads_to = leads_to.map(one_line).filter(|it| !it.is_empty());
         Self {
             answer: Line::cut(one_line(answer), Self::LONGEST),
-            leads_to: leads_to.map(|it| Line::cut(it, Self::LEADS_TO_LONGEST)),
+            leads_to: leads_to.and_then(|it| said_in_lines(it, Self::LEADS_TO_LONGEST)),
         }
     }
 
@@ -94,7 +94,7 @@ impl Choice {
         &self.answer
     }
 
-    /// What happens when it is taken.
+    /// What happens when it is taken, in one line or more.
     pub fn leads_to(&self) -> Option<&Line> {
         self.leads_to.as_ref()
     }
@@ -114,19 +114,27 @@ pub enum Advice {
 }
 
 impl Advice {
-    pub const WHY_LONGEST: usize = 600;
+    pub const WHY_LONGEST: usize = 4_000;
 
     pub fn recommends(answer: usize, why: Option<&str>) -> Self {
         Self::Recommends {
             answer,
-            why: why.and_then(|it| said(it, Self::WHY_LONGEST)),
+            why: why.and_then(|it| said_in_lines(it, Self::WHY_LONGEST)),
         }
     }
 
     /// `None` without a reason: then nothing was said.
     pub fn nothing(why: &str) -> Option<Self> {
-        said(why, Self::WHY_LONGEST).map(|why| Self::Nothing { why })
+        said_in_lines(why, Self::WHY_LONGEST).map(|why| Self::Nothing { why })
     }
+}
+
+/// `text` with its lines, when it says something. Its first line keeps its indent, which may be that of code.
+fn said_in_lines(text: &str, most: usize) -> Option<Line> {
+    let text = several_lines(text);
+    let says = text.find(|it: char| !it.is_whitespace())?;
+    let start = text[..says].rfind('\n').map_or(0, |at| at + 1);
+    Some(Line::cut(text[start..].trim_end().to_owned(), most))
 }
 
 /// `text` in one line, when it says something.
@@ -231,10 +239,8 @@ impl Part {
 
     /// The same with what is good to know for it. A dialog has none.
     pub fn with_background(self, background: &str) -> Self {
-        let background = several_lines(background).trim().to_owned();
         Self {
-            background: (!background.is_empty())
-                .then(|| Line::cut(background, Self::BACKGROUND_LONGEST)),
+            background: said_in_lines(background, Self::BACKGROUND_LONGEST),
             ..self
         }
     }
@@ -371,6 +377,35 @@ mod tests {
             Choice::LONGEST + 1
         );
         assert_eq!(choice.leads_to(), None);
+    }
+
+    #[test]
+    fn a_sketch_keeps_its_lines_and_an_answer_is_one_line() {
+        const SKETCH: &str = "It is read once:\n\n```rust\nfn read() {\n    once();\n}\n```";
+        let choice = Choice::new("the\nreader", Some(&format!("{SKETCH}\n")));
+        assert_eq!(choice.answer().as_str(), "the reader");
+        assert_eq!(choice.leads_to().unwrap().as_str(), SKETCH);
+        let Some(Advice::Nothing { why }) = Advice::nothing(SKETCH) else {
+            panic!("it says why")
+        };
+        assert_eq!(why.as_str(), SKETCH);
+        let Advice::Recommends { why, .. } = Advice::recommends(1, Some(SKETCH)) else {
+            panic!("it recommends one")
+        };
+        assert_eq!(why.unwrap().as_str(), SKETCH);
+
+        let code = "    let a;\n    let b;";
+        let typed = format!(" \n{code}\n\n");
+        let choice = Choice::new("the reader", Some(&typed));
+        assert_eq!(choice.leads_to().unwrap().as_str(), code);
+        let with = part("Which one?").with_background(&typed);
+        assert_eq!(with.background().unwrap().as_str(), code);
+
+        let long = Choice::new(
+            "the reader",
+            Some(&"a".repeat(Choice::LEADS_TO_LONGEST + 1)),
+        );
+        assert!(!long.leads_to().unwrap().is_whole());
     }
 
     #[test]

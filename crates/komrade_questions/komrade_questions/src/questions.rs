@@ -673,7 +673,7 @@ impl Questions {
             }
             Input::SaveFailed(error) => {
                 let (changed, pause) = self.keeper.failed(&error, now.awake);
-                out.push(Output::WakeKeepingIn(pause));
+                out.extend(pause.map(Output::WakeKeepingIn));
                 self.came_of_a_save(changed, &mut out);
             }
             Input::KeepingWoke => {
@@ -3149,7 +3149,7 @@ mod tests {
 
     #[test]
     fn an_answer_that_cannot_be_kept_reaches_its_agent_all_the_same_and_that_is_said() {
-        let full = QuestionStoreError {
+        let full = QuestionStoreError::Unavailable {
             reason: "the disk is full".to_owned(),
         };
         for no_save in [Input::SaveFailed(full), Input::KeepingWoke] {

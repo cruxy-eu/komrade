@@ -9,7 +9,10 @@ use komrade_hq_theme::bits::{kbd, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{PartGiven, QuestionText};
 
+use super::code::{self, CodePane};
+use super::written::Writes;
 use super::{Around, DIMMED, Run};
+use crate::code::CodeIs;
 use crate::question::{
     Advice, AnsweredWhere, Asked, Choice, Ended, Kind, Part, Pick, Reference, Undoing,
 };
@@ -47,6 +50,7 @@ struct Here<'a> {
 pub(super) fn question(
     row: &RowView,
     answering: Option<&Answering>,
+    (code_is, code): (&CodeIs, &CodePane),
     around: &Around,
     width: f32,
     theme: &Theme,
@@ -58,6 +62,8 @@ pub(super) fn question(
     let is_over = row.is == RowIs::Left && not_sent.is_none();
     let given = given_of(row);
     let several = row.question.parts().len() > 1;
+    let writes = Writes::new(theme, run);
+    let mut code = code::code(row, code_is, code, theme, run);
     let asked = div()
         .flex()
         .flex_col()
@@ -71,24 +77,29 @@ pub(super) fn question(
             Asked::Choice { parts }
                 if row.takes_an_answer() || not_sent.is_some() && !is_decided =>
             {
-                it.child(to_answer(row, parts, answering, theme, run))
+                it.child(to_answer(row, parts, answering, code.take(), theme, run))
             }
             Asked::Choice { parts } => it
                 .children(parts.iter().enumerate().map(|(at, part)| {
                     let given = given.map(|it| it.get(at));
-                    part_of(part, several, given, None, theme, run)
+                    let nth = Nth { part, at };
+                    part_of(nth, several, code.take(), given, None, theme, run)
                 }))
                 .children(not_sent.map(|it| {
                     let at = it.writing.part;
                     let steps = several.then(|| steps(parts, at, Some(it.writing), theme, run));
                     div().children(steps).child(field_of(Some(it), None, theme))
                 })),
-            Asked::Plan { title: says, plan } => {
-                it.child(title(says, theme)).child(boxed(plan, theme))
+            Asked::Plan { title: says, plan } => it
+                .child(writes.title("plan", says))
+                .child(boxed(plan, theme)),
+            Asked::Alarm { title: says, more } => {
+                it.child(writes.title("alarm", says))
+                    .children(more.as_ref().map(|it| {
+                        let more = writes.text("more", &words::written(it), theme.text_2);
+                        more.text_size(px(14.))
+                    }))
             }
-            Asked::Alarm { title: says, more } => it
-                .child(title(says, theme))
-                .children(more.as_ref().map(|it| text(it, theme))),
             Asked::Permission { wants } => it
                 .child(heading(words::title(&row.question), theme))
                 .children(wants.as_ref().map(|wants| {
@@ -246,17 +257,6 @@ fn heading(says: String, theme: &Theme) -> Div {
         .child(says)
 }
 
-fn title(says: &QuestionText, theme: &Theme) -> Div {
-    heading(says.as_str().to_owned(), theme)
-}
-
-fn text(says: &QuestionText, theme: &Theme) -> Div {
-    div()
-        .text_size(px(14.))
-        .text_color(theme.text_2)
-        .child(says.as_str().to_owned())
-}
-
 /// A text of more than a line that is not mine and not its question.
 fn boxed(says: &QuestionText, theme: &Theme) -> Div {
     div()
@@ -272,6 +272,7 @@ fn to_answer(
     row: &RowView,
     parts: &[Part],
     answering: Option<&Answering>,
+    code: Option<Div>,
     theme: &Theme,
     run: &Run,
 ) -> Div {
@@ -338,7 +339,15 @@ fn to_answer(
         .flex()
         .flex_col()
         .children(steps.map(|it| it.mb(px(12.))))
-        .child(part_of(part, false, None, here, theme, run))
+        .child(part_of(
+            Nth { part, at },
+            false,
+            code,
+            None,
+            here,
+            theme,
+            run,
+        ))
         .children(by_its_number)
         .children(row.takes_an_answer().then(|| {
             div()
@@ -393,7 +402,7 @@ fn steps(parts: &[Part], at: usize, writing: Option<&Writing>, theme: &Theme, ru
         let is_here = number == at;
         let began = writing.and_then(|it| it.parts.get(number));
         let is_done = !is_here && began.is_some_and(|it| !it.is_empty());
-        let name = part.title.as_ref().map(|it| it.as_str().to_owned());
+        let name = part.title.as_ref().map(words::without_marks);
         let name = name.unwrap_or_else(|| format!("{}", number + 1));
         let run = Rc::clone(run);
         let hover = theme.hover;
@@ -446,15 +455,25 @@ pub(super) fn button(
         .on_click(once(move |window, cx| run(command.clone(), window, cx)))
 }
 
-/// One part of a question. `here` is there while I can answer it, and `given` is there once it is answered or over, and has what I said to it, if I did.
+/// A part of a question, and which one it is, from 0.
+#[derive(Clone, Copy)]
+struct Nth<'a> {
+    part: &'a Part,
+    at: usize,
+}
+
+/// One part of a question, with the `code` of the question before its answers. `here` is there while I can answer it, and `given` is there once it is answered or over, and has what I said to it, if I did.
 fn part_of(
-    part: &Part,
+    nth: Nth,
     is_one_of_several: bool,
+    code: Option<Div>,
     given: Option<Option<&PartGiven>>,
     here: Option<Here>,
     theme: &Theme,
     run: &Run,
 ) -> Div {
+    let Nth { part, at } = nth;
+    let writes = Writes::new(theme, run);
     let quiet = |says: String| {
         div()
             .text_size(theme.small_size)
@@ -464,25 +483,32 @@ fn part_of(
     let name = part.title.as_ref().filter(|_| is_one_of_several);
     let nothing_recommended = match &part.advice {
         Some(Advice::Nothing { why }) => {
-            Some(komrade_hq_shell::words::recommends_nothing(why.as_str()))
+            let why = words::recommends_nothing(why);
+            let why = writes.text(&format!("nothing:{at}"), &why, theme.muted);
+            Some(why.text_size(theme.small_size))
         }
         Some(Advice::Recommends { .. } | Advice::Unknown) | None => None,
     };
     let words = given.flatten().and_then(|it| it.words.as_ref());
     let choices = part.choices.iter().zip(1..);
     let choices: Vec<_> = choices
-        .map(|(choice, number)| choice_of(part, choice, number, given, here, theme, run))
+        .map(|(choice, number)| choice_of(nth, choice, number, given, here, theme, run))
         .collect();
     div()
         .flex()
         .flex_col()
         .gap(px(8.))
-        .children(name.map(|it| quiet(it.as_str().to_owned())))
-        .child(title(&part.text, theme))
-        .children(part.more.as_ref().map(|it| text(it, theme).mb(px(4.))))
+        .children(name.map(|it| quiet(words::without_marks(it))))
+        .child(writes.title(&format!("asks:{at}"), &part.text))
+        .children(part.more.as_ref().map(|it| {
+            let more = words::written(it);
+            let more = writes.text(&format!("more:{at}"), &more, theme.text_2);
+            more.text_size(px(14.)).mb(px(4.))
+        }))
+        .children(code)
         .children((part.pick == Pick::Several).then(|| quiet(words::SEVERAL.to_owned())))
         .children(choices)
-        .children(nothing_recommended.filter(|_| given.is_none()).map(quiet))
+        .children(nothing_recommended.filter(|_| given.is_none()))
         .children(part.is_cut.then(|| quiet(words::CUT.to_owned())))
         .children(words.map(|it| {
             boxed(it, theme)
@@ -493,7 +519,7 @@ fn part_of(
 }
 
 fn choice_of(
-    part: &Part,
+    Nth { part, at }: Nth,
     choice: &Choice,
     number: usize,
     given: Option<Option<&PartGiven>>,
@@ -506,6 +532,8 @@ fn choice_of(
         .flatten()
         .is_some_and(|it| it.answers.contains(&number));
     let is_taken = here.is_some_and(|it| it.began.taken().contains(&number));
+    let writes = Writes::new(theme, run);
+    let id = |what: &str| format!("{what}:{at}:{number}");
     let run = Rc::clone(run);
     let bright = theme.accent;
     // The frame says that `⏎` takes it.
@@ -518,11 +546,12 @@ fn choice_of(
         (false, true) => Some(("recommended", theme.accent_text)),
         (false, false) => None,
     };
-    let why = recommended.and_then(|(_, why)| why).map(|why| {
-        div()
-            .text_color(theme.text_2)
-            .child(words::because(why.as_str()))
-    });
+    let why = recommended.and_then(|(_, why)| why);
+    let why = why.map(|why| writes.text(&id("why"), &words::because(why), theme.text_2));
+    let answer = words::written(&choice.answer);
+    let answer = writes.strong(&id("answer"), &answer, theme.text);
+    let leads_to = choice.leads_to.as_ref().map(words::written);
+    let leads_to = leads_to.map(|it| writes.text(&id("leads-to"), &it, theme.muted));
     div()
         .id(SharedString::from(format!("choice:{number}")))
         .when(here.is_some(), |it| {
@@ -550,28 +579,20 @@ fn choice_of(
             div()
                 .flex_1()
                 .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
                 .text_size(px(12.5))
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap_x(px(9.))
-                        .child(
-                            div()
-                                .text_size(theme.text_size)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text)
-                                .child(choice.answer.as_str().to_owned()),
-                        )
+                        .child(answer.text_size(theme.text_size))
                         .children(before)
                         .children(label.map(|(says, colour)| div().text_color(colour).child(says))),
                 )
-                .children(
-                    choice
-                        .leads_to
-                        .as_ref()
-                        .map(|it| div().text_color(theme.muted).child(it.as_str().to_owned())),
-                )
+                .children(leads_to)
                 .children(why),
         )
         .children(is_taken.then(|| Icon::Tick.in_colour(theme.green)))
@@ -690,7 +711,7 @@ fn facts(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Div {
     };
     let said = |name, says: &Option<QuestionText>| {
         let says = says.as_ref()?;
-        Some(fact(name).child(says.as_str().to_owned()))
+        Some(fact(name).child(words::without_marks(says)))
     };
     let undoing = known.undoing.map(|it| {
         let colour = match it {

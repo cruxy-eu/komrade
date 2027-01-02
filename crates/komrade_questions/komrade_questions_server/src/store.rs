@@ -38,7 +38,7 @@ pub(crate) async fn load<S: QuestionStores>(
         });
     };
     loaded.map_err(|error| LoadQuestionsError {
-        reason: error.reason,
+        reason: error.into_reason(),
     })
 }
 

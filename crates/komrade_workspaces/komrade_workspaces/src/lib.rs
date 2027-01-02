@@ -21,7 +21,6 @@
 //! | [`LayoutStore`] | Where they are kept: the contract. One goes with the record of its workspace. |
 //! | [`UnreadableWorkspace`] | One whose record cannot be read: its name is taken, and nothing of it is touched. |
 //! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them, makes and removes the clones they share, and cleans their build directories. |
-//! | [`OutsideProjects`] | The worktrees of this machine that are in no project: the contract. It leaves with `[projects]`. |
 //! | [`Occupants`] | What runs in a workspace: the contract, which has it join a workspace that was adopted, and ends it before the worktrees go. It says what runs in any other directory. |
 //!
 //! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
@@ -51,18 +50,15 @@ pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
     AgentIs, AtPath, BranchAt, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory,
-    Caller, Checkouts, Cleaned, EndOccupantsError, EnrollError, FetchBranchError, FindOutsideError,
-    ForgottenClone, HeadAt, IfOneFails, IfWorkIsLost, KeptWorkspaces, LayoutStore,
-    LayoutStoreError, LeftBehind, Lobby, MadeWorktree, MakeCloneError, MakeWorktreeError, MayEnd,
-    MergedAt, Merges, Nested, NestedNotKnown, Occupant, Occupants, Occupied, OutsideProjects,
-    Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing,
-    TakeBackError, Taken, UnreadableWorkspace, VacateError, WorkAt, WorkToLose, WorkspaceStore,
-    WorkspaceStoreError, WorkspaceStores, WorktreeToMake, WorktreesNotMade,
+    Caller, Checkouts, Cleaned, EndOccupantsError, EnrollError, FetchBranchError, ForgottenClone,
+    HeadAt, IfOneFails, IfWorkIsLost, KeptWorkspaces, LayoutStore, LayoutStoreError, LeftBehind,
+    Lobby, MadeWorktree, MakeCloneError, MakeWorktreeError, MayEnd, MergedAt, Merges, Nested,
+    NestedNotKnown, Occupant, Occupants, Occupied, Premises, ReadOccupantsError, ReadTakenError,
+    ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken, UnreadableWorkspace,
+    VacateError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
+    WorktreeToMake, WorktreesNotMade,
 };
-pub use discovered::{
-    Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, InConfiguredProject,
-    OutsideWorktree, WorktreeKind,
-};
+pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, WorktreeKind};
 pub use files::{BYTES_LISTED, FILES_LISTED, TrackedFiles, TrackedFilesError, WorktreeIndex};
 pub use item::{
     AskForge, Extent, ForgeItem, ForgeItems, FoundTitles, IssueState, ItemKind, LookedUp,
@@ -70,9 +66,7 @@ pub use item::{
 };
 pub use layouts::{ChangePanes, ChangePanesError, Layouts, LayoutsOutput};
 #[cfg(feature = "memory")]
-pub use memory::{
-    MemoryCheckouts, MemoryIndex, MemoryOutside, MemoryWorkspaceStore, MemoryWorkspaceStores,
-};
+pub use memory::{MemoryCheckouts, MemoryIndex, MemoryWorkspaceStore, MemoryWorkspaceStores};
 pub use naming::{BranchNaming, PromptWords};
 pub use panes::{
     Direction, LONGEST_SESSION_ID, MOST_PANES, MOST_TABS, Pane, PaneId, PaneLayout,

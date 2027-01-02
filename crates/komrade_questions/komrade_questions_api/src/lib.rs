@@ -8,11 +8,13 @@
 //! | [`Ask`], [`WaitForAnswer`], [`TookAnswer`], [`DialogOpened`], [`DialogEnded`] | What a session asks for. |
 //! | [`Answer`], [`ReadLog`], [`ReadQuestion`] | What I ask for. |
 //! | [`LogPage`] | A part of the decision log, which is no part of the live state. |
+//! | [`AskedCode`], [`CodePiece`] | The code that a question is about, as it is asked and as it is told. |
 //! | [`Question`], [`Part`], [`PartGiven`] | What is asked, and an answer: numbers, own words or both, for each part. |
 //!
 //! A later version says more than this one knows. Each choice that may get another case has an `Unknown`, so the rest is
 //! read all the same.
 
+mod code;
 mod dialog;
 mod list;
 mod log;
@@ -20,6 +22,7 @@ mod operation;
 mod question;
 mod waiting;
 
+pub use code::{AskedCode, CodeFrom, CodeLines, CodePiece, CodePlace, CodeShown};
 pub use dialog::{LeftDialog, question_of_dialog};
 pub use list::{InTerminal, OpenQuestions, QuestionsChange, StandsStillOn, Terminals};
 pub use log::{

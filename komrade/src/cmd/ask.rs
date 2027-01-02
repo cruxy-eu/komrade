@@ -3,7 +3,7 @@
 //! It runs in the background of the agent, for as long as I take. A daemon that stops meanwhile is waited for.
 
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
@@ -11,6 +11,7 @@ use clap::Args;
 use komrade_agents::AgentCli;
 use komrade_agents::environment::RUN;
 use komrade_control_client::SendError;
+use komrade_control_server::RequestSizeLimit;
 use komrade_kernel::TicketKey;
 use komrade_machine::agent_files::now;
 use komrade_machine::prelude::*;
@@ -21,6 +22,7 @@ use komrade_questions_client::{
 
 use crate::cmd::agent::exit_of;
 use crate::cmd::radio::body;
+use crate::cmd::typed_code::{self, CodeArgs};
 use crate::cmd::typed_question::{self, AsksArgs, Lacking};
 use crate::error::CmdError;
 use crate::local_daemon::asking::{Asks, as_who_asks};
@@ -28,6 +30,9 @@ use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// How long one question to the daemon may take, which itself waits for 20 seconds at most.
 const ROUND_WITHIN: Duration = Duration::from_secs(25);
+
+/// Room for what a request has around the question, such as the name of the operation.
+const AROUND_IT: usize = 1024;
 
 /// How often the daemon is told that the answer arrived. One that never hears it sends the answer as mail too.
 const TOLD_AT_MOST: usize = 5;
@@ -50,6 +55,9 @@ pub struct AskArgs {
     #[command(flatten)]
     pub asks: AsksArgs,
 
+    #[command(flatten)]
+    pub code: CodeArgs,
+
     /// What you do when the user says nothing, as `I take main and go on`
     #[arg(long, value_name = "WHAT", allow_hyphen_values = true, value_parser = typed_question::text)]
     pub without_an_answer: Option<String>,
@@ -64,7 +72,7 @@ pub struct AskArgs {
         value_name = "QUESTION",
         conflicts_with_all = [
             "question", "body", "body_file", "options", "recommend", "no_recommendation", "can_undo", "is_final",
-            "holds_up", "without_an_answer", "ticket",
+            "holds_up", "without_an_answer", "ticket", "code", "at",
         ]
     )]
     pub wait_for: Option<String>,
@@ -85,7 +93,12 @@ pub async fn ask(args: AskArgs) -> Result<(), CmdError> {
     let daemon = args.daemon.clone();
     let waits = match args.wait_for.clone() {
         Some(typed) => Waits::again(daemon, asks, &typed).await?,
-        None => Waits::asking(daemon, asks, question(args, agent)?).await?,
+        None => {
+            let directory = std::env::current_dir().or_raise(|| {
+                CmdError::failed("Nothing was asked: the current directory cannot be read")
+            })?;
+            Waits::asking(daemon, asks, question(args, agent, &directory)?).await?
+        }
     };
     let id = &waits.id;
     say(&format!(
@@ -124,7 +137,7 @@ fn say(text: &str) -> Result<(), CmdError> {
 }
 
 /// The question that was typed, with an ID of its own.
-fn question(args: AskArgs, agent: Option<u32>) -> Result<Ask, CmdError> {
+fn question(args: AskArgs, agent: Option<u32>, directory: &Path) -> Result<Ask, CmdError> {
     let run = std::env::var(RUN).ok().ok_or_raise(|| {
         CmdError::failed(
             "Nothing was asked: komrade did not start this agent, so it cannot tell which one asks",
@@ -143,11 +156,14 @@ fn question(args: AskArgs, agent: Option<u32>) -> Result<Ask, CmdError> {
         body: typed_body,
         body_file,
         asks,
+        code,
         without_an_answer,
         ticket,
         ..
     } = args;
     let part = part(question, body(typed_body, body_file)?, &asks)?;
+    let code = typed_code::read(&code, directory)
+        .map_err(|error| CmdError::failed(format!("Nothing was asked: {error}.")))?;
     Ok(Ask {
         id: random_id(),
         speaker,
@@ -158,6 +174,7 @@ fn question(args: AskArgs, agent: Option<u32>) -> Result<Ask, CmdError> {
             without_an_answer: without_an_answer.as_deref().map(QuestionText::new),
             undoing: typed_question::undoing(&asks),
         },
+        code,
         asked_at: moment.at,
         answered: AnsweredWhere::Here,
         ticket,
@@ -247,6 +264,7 @@ enum NoRound {
 impl Waits {
     /// Asks it once. From then on it is waited for, also when the daemon goes away.
     async fn asking(daemon: SocketArgs, asks: Asks, ask: Ask) -> Result<Self, CmdError> {
+        fits(&ask)?;
         let not_asked = || CmdError::failed("Nothing was asked");
         let plane = as_who_asks(daemon.clone(), asks.clone()).await;
         let plane = plane.or_raise(not_asked)?;
@@ -359,6 +377,19 @@ impl Waits {
     }
 }
 
+/// A daemon reads no larger request, and does not say so: it would be asked again for ever.
+fn fits(ask: &Ask) -> Result<(), CmdError> {
+    let most = RequestSizeLimit::DEFAULT.bytes() - AROUND_IT;
+    let json = serde_json::to_vec(ask).or_raise(|| CmdError::failed("It has no JSON"))?;
+    if json.len() > most {
+        bail!(CmdError::failed(format!(
+            "Nothing was asked: a question has at most {most} bytes, and this one has {}. Say it shorter.",
+            json.len()
+        )));
+    }
+    Ok(())
+}
+
 fn pauses() -> ExponentialBuilder {
     ExponentialBuilder::default()
         .with_min_delay(Duration::from_millis(100))
@@ -427,8 +458,6 @@ fn answer_text(asked: &Asked, given: &[PartGiven]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use komrade_control_api::{Actor, RunId, Token};
     use komrade_control_server::{
         ControlPlane as Served, ControlServer, ControlServerConfiguration, NotProven, Proofs,
@@ -521,6 +550,7 @@ mod tests {
             standing: Standing::WorksOn,
             asked: Asked::Choice { parts: vec![part] },
             facts: Facts::default(),
+            code: vec![],
             asked_at: "2026-06-25T13:58:02Z".parse().unwrap(),
             answered: AnsweredWhere::Here,
             ticket: None,
@@ -587,6 +617,24 @@ mod tests {
         let refused = Waits::asking(at(&socket), asks(), a_question()).await;
         let refused = refused.err().expect("nobody is there").to_string();
         assert!(refused.contains("Nothing was asked"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_question_that_no_daemon_would_read_is_refused_and_not_asked_for_ever() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _daemon = daemon_at(&socket).await;
+        let body = "a".repeat(2 * 1024 * 1024);
+        let typed = AsksArgs::default();
+        let long = Ask {
+            asked: Asked::Choice {
+                parts: vec![part(vec!["Which one?".to_owned()], body, &typed).unwrap()],
+            },
+            ..a_question()
+        };
+        let refused = Waits::asking(at(&socket), asks(), long).await;
+        let refused = refused.err().expect("it is too large").to_string();
+        assert!(refused.contains("Say it shorter"), "{refused}");
     }
 
     #[test]

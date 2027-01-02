@@ -1,0 +1,28 @@
+[package]
+name = "komrade_hq_prose"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What somebody wrote in Markdown, as blocks, for every view of komrade HQ that draws some"
+
+# The feature that adds code that does IO: `cargo xtask sans-io` holds the crate to sans-IO without it.
+[package.metadata.komrade]
+io_features = ["ui"]
+
+[features]
+# The view of the blocks, drawn with gpui. Without it the crate is sans-IO, and builds on any system.
+ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
+
+[dependencies]
+komrade_text.workspace = true
+
+# Markdown, read as a flat run of events: a text of anybody nests as deep as it likes.
+pulldown-cmark.workspace = true
+
+# The view is macOS first, as the window of `komrade_hq` is: on another system the feature `ui` adds nothing.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { workspace = true, optional = true }
+gpui-component = { workspace = true, optional = true }
+komrade_hq_theme = { workspace = true, optional = true }

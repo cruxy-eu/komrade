@@ -1,7 +1,7 @@
 # HQ
 
 HQ is the desktop app: where I oversee the fleet, work in its sessions and look at what they changed.
-Its crates are `komrade_hq`, its features `komrade_hq_inbox`, `komrade_hq_terminal`, `komrade_hq_change`, `komrade_hq_start`, `komrade_hq_mail`, `komrade_hq_questions`, `komrade_hq_board`, `komrade_hq_komrades`, `komrade_hq_journal` and `komrade_hq_fleet`, and what those share: `komrade_hq_shell`, `komrade_hq_theme` and `komrade_hq_code`.
+Its crates are `komrade_hq`, its features `komrade_hq_inbox`, `komrade_hq_terminal`, `komrade_hq_change`, `komrade_hq_start`, `komrade_hq_mail`, `komrade_hq_questions`, `komrade_hq_board`, `komrade_hq_komrades`, `komrade_hq_journal` and `komrade_hq_fleet`, and what those share: `komrade_hq_shell`, `komrade_hq_theme`, `komrade_hq_code` and `komrade_hq_prose`.
 It is where I work in my sessions, with no terminal window of their own, and how I look at review.
 It is a native window, dark and quiet, and every part of it answers to a key.
 
@@ -72,7 +72,7 @@ At the top of the sidebar I choose which [factory](workspaces.md#factory) the li
 - **The [palette](#command-palette) searches everything all the same**, and has "Factory: <name>" for each and "Factory: all".
 - **Opening something of another factory switches there**, so what I opened is in the list.
 - **A heading names no factory**: it stays the project and the folder in one path.
-- *Assumed*: **what is of no factory is there under "All factories" alone**: the worktrees in no project, the free sessions, and the pull requests of a repository of no project.
+- *Assumed*: **what is of no factory is there under "All factories" alone**: the free sessions, and the pull requests of a repository of no project.
 - *Assumed*: **the app starts on "All factories"**, and does not keep what I chose when it quits.
 - *Assumed*: **with one factory there is no switch.**
 - *Assumed*: **the numbers say what needs me whatever I search for**, and follow Display options as the number of `Inbox` does.
@@ -100,7 +100,6 @@ A heading is a project, or a [folder](workspaces.md#folders) of one, as one path
   It opens [the dialog that starts a workspace](#starting-a-workspace-and-a-session) with that project and that folder filled in, and its tooltip says so: "New workspace in platform/0.19".
 - **A project with no workspace has its heading too**, so that I can start one there.
   It is left out under `Inbox` and while I search.
-  Today such a project has one only when it has worktrees that are not adopted: the inbox does not name the others yet.
 - **A heading can be selected**, so that `N` makes a workspace there.
   It is marked as the selected card is, but quieter, and the main area keeps showing the workspace that is open.
 - **It collapses and expands**: with a click on its arrow, with `⏎` or space, and with `←` and `→`.
@@ -154,8 +153,6 @@ Each workspace is a card, always drawn as one, with a border.
 - **A draft pull request is marked as a draft**, and is a line like any other.
 - **A workspace whose machine does not answer is greyed**, with since when, and shows what it last was.
 - **Text is cut off, and never wrapped.**
-- **Until I declared a project, the same cards stand under the entries of `[projects]`**, one for each worktree.
-  That goes with [`[projects]`](../plan.md#projects-leaves).
 
 | [Status](sessions.md#status) | On the card |
 |---|---|
@@ -251,7 +248,7 @@ The app arranges what review's inbox hands it: it orders the items, and leaves o
 An item is a row of a group, a workspace of a project, with everything under it, and it is judged whole.
 
 - *Assumed*: **headings do not move by themselves.**
-  Projects come first, then the entries of `[projects]`, and then the directories of the worktrees that are in neither, each by their name.
+  Projects come first, and then the repositories of no project, each by their name.
   The headings of a project come as [above](#headings), so the "+" of a folder is always where it was.
   This takes the place of "the project with the newest item is first" and "a folder stands where its newest item would".
 - **Under a heading, what needs me comes first**, then what is done and unread, then what works, then the rest.
@@ -283,7 +280,12 @@ An item is a row of a group, a workspace of a project, with everything under it,
   An empty list says why it is empty.
   See [the sources of the inbox](changes.md#the-sources-of-the-inbox).
   The line stays in sight while the list scrolls.
-- **The worktrees outside every project's directory are listed apart, under the projects**, for as long as [`[projects]`](../plan.md#projects-leaves) is there: see [worktree](workspaces.md#worktree).
+- *Assumed*: **on a first start the list says what comes next.**
+  Without a project it says "No project yet", and that `N` has the commands that declare one: in the place of the list, or over the pull requests of repositories when there are some, and in the Inbox too.
+  It says so only once the daemon knows it.
+  Until the daemon looked everywhere it says "Still looking for projects.", and when the daemon does not answer, its sources say why.
+  With projects of which none has a workspace, and worktrees in them that are not adopted, it says over the headings that `U` lists those, and that `N` starts a workspace.
+  Nothing is adopted for me.
 - **Free sessions are listed apart, under the projects**, each by its name, with its agent and its status when it has one, next to the tmux sessions that komrade did not start.
   A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
   The lobby is not listed.
@@ -550,9 +552,17 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
   Its clients detach, the sessions run on in tmux, and `tmux attach` from a shell still reaches each.
 - **A terminal is drawn by a terminal emulator**, `alacritty_terminal`, as a grid that gpui draws.
   See [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
-- **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window, and so does the room around it.
+- **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window.
   The size is a [setting](#settings), kept in `hq.toml`.
+- **The cells of a terminal fill its pane**, from its left edge and right under the line of the tabs, with no room at any side.
+  What is left over, because a pane is no whole number of cells, is at the right and at the bottom, in the background of the terminal.
+  The line between two panes covers no cell.
+  *Assumed*: the mouse has that line two points beside it too, so a press on the very edge of a cell there drags the line.
 - **The lines of boxes join** from cell to cell and from row to row, light, heavy, double and dashed ones: HQ draws them, and no font does.
+- **The symbols of a Nerd Font are drawn from one that is installed**, when the font of the terminal lacks them, as those in the prompts of a shell.
+  One of symbols alone comes first, then one whose symbols are as wide as a letter, then any other.
+  A symbol stays in its cells, and is drawn smaller when it is wider than those.
+  Letters stay in the font of the terminal, and without a Nerd Font a symbol is a box.
 - **No two characters are drawn as one**, so `->` stays two characters, and the cursor is on one of them.
 - **Why a terminal is not live is said in a line over its last rows**, which has "Show again" when it ended.
   The terminal keeps its size meanwhile, and what was on it stays in sight.
@@ -834,6 +844,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   What waits is the number of a pull request when its words begin with that and name no other, and all its words otherwise.
   In `Decided` the columns are what waited, my answer and the time, with my own words in quotation marks.
   A question that nobody answered says so there, and never looks like one that I answered.
+- **What an agent wrote is on one line there, without the marks of its Markdown** and without its code, unless it wrote nothing but code.
 - **`⏎` or a click opens a question**, with its answers, and the list stays next to it, narrow.
   `esc` goes back to the table, and from there to where I came from.
   *Assumed*: the design shows the table alone, and not how a question is opened.
@@ -920,7 +931,27 @@ The Briefing is a [place](#places) without any list, so one question has the win
 - **A key that I hold brings the next question only when the one before is there.**
 - **Nothing moves by itself.**
   A question that comes joins at the end with a bar of its own, and one that waits no more stays and says so.
-- **The code that a question is about comes later**, and how is [open](../open-questions.md#code-in-the-briefing).
+- **What an agent wrote is drawn as Markdown**: the question, its background, each answer with what it leads to, and why it recommends one.
+  It is read as in [the overview](#the-overview): a link opens only when it goes to `http` or `https`, no image is loaded, and code is never wrapped.
+  A tag of HTML is no tag there but words, because an agent asks about a `Vec<Order>` without marking it as code.
+  A line such as `[port]: 9100`, which Markdown takes for the address of a link and draws nowhere, is shown as it was written.
+- *Assumed*: **of one text 200 blocks and 600 cells of tables are drawn**, because all of it is drawn in every frame, and what is past that is plain text.
+- **A character that nobody sees, or that turns the writing round, is in no text and in no address**, also where Markdown spells it, as in `&#x202e;`.
+  A link with one goes nowhere.
+- **Over a block of code in such a text stands "Sketch"**, in quiet letters: its agent wrote it, and it is in no file.
+  The question next to the list is drawn in the same way.
+- **[The code that a question is about](questions.md#the-code-it-is-about) stands between its text and its answers**, here, next to the list and in `Decided`.
+  Over each piece stand its file with the lines, and the short commit, or "not committed".
+  The lines have their numbers and the colours of code, and are no diff.
+  When characters were taken out of them that cannot be shown, a quiet line says so.
+- **No line of it is ever wrapped.**
+  All pieces scroll sideways as one, and the numbers and the files stay.
+- **16 of its lines show at first**, so that the answers stay near, with how many there are under them (*Assumed*).
+  Each piece has some of them, from its beginning, so no file stands there without a line.
+  `Space` shows all of it, and the first ones again. What I opened stays so for as long as the window.
+  It never scrolls up and down by itself, because the wheel is for the question.
+- **Of a question that is over HQ reads the lines once I am at it.**
+  Their room is there before they are, and when they cannot be read it says why.
 
 ### The keys that answer
 
@@ -940,6 +971,8 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `T` | The session that asks |
 | `A` | What I decided, and back to what is open |
 | `C` | [Changes the answer](#taking-an-answer-back) that its agent has, at a question in `Decided` |
+| `Space` | All of [the code](#the-briefing) of the question, and back to its first lines |
+| `←` / `→` | Scrolls that code sideways, as two fingers do, and `⇧` with the wheel |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
 | `esc` | Leaves the field. Without one, leaves the answer that I am changing as it is, and otherwise goes back, from a question in the Hotline to the table |
 
@@ -964,7 +997,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 - **What nothing takes back is answered by its number or by my words alone**, never by `⏎`, and `D` does nothing there.
   The same holds when its agent says something of that which this version of HQ does not know.
   The number works once the question stood there for one second.
-- **No key and no click answers for a moment** where it could land on something else: 240 ms after a question comes into sight, by an answer, by any other key or as the screen opens, and 700 ms after the question that I am at changed by itself.
+- **No key and no click answers for a moment** where it could land on something else: 240 ms after a question comes into sight, by an answer, by any other key or as the screen opens, and after its code opens or closes, and 700 ms after the question that I am at changed by itself.
 - **A key that I hold answers once.**
 
 ### The order
@@ -1091,8 +1124,7 @@ One dialog starts a workspace.
   When something goes wrong after that, a [toast](#toasts) says it, and when all went well the card is there and the selection stays where I am.
 - **What is done half stays, and the dialog says what is there.**
   When the workspace is made and its session did not start, the button starts the session again, and another one goes to the workspace.
-  When the session runs and [its command](sessions.md#what-the-feature-serves) could not be typed in it, the dialog says so, and the session is there as a plain shell.
-  The same goes for [an agent that did not start](../architecture/agents.md#starting-an-agent): the dialog says why, and how I start it there by hand, in the words that the CLI uses, and its button goes to that session.
+  When the session runs and [its agent did not start](../architecture/agents.md#starting-an-agent), the session is there as a plain shell: the dialog says why, and how I start it there by hand, in the words that the CLI uses, and its button goes to that session.
   The daemon does both steps, so when it does not say how it went, neither is known, and the dialog says so.
   It stays at the name that it asked for, and proposes no other: when the workspace is there after all, that name is refused, and no second one is made.
   When it is not known whether its session started, only the workspace is offered: another try could make two.
@@ -1102,7 +1134,7 @@ One dialog starts a workspace.
   In the list of [the first session](#the-first-session), `↑` and `↓` choose who starts, `→` goes to what it starts with, and `←` comes back.
 - **Without a project there is nowhere to make a workspace**, so the dialog says what a project is, and the command that declares one, to copy.
   `N`, `⌘N` and the "+" above the list open it as always.
-  The headings of the entries of `[projects]` and of repositories have no "+": they are no project of the fleet.
+  The heading of a repository has no "+": it is no project.
 
 ### The project and the folder
 
@@ -1701,7 +1733,8 @@ It has to be tried before anything is built on it:
 A card has a line for each session of its workspace.
 
 - **A session runs in HQ.**
-  `T` goes to its [tab](#the-tabs-of-a-workspace).
+  `T` goes to its [tab](#the-tabs-of-a-workspace), and a click on its line goes to the tab of that one.
+- **A session that runs without a tab gets one again so**, whether I closed it or it was started from a shell, in a workspace and in a worktree that nobody adopted.
 - **"Open in my terminal" shows it there**, from the palette and from the menu of a session.
   The app asks the [sessions](../architecture/control-plane.md#sessions) of the daemon to open it, and the daemon opens it as `komrade session open` does: the terminal that shows tmux switches to it, and `[terminal] focus` of my config brings that terminal to the front.
   A session whose tmux session is gone is started again in its worktree first.
@@ -2218,7 +2251,7 @@ What I have to send to a message is in the module `replies` of `komrade_hq_mail`
 - **Which screen is in front is the shell's**: a place, or the open workspace with its tabs.
   Where I was before, and where back and forward lead, is kept there.
 
-What the views share to look alike is no feature either: `komrade_hq_theme` holds every colour of the mockup as a named token, its fonts, its icons and its small elements, and `komrade_hq_code` has the colours of code.
+What the views share to look alike is no feature either: `komrade_hq_theme` holds every colour of the mockup as a named token, its fonts, its icons and its small elements, `komrade_hq_code` has the colours of code, and `komrade_hq_prose` reads and draws Markdown.
 
 See [the crate layout](../architecture/crates/hq.md#the-app-is-features-and-a-root).
 
@@ -2291,7 +2324,6 @@ Open:
 - [What is assumed of the Hotline and the Briefing.](../open-questions.md#what-is-assumed-of-the-hotline-and-the-briefing)
 - [One question over everything.](../open-questions.md#one-question-over-everything)
 - [Allowing a command without its terminal.](../open-questions.md#allowing-a-command-without-its-terminal)
-- [Code in the Briefing.](../open-questions.md#code-in-the-briefing)
 - [Answers as rules.](../open-questions.md#answers-as-rules)
 - [An agent that goes on by itself.](../open-questions.md#an-agent-that-goes-on-by-itself)
 - [What is assumed of the stamps.](../open-questions.md#what-is-assumed-of-the-stamps)

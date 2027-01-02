@@ -111,6 +111,7 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
         let name = pty_name(&start.name);
         let started = match &start.runs {
             Runs::Shell => backend.spawn_shell(&name, &start.directory),
+            Runs::ShellAfter { line } => backend.spawn_shell_after(line, &name, &start.directory),
             Runs::Command { command } => backend.spawn(command, &name, &start.directory),
         };
         started.map(drop).map_err(|error| match &*error {

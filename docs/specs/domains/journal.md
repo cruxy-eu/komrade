@@ -6,6 +6,7 @@ I read it from a number onward and miss nothing, in HQ's journal place and with 
 It is [for me alone](#who-reads-it): no agent and no Komrade reads it.
 
 *Built today*, in [steps C1 and C3](../plan.md#c1-the-first-slice): the daemon records what review, the workspaces, the sessions and the Walkie Talkie of one machine say, [keeps it](#how-an-entry-is-kept), and `komrade journal` prints the last entries or those since one of them, and follows them.
+The live state says what is left at each forge.
 In HQ the [last entries](#what-is-built-of-it) are a place, with a filter.
 A filter of the CLI and of the daemon, the totals and the journal of the fleet are the target, and [the plan](../plan.md) builds them in phase C and later.
 The design was first written as [issue #111](https://github.com/cruxy-eu/komrade/issues/111), which asked how many calls komrade makes to GitHub and where to see them.
@@ -217,12 +218,33 @@ flowchart LR
   An answer says whether its entries are kept, and `komrade journal` names none of them while they are not.
 - **The tail is live state.**
   The journal's live stream sends the last entries, then each new one as it is kept, as every feature of the control plane does.
-  With it come the totals per kind and hour, and the last budget of each forge.
+  With it come the [last budget of each forge](#the-budget-of-a-forge) and until when it refuses, and in the target the totals per kind and hour.
 - **A reader filters.**
   By kind, actor, machine, subject, conversation, and words in any order.
   A filter is the reader's own: the journal keeps everything and sends what is asked.
 
-The feature `journal` serves this on the control plane: the operation `read` (the entries after one of them; by a filter in the target) and the live state (`tail`, `totals`, `budgets`).
+### The budget of a forge
+
+- **The live state says what each forge said last of its budget**: what was left, out of how much, when it is full again, and when it said so.
+  The daemon takes it from the `forge-asked` entries as it shows them, and sends it right after the entry.
+- **It stays when its entry leaves the tail**, for as long as the daemon runs.
+- **An answer that does not say what is left changes nothing in the budget**, and neither does a forge that refuses or cannot be reached.
+  What it said before is still the last that is known.
+  An answer that is of no use and still says what is left does count, because the question may have cost points.
+- **The live state also says until when a forge refuses**, as it said last.
+  What was left says nothing of that: `gh` or an agent can use up the same login.
+  The refusal stays until the forge answers, or its moment is over, which whoever shows it can tell by a clock.
+  A question that got no answer does not end it.
+- **A forge that never says it has none.**
+- **After a restart it is what the tail says**, the last [`journal.tail`](#retention) entries.
+  A forge that said it only before those has none until it is asked again and says so.
+  *Assumed*: the daemon does not search the whole archive for it, because a budget that old was full again long ago.
+- **It is never counted on.**
+  Once the moment at which it is full again is over, it is full, and the daemon sends nothing then: whoever shows it has a clock.
+- **Where a forge counts me in several budgets, it is the one of the last question.**
+  So what is left can go up, as it can [from one entry to the next](#kinds).
+
+The feature `journal` serves this on the control plane: the operation `read` (the entries after one of them; by a filter in the target) and the live state (`tail`, `totals`, `budgets`, `refusals`).
 `komrade journal` prints the tail and follows it, for me and for my scripts.
 
 ### Who reads it

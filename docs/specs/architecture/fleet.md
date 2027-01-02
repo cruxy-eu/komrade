@@ -94,7 +94,7 @@ The daemon is active while HQ or the picker is open, and for `[daemon] idle_afte
 It is active that long too after it started, or was told to start.
 What counts is who follows review, whoever opens a change of it, and a refresh, which HQ also asks for when its window comes to the front.
 
-- **An active daemon keeps everything current, also with nothing open**: it watches git in the worktrees, looks for the ones in no project, and asks the forges when something [says that I look](sources.md#where-a-clock-is-involved).
+- **An active daemon keeps everything current, also with nothing open**: it watches git in the worktrees, searches the projects for new ones, and asks the forges when something [says that I look](sources.md#where-a-clock-is-involved).
 - **Told to start, it asks them at once, and every five minutes too**, for `idle_after` from then and while nothing is open.
 - **An idle daemon rests**, and asks no forge anything by itself.
   It searches the directories of the projects every five minutes all the same, on its own disk: `komrade workspace list` reads that.
@@ -157,18 +157,17 @@ A session is a tmux session with my shell, in the directory of its [place](../do
 
 An agent is started inside my shell, never as the session's own process.
 
-- **The session's first process is my shell.**
-  When a session starts with an agent, komrade types [one line](agents.md#starting-an-agent) in that shell once it reads what is typed, and the shell runs the agent as if I had typed it.
-  `ps` says whether the shell is in front, and has ten seconds for that: after them it is not known, and nothing is typed.
-  So my own configuration of the shell counts, such as a `PATH` that it sets, and `Ctrl-Z` comes back to a prompt.
+- **The agent runs in my shell, and my shell follows it.**
+  When a session starts with an agent, [one line](agents.md#starting-an-agent) is the first thing that my shell runs there, after its configuration.
+  So that configuration counts, such as a `PATH` that it sets.
   When the agent exits, the session is at my shell prompt, in the same directory, and its status is none.
+  How that is done is in [what the sessions serve](../domains/sessions.md#what-the-feature-serves).
 - **`komrade agent <cli>` starts an agent in a session that has none.**
   I type it at the prompt, and it runs in the foreground of my shell.
 - **Only an agent komrade started has hooks and an address.**
   An agent CLI that I start by hand, with its own name, runs as it would anywhere: komrade sees a process in front, and nothing more.
   See [starting an agent](agents.md#starting-an-agent).
-- **Nothing is typed into my shell after that.**
-  What is typed is the first line of a session that komrade starts, for its agent or its command, and never one in a shell that I use.
+- **Nothing is typed into my shell.**
   A line is typed into an agent's prompt only for an agent CLI with no hooks, and only while it is idle.
 
 ### Sessions I started by hand

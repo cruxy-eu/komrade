@@ -119,6 +119,7 @@ pub enum JournalEvent {
     ChangesAsked(ChangeRef),
     /// I went to the field of the words.
     FieldEntered,
+    /// The keys are no longer for a field, but for what the place shows.
     FieldLeft,
 }
 
@@ -476,6 +477,9 @@ impl JournalState {
             JournalCommand::OpenMenu(column) => {
                 let entries = self.said.iter().flat_map(|(_, tail)| &tail.entries);
                 self.view.menu = Some(self.view.filter.menu(column, entries));
+                self.holds_still();
+                // Its lines have the keys of the place, wherever those were.
+                return Some(JournalEvent::FieldLeft);
             }
             JournalCommand::NextLine => self.goes_to_a_line(|at| at.saturating_add(1)),
             JournalCommand::PreviousLine => self.goes_to_a_line(|at| at.saturating_sub(1)),

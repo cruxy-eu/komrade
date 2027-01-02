@@ -30,8 +30,8 @@ use komrade_workspaces_api::{
 };
 
 const WIDGETS: &str = "github.com/acme/widgets";
-const WIDGETS_GROUP: &str = "configured-project:acme/widgets";
-const GADGETS_GROUP: &str = "configured-project:acme/gadgets";
+const WIDGETS_GROUP: &str = "repository:example.com/acme/widgets";
+const GADGETS_GROUP: &str = "repository:example.com/acme/gadgets";
 
 /// The rows of [`login_and_scratch`], by their names, which are their titles too.
 const LOGIN: &str = "login";
@@ -209,6 +209,120 @@ fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
     let view = inbox.view();
     assert_eq!(view.empty, Some(Empty::NoRows));
     assert_eq!(selected(view), None);
+}
+
+#[test]
+fn a_first_project_says_what_comes_next_until_a_worktree_in_it_is_adopted() {
+    let project = |rows| vec![group(PROJECT_GROUP, "platform", rows)];
+    let empty = |rows| holding(project(rows)).view().empty;
+    let left = || not_adopted("notes", "notes", READ);
+
+    assert_eq!(empty(vec![]), None, "its heading is there, with its \"+\"");
+    assert_eq!(empty(vec![left()]), Some(Empty::NoneAdopted));
+    assert_eq!(empty(vec![left(), row("one")]), None);
+
+    let mut nothing_needs_me = holding(project(vec![left()]));
+    let filter = Filter::Inbox;
+    command(&mut nothing_needs_me, InboxCommand::Show { filter });
+    assert_eq!(nothing_needs_me.view().empty, Some(Empty::NothingNeedsMe));
+
+    let mut no_row = holding(project(vec![]));
+    command(&mut no_row, InboxCommand::Show { filter });
+    assert_eq!(no_row.view().empty, Some(Empty::NoRows));
+}
+
+/// A row that is there for its pull request alone.
+fn only_a_pull_request(number: u64) -> Row {
+    Row {
+        attachments: vec![Attachment::PullRequest(pull_request(
+            number, "orders", "sam",
+        ))],
+        changed_at: Some(morning() - chrono::TimeDelta::days(3)),
+        ..row("orders")
+    }
+}
+
+/// An inbox with these groups, whose rows are as of now, from a daemon that looked so far.
+fn known(groups: Vec<Group>, looked: Looked) -> InboxState {
+    told(InboxState::new(), groups, looked)
+}
+
+fn told(mut inbox: InboxState, groups: Vec<Group>, looked: Looked) -> InboxState {
+    inbox.handle(InboxInput::Review(snapshot(groups)), morning());
+    let current = SourceStatus::Current { at: morning() };
+    let workspaces = Source {
+        kind: SourceKind::Rows { looked },
+        ..source("workspaces", current)
+    };
+    inbox.handle(
+        sources_changed(SECOND_REVISION, vec![workspaces]),
+        morning(),
+    );
+    inbox
+}
+
+#[test]
+fn without_a_project_the_list_says_so_also_over_the_pull_requests_of_a_repository() {
+    let asked_of_me = || {
+        let rows = vec![only_a_pull_request(7)];
+        vec![group(WIDGETS_GROUP, "acme/widgets", rows)]
+    };
+    for groups in [vec![], asked_of_me()] {
+        let listed_then = groups.len();
+        let mut inbox = known(groups, Looked::Everywhere);
+        for filter in [Filter::All, Filter::Inbox] {
+            command(&mut inbox, InboxCommand::Show { filter });
+            assert_eq!(inbox.view().empty, Some(Empty::NoProject), "{filter:?}");
+        }
+        let filter = Filter::All;
+        command(&mut inbox, InboxCommand::Show { filter });
+        assert_eq!(inbox.view().groups.len(), listed_then);
+    }
+
+    let mut short = InboxState::new();
+    let changed_in = ChangedIn::LastDay;
+    command(&mut short, InboxCommand::ChangeIn { changed_in });
+    let mut too_old = told(short, asked_of_me(), Looked::WhereItCould);
+    assert_eq!(too_old.view().groups, []);
+    assert_eq!(too_old.view().empty, Some(Empty::NoProject));
+
+    command(&mut too_old, InboxCommand::OpenSearch);
+    let query = "nowhere".to_owned();
+    command(&mut too_old, InboxCommand::Search { query });
+    assert_eq!(too_old.view().empty, Some(Empty::NoneKept));
+}
+
+#[test]
+fn that_there_is_no_project_is_said_only_once_the_daemon_knows_it() {
+    let mut looks = known(vec![], Looked::NotEverywhere);
+    for filter in [Filter::All, Filter::Inbox] {
+        command(&mut looks, InboxCommand::Show { filter });
+        assert_eq!(looks.view().empty, Some(Empty::LookingForProjects));
+    }
+    let rows = vec![only_a_pull_request(7)];
+    let asked_of_me = vec![group(WIDGETS_GROUP, "acme/widgets", rows)];
+    assert_eq!(known(asked_of_me, Looked::NotEverywhere).view().empty, None);
+
+    let mut says_nothing = holding(vec![]);
+    let waiting = vec![source("workspaces", SourceStatus::Waiting)];
+    says_nothing.handle(sources_changed(SECOND_REVISION, waiting), morning());
+    assert_eq!(says_nothing.view().empty, Some(Empty::NoRows));
+}
+
+#[test]
+fn a_pull_request_without_a_workspace_does_not_hide_that_nothing_is_adopted() {
+    let of = |rows| {
+        let pull_requests = group(WIDGETS_GROUP, "acme/widgets", vec![only_a_pull_request(7)]);
+        known(
+            vec![group(PROJECT_GROUP, "platform", rows), pull_requests],
+            Looked::Everywhere,
+        )
+    };
+    let left = || not_adopted("notes", "notes", READ);
+    let none_adopted = of(vec![left(), only_a_pull_request(8)]);
+    assert_eq!(none_adopted.view().empty, Some(Empty::NoneAdopted));
+    let adopted = of(vec![left(), row("one")]);
+    assert_eq!(adopted.view().empty, None);
 }
 
 #[test]
@@ -2281,7 +2395,10 @@ fn an_inbox_with_no_row_names_every_source_and_any_other_those_that_are_not_curr
 
     assert_eq!(
         named(Vec::new()),
-        (Some(Empty::NoRows), vec![sessions.clone(), forge.clone()])
+        (
+            Some(Empty::NoProject),
+            vec![sessions.clone(), forge.clone()]
+        )
     );
     let with_a_row = vec![group(PROJECT_GROUP, "platform", vec![row("one")])];
     assert_eq!(named(with_a_row), (None, vec![forge.clone()]));
@@ -2712,17 +2829,15 @@ fn the_newest_item_comes_first_in_its_group_and_the_groups_are_in_the_order_of_t
 }
 
 #[test]
-fn the_projects_come_before_the_configured_projects_and_what_is_in_neither_is_last() {
+fn the_projects_come_before_the_repositories_of_no_project() {
     let platform = |number: u32, rows| {
         let name = format!("platform-{number}");
         group(&format!("project:{name}"), &name, rows)
     };
-    let in_no_project = "directory:/work/spikes";
-    let of_no_row = "repository:github.com/acme/gizmos";
+    let gizmos = "repository:example.com/acme/gizmos";
     let mut inbox = holding(vec![
-        group(in_no_project, "/work/spikes", vec![row("spike")]),
-        group(of_no_row, "acme/gizmos", vec![row("change")]),
         group(WIDGETS_GROUP, "acme/widgets", vec![aged("today", 0, READ)]),
+        group(gizmos, "acme/gizmos", vec![row("change")]),
         platform(10, vec![aged("one day", 1, READ)]),
         platform(9, vec![not_adopted("notes", "notes", UNREAD)]),
         platform(2, vec![aged("two days", 2, READ)]),
@@ -2734,9 +2849,8 @@ fn the_projects_come_before_the_configured_projects_and_what_is_in_neither_is_la
         "project:platform-2",
         "project:platform-9",
         "project:platform-10",
+        gizmos,
         WIDGETS_GROUP,
-        in_no_project,
-        of_no_row,
     ];
     assert_eq!(ids(&inbox), in_order);
 

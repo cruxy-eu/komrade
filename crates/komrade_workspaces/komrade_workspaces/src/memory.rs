@@ -9,13 +9,12 @@ use komrade_kernel::{BranchName, ProjectName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
     BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
-    FetchBranchError, FindOutsideError, ForgottenClone, HeadAt, KeptWorkspaces, LayoutStore,
-    LayoutStoreError, LeftBehind, MadeWorktree, MakeCloneError, MakeWorktreeError, OutsideProjects,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken,
-    UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
-    WorktreeToMake,
+    FetchBranchError, ForgottenClone, HeadAt, KeptWorkspaces, LayoutStore, LayoutStoreError,
+    LeftBehind, MadeWorktree, MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError,
+    RemoveWorktreeError, Standing, TakeBackError, Taken, UnreadableWorkspace, WorkAt, WorkToLose,
+    WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
-use crate::discovered::{FoundCheckouts, FoundWorktree, OutsideWorktree, WorktreeKind};
+use crate::discovered::{FoundCheckouts, FoundWorktree, WorktreeKind};
 use crate::files::{TrackedFiles, TrackedFilesError, WorktreeIndex};
 use crate::panes::PaneLayout;
 use crate::workspace::Workspace;
@@ -536,25 +535,5 @@ impl Checkouts for MemoryCheckouts {
     async fn is_there(&self, path: &Path) -> bool {
         let worktrees = self.worktrees();
         worktrees.iter().any(|it| it.path.starts_with(path))
-    }
-}
-
-/// The worktrees in no project, in memory: none before some are told.
-#[derive(Debug, Default)]
-pub struct MemoryOutside {
-    found: Mutex<Vec<OutsideWorktree>>,
-}
-
-impl MemoryOutside {
-    /// `found` is what is in no project now.
-    pub fn hold(&self, found: Vec<OutsideWorktree>) {
-        *self.found.lock().unwrap_or_else(PoisonError::into_inner) = found;
-    }
-}
-
-impl OutsideProjects for MemoryOutside {
-    async fn find(&self) -> Result<Vec<OutsideWorktree>, FindOutsideError> {
-        let found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
-        Ok(found.clone())
     }
 }

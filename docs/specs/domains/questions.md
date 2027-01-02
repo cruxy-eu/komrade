@@ -28,6 +28,14 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 - **A dialog is taken as it comes.**
   A text that is too long is cut, and whoever shows it says so.
   A question that agents write for komrade has limits of its own, at the door of its command.
+- **What an agent wrote is Markdown**, and a client that cannot draw it shows its lines as they are.
+  An answer, a title and a fact are one line each.
+  What an answer leads to and why one is recommended have several where their agent wrote them, as the text and its background have, so each answer can have a sketch of code.
+- *Assumed*: **what an answer leads to has at most 4,000 characters, and so has a reason.**
+  That is a sketch of some 60 lines, long enough to compare two of them.
+  The skill `ask-user` asks for 3 to 15.
+- **The preview of a choice in a dialog of Claude Code comes along**, under what the choice says of itself.
+  Claude Code draws it as Markdown in letters of one width, so one without a block of code is taken as one, and its columns stay.
 - **An answer travels as numbers, as words of my own, or both, for each part.**
   Whoever asked makes labels of the numbers.
 - What an agent wrote is cleaned before it is kept, and is only ever shown.
@@ -61,6 +69,9 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 - **The same question that is asked again keeps its first lines.**
   A file on the disk may have changed by then, and that makes it no other question.
 - Its lines are the word of its agent, as all of it is, and nobody compares them with the repository.
+- **The list has the lines of the questions that are open.**
+  Of one that is over, the list and a page of the decision log say where its code is and how many lines it has, and [reading that question](#what-the-feature-serves) brings them.
+- Who asks names the first line and not the last one, which follows from how many there are.
 
 ## The states
 
@@ -307,6 +318,7 @@ A question is told to other features by its ID and its session: that it was aske
   When the archive fails, or takes longer than two seconds, the answer goes to its agent all the same.
 - **That something is not kept is said**: in the live state, by `komrade questions` and `komrade answer`, and in the log of the daemon.
   What was missed is tried again, after a second at first and once a minute at most, and is lost when the daemon stops before that.
+  Where the archive [is damaged](reviewing.md#an-archive-that-is-damaged), a question is tried again only when something changed in it, and the others are saved as before.
   What was asked in a dialog and what that ended with is not: it is still on disk, where the hooks left it, for the next daemon.
 - **An open one that cannot be read is said in the list**, as "1 question cannot be read by this komrade", until it is asked again.
 - One that is [refused](#the-states) for its size, or because its session has too many open, was never on the list and is not kept.

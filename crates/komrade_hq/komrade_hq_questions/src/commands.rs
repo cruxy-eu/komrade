@@ -2,6 +2,7 @@
 
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Symbol, command_for, offered};
 
+use crate::code::Sideways;
 use crate::state::{Another, Filter, QuestionsCommand, QuestionsState, RowView, Shown};
 use crate::writing::Saying;
 
@@ -105,6 +106,32 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
     )
     .with_symbol(Symbol::Session)
     .with_keys("T", &["t"]),
+    Named::new(
+        "All of the code, or its first lines",
+        Group::Questions,
+        Kind::Often,
+        QuestionsCommand::ToggleCode,
+        |it: &QuestionsState| it.has_more_code().is_some(),
+    )
+    .with_keys("Space", &["space"]),
+    Named::new(
+        "Scroll the code to the left",
+        Group::Questions,
+        Kind::Moves,
+        QuestionsCommand::ScrollCode(Sideways::Left),
+        |it: &QuestionsState| it.has_code().is_some(),
+    )
+    .with_keys("←", &["left"])
+    .repeating(),
+    Named::new(
+        "Scroll the code to the right",
+        Group::Questions,
+        Kind::Moves,
+        QuestionsCommand::ScrollCode(Sideways::Right),
+        |it: &QuestionsState| it.has_code().is_some(),
+    )
+    .with_keys("→", &["right"])
+    .repeating(),
 ];
 
 fn has_rows(state: &QuestionsState) -> bool {

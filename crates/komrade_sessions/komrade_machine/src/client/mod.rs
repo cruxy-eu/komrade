@@ -20,7 +20,9 @@ mod prune;
 pub use prune::PruneSessionsError;
 
 mod start;
-pub use start::{MadeWorktree, StartSessionError, StartSessionOpts, StartSessionOutput};
+pub use start::{
+    MadeWorktree, StartSessionError, StartSessionOpts, StartSessionOutput, new_session_id,
+};
 
 mod handed;
 use handed::Places;
@@ -33,10 +35,7 @@ mod open;
 pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod terminal;
-pub use terminal::{
-    AnnounceError, EndShellsError, HeldTerminal, OpenShellError, OpenTerminalError, RunningSession,
-    ShowIn, TypeLineError,
-};
+pub use terminal::{EndShellsError, OpenShellError, OpenTerminalError, RunningSession, ShowIn};
 
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
@@ -330,12 +329,13 @@ impl<C: Context> Client<C> {
         handed::end(&self.context, id, caller, asked_by).await
     }
 
-    /// Start the terminal of the session `id` again when it is down. Nothing shows it.
+    /// Start the terminal of the session `id` again when it is down, where my shell runs `first` first. Nothing shows it.
     pub async fn start_terminal(
         &self,
         id: komrade_session::SessionId,
+        first: Option<String>,
     ) -> std::result::Result<RunningSession, OpenSessionError> {
-        terminal::start_terminal(&self.context, self.places(), id).await
+        terminal::start_terminal(&self.context, self.places(), id, first).await
     }
 
     /// Show the session `id`, starting its terminal again first when it is down.
@@ -396,26 +396,6 @@ impl<C: Context> Client<C> {
         sizing: komrade_session::Sizing,
     ) -> std::result::Result<AttachedPty, komrade_session::AttachTerminalError> {
         terminal::attach_terminal(&self.context, name, size, sizing).await
-    }
-
-    /// The terminal that is called `name` now, to type in. My keys do not reach it before that, and
-    /// its status line says `why`.
-    pub fn hold_terminal(
-        &self,
-        name: &komrade_session::TerminalName,
-        why: &str,
-    ) -> std::result::Result<HeldTerminal<<C::Pty as komrade_pty::PtyBackend>::Pty>, TypeLineError>
-    {
-        terminal::hold_terminal(&self.context, name, why)
-    }
-
-    /// Shows `lines` next to the terminal of the session `id`, whatever that is called now, to everybody who looks at it.
-    pub async fn announce_in(
-        &self,
-        id: &komrade_session::SessionId,
-        lines: &[String],
-    ) -> std::result::Result<(), AnnounceError> {
-        terminal::announce_in(&self.context, self.places(), id, lines).await
     }
 
     /// List the sessions, the newest first, with their status checks.

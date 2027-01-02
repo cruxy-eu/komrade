@@ -1,7 +1,7 @@
 # The crates of komrade HQ that `hq-checks` tests, those that it lints, and the feature that builds their views
-hq_tested := "--package komrade_hq --package komrade_hq_questions --package komrade_hq_inbox --package komrade_hq_change --package komrade_hq_code --package komrade_hq_journal --package komrade_hq_mail --package komrade_hq_start --package komrade_hq_terminal"
+hq_tested := "--package komrade_hq --package komrade_hq_questions --package komrade_hq_inbox --package komrade_hq_change --package komrade_hq_code --package komrade_hq_prose --package komrade_hq_journal --package komrade_hq_mail --package komrade_hq_start --package komrade_hq_terminal"
 hq_linted := hq_tested + " --package komrade_hq_theme"
-hq_views := "--features komrade_hq_inbox/ui,komrade_hq_change/ui,komrade_hq_journal/ui,komrade_hq_mail/ui,komrade_hq_questions/ui,komrade_hq_start/ui,komrade_hq_terminal/ui"
+hq_views := "--features komrade_hq_inbox/ui,komrade_hq_change/ui,komrade_hq_journal/ui,komrade_hq_mail/ui,komrade_hq_prose/ui,komrade_hq_questions/ui,komrade_hq_start/ui,komrade_hq_terminal/ui"
 
 default:
     @just --list
@@ -26,7 +26,12 @@ lint: (fmt "--check") clippy
 check: lint checks test
 
 # Everything CI runs, cheapest first; `.github/workflows/ci.yml` runs each of these recipes as a job
-ci: (fmt "--check") checks clippy test
+ci: lock (fmt "--check") checks clippy test
+
+# It writes nothing and fetches no crate, only the index. Any other cargo command without `--locked` mends the file silently.
+# Whether `Cargo.lock` is what the manifests ask for; a release builds with `--locked`, and stops when it is not
+lock:
+    cargo update --workspace --locked
 
 # The checks of docs/specs/guidelines/checks.md, of what the compiler cannot see; name checks to run only those
 checks *names:

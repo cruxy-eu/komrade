@@ -43,6 +43,14 @@ pub(crate) fn log_page(page: core::LogPage, keeping: api::Keeping) -> api::LogPa
     }
 }
 
+/// How much of the code of a question is told.
+#[derive(Debug, Clone, Copy)]
+enum CodeIs {
+    Whole,
+    /// Without its lines: many questions that ended are told at once.
+    ItsPlace,
+}
+
 /// The question `id` as it is known without its store.
 pub(crate) fn one_question(
     questions: &core::Questions,
@@ -53,7 +61,7 @@ pub(crate) fn one_question(
     });
     open.or_else(|| {
         questions.over_one(id).map(|it| api::OneQuestion::Over {
-            over: Box::new(over(it)),
+            over: Box::new(whole_over(it)),
         })
     })
 }
@@ -61,7 +69,7 @@ pub(crate) fn one_question(
 pub(crate) fn one_of_the_log(row: core::LogRow) -> api::OneQuestion {
     match row {
         core::LogRow::Over(it) => api::OneQuestion::Over {
-            over: Box::new(over(&it)),
+            over: Box::new(whole_over(&it)),
         },
         core::LogRow::Unreadable { reason, .. } => api::OneQuestion::Unreadable { reason },
     }
@@ -99,7 +107,7 @@ pub(crate) fn in_terminals(all: &[core::InTerminal]) -> Vec<api::InTerminal> {
 
 pub(crate) fn open_question(open: &core::OpenQuestion) -> api::OpenQuestion {
     api::OpenQuestion {
-        question: question(&open.question),
+        question: question(&open.question, CodeIs::Whole),
         sent: open.sent.as_ref().map(sent),
         answered: match open.answered {
             core::AnsweredWhere::Here => api::AnsweredWhere::Here,
@@ -108,9 +116,18 @@ pub(crate) fn open_question(open: &core::OpenQuestion) -> api::OpenQuestion {
     }
 }
 
+/// One that ended, for a list of them.
 pub(crate) fn over(over: &core::Over) -> api::Over {
+    over_with(over, CodeIs::ItsPlace)
+}
+
+fn whole_over(over: &core::Over) -> api::Over {
+    over_with(over, CodeIs::Whole)
+}
+
+fn over_with(over: &core::Over, code_is: CodeIs) -> api::Over {
     api::Over {
-        question: question(&over.question),
+        question: question(&over.question, code_is),
         sent: over.sent.as_ref().map(sent),
         how: how(&over.how),
         at: over.at,
@@ -151,7 +168,12 @@ fn question_ref(of: &core::QuestionRef) -> api::QuestionRef {
     }
 }
 
-pub(crate) fn question(question: &core::Question) -> api::Question {
+/// A question for the session that asked it.
+pub(crate) fn own_question(own: &core::Question) -> api::Question {
+    question(own, CodeIs::ItsPlace)
+}
+
+fn question(question: &core::Question, code_is: CodeIs) -> api::Question {
     let core::Asked::Choice(parts) = &question.asked;
     api::Question {
         id: question.id.clone(),
@@ -169,8 +191,68 @@ pub(crate) fn question(question: &core::Question) -> api::Question {
             parts: parts.iter().map(part).collect(),
         },
         facts: facts(&question.facts),
+        code: question
+            .code
+            .iter()
+            .flat_map(core::Code::iter)
+            .map(|it| code_piece(it, code_is))
+            .collect(),
         asked_at: question.asked_at,
     }
+}
+
+fn code_piece(piece: &core::CodePiece, code_is: CodeIs) -> api::CodePiece {
+    api::CodePiece {
+        place: api::CodePlace {
+            repository: piece.repository().cloned(),
+            path: piece.path().as_str().to_owned(),
+            from: match piece.from() {
+                core::CodeFrom::Commit(commit) => api::CodeFrom::Commit {
+                    commit: commit.clone(),
+                },
+                core::CodeFrom::NotCommitted => api::CodeFrom::NotCommitted,
+            },
+            first: piece.first(),
+        },
+        lines: match code_is {
+            CodeIs::Whole => api::CodeLines::Here {
+                text: piece.lines().map(api::QuestionText::new).collect(),
+                shown: match piece.lines_are() {
+                    core::CodeLines::AsRead => api::CodeShown::AsRead,
+                    core::CodeLines::Cleaned => api::CodeShown::Cleaned,
+                },
+            },
+            CodeIs::ItsPlace => api::CodeLines::LeftOut {
+                count: piece.lines().len(),
+            },
+        },
+    }
+}
+
+/// The code of a question that is asked, or why it is none. The path is not repeated.
+fn core_code(pieces: Vec<api::AskedCode>) -> Result<Option<core::Code>, String> {
+    if pieces.is_empty() {
+        return Ok(None);
+    }
+    let pieces = pieces.into_iter().map(core_code_piece);
+    let pieces = pieces.collect::<Result<_, _>>()?;
+    let code = core::Code::new(pieces).map_err(|error| error.to_string())?;
+    Ok(Some(code))
+}
+
+fn core_code_piece(piece: api::AskedCode) -> Result<core::CodePiece, String> {
+    let api::AskedCode { place, lines } = piece;
+    let path = core::CodePath::new(&place.path).map_err(|error| error.to_string())?;
+    let from = match place.from {
+        api::CodeFrom::Commit { commit } => core::CodeFrom::Commit(commit),
+        api::CodeFrom::NotCommitted => core::CodeFrom::NotCommitted,
+        api::CodeFrom::Unknown => {
+            return Err("this daemon does not know where its code was read".to_owned());
+        }
+    };
+    let lines = lines.iter().map(api::QuestionText::as_str);
+    core::CodePiece::new(place.repository, path, from, place.first, lines)
+        .map_err(|error| error.to_string())
 }
 
 fn text(line: &core::Line) -> api::QuestionText {
@@ -320,7 +402,7 @@ pub(crate) fn ask(
         address,
         asked: core::Asked::Choice(parts),
         facts: core_facts(&ask.facts)?,
-        code: None,
+        code: core_code(ask.code)?,
         asked_at: ask.asked_at,
         answered: match ask.answered {
             api::AnsweredWhere::Here => core::AnsweredWhere::Here,

@@ -2,20 +2,19 @@
 //!
 //! [`Overview`] is told what the stream of the change says, and holds it in the order that it is shown in: the checks with
 //! the ones that failed first, and what happened with the newest first. What somebody wrote is a [`Writing`], which is read as
-//! [`prose`](crate::prose) when it is first drawn: most of it never is, and it comes while something else is on the screen. What a
+//! [`komrade_hq_prose`] when it is first drawn: most of it never is, and it comes while something else is on the screen. What a
 //! window shows of it is its [`OverviewView`]. What opens and
 //! closes it is a command of the change that it is of.
 
 use std::sync::{Arc, OnceLock};
 
+use komrade_hq_prose::{Block, Numbers, WebPage};
 use komrade_hq_shell::{Focus, Group, Kind, Named, command_for};
 use komrade_review_api::{
     ChangeSummary, Check, CheckState, Checks, Concern, ContentNow, ContentState, ForgeVerdict,
     Happened, HeadChecks, ItemText, LastSaid, LongText, PullRequestContent, Pushed, ReadContent,
     Shown, StackPlace, StackedChange, Timeline, Timestamp, WhyNotRead,
 };
-
-use crate::prose::{self, Block, Numbers, WebPage};
 
 mod rows;
 pub mod words;
@@ -671,7 +670,7 @@ impl Writing {
     /// The blocks of it, which are read the first time that somebody asks.
     pub fn blocks(&self) -> &[Block] {
         self.blocks
-            .get_or_init(|| prose::read(&self.text, &self.numbers))
+            .get_or_init(|| komrade_hq_prose::read(self.text.as_str(), &self.numbers))
     }
 }
 
