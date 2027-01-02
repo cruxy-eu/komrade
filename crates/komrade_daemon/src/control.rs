@@ -2524,6 +2524,7 @@ pub(crate) mod tests {
                 }],
             },
             facts: Facts::default(),
+            code: vec![],
             asked_at: nine(),
             answered: AnsweredWhere::Here,
             ticket: None,

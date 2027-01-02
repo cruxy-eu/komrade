@@ -230,6 +230,7 @@ mod tests {
                     parts: vec![part(false)],
                 },
                 facts: Facts::default(),
+                code: vec![],
                 asked_at: at,
             },
             sent: sent.map(|given| Sent { given, at }),
