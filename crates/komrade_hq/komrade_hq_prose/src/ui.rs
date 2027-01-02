@@ -59,7 +59,11 @@ pub fn block(id: &str, block: &Block, look: &Drawn<'_>) -> Div {
                     .text_color(theme.muted)
                     .child(sign(*marker)),
             )
-            .child(div().min_w_0().child(words(text, look.weight))),
+            .child({
+                let name = format!("{id}-words");
+                let words = words(text, look.weight);
+                div().min_w_0().debug_selector(move || name).child(words)
+            }),
         // Its lines are never broken: what is wider than its room is scrolled to.
         What::Code(code) => {
             let ground = look.ground;

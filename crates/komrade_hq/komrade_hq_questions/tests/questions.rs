@@ -2,7 +2,7 @@
 
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
-use komrade_hq_prose::{Block, WebPage, What};
+use komrade_hq_prose::{Block, Limits, WebPage, What};
 use komrade_hq_questions::{
     ANSWERS_REST_FOR, AnsweredWhere, Asked, COMES_IN, Filter, ItemId, Kept, Kind, NotKnown,
     OpenQuestion, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Section,
@@ -473,7 +473,10 @@ fn a_page_that_a_text_links_to_is_asked_for_and_nothing_is_answered() {
 
 #[test]
 fn a_type_that_an_agent_wrote_without_marks_is_drawn_whole() {
-    let drawn = words::written(&QuestionText::new("Return Vec<Order>?"));
+    let drawn = words::written(
+        &QuestionText::new("Return Vec<Order>?"),
+        &mut Limits::default(),
+    );
     let [
         Block {
             what: What::Text(spans),
@@ -489,6 +492,7 @@ fn a_type_that_an_agent_wrote_without_marks_is_drawn_whole() {
 
 #[test]
 fn what_is_asked_is_as_large_with_the_mark_of_a_heading_as_without() {
-    let title = |text: &str| words::written_as_a_title(&QuestionText::new(text));
+    let title =
+        |text: &str| words::written_as_a_title(&QuestionText::new(text), &mut Limits::default());
     assert_eq!(title("# Which port?"), title("Which port?"));
 }

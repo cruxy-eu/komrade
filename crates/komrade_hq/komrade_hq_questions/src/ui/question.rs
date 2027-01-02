@@ -73,13 +73,13 @@ pub(super) fn question(
             Asked::Choice { parts }
                 if row.takes_an_answer() || not_sent.is_some() && !is_decided =>
             {
-                it.child(to_answer(row, parts, answering, theme, run))
+                it.child(to_answer(row, parts, answering, &writes))
             }
             Asked::Choice { parts } => it
                 .children(parts.iter().enumerate().map(|(at, part)| {
                     let given = given.map(|it| it.get(at));
                     let nth = Nth { part, at };
-                    part_of(nth, several, given, None, theme, run)
+                    part_of(nth, several, given, None, &writes)
                 }))
                 .children(not_sent.map(|it| {
                     let at = it.writing.part;
@@ -92,7 +92,7 @@ pub(super) fn question(
             Asked::Alarm { title: says, more } => {
                 it.child(writes.title("alarm", says))
                     .children(more.as_ref().map(|it| {
-                        let more = writes.text("more", &words::written(it), theme.text_2);
+                        let more = writes.text("more", words::written, it, theme.text_2);
                         more.text_size(px(14.))
                     }))
             }
@@ -268,9 +268,9 @@ fn to_answer(
     row: &RowView,
     parts: &[Part],
     answering: Option<&Answering>,
-    theme: &Theme,
-    run: &Run,
+    writes: &Writes<'_>,
 ) -> Div {
+    let Writes { theme, run, .. } = *writes;
     let at = answering.map_or(0, |it| it.writing.part);
     let Some(part) = parts.get(at) else {
         return div();
@@ -334,7 +334,7 @@ fn to_answer(
         .flex()
         .flex_col()
         .children(steps.map(|it| it.mb(px(12.))))
-        .child(part_of(Nth { part, at }, false, None, here, theme, run))
+        .child(part_of(Nth { part, at }, false, None, here, writes))
         .children(by_its_number)
         .children(row.takes_an_answer().then(|| {
             div()
@@ -455,11 +455,15 @@ fn part_of(
     is_one_of_several: bool,
     given: Option<Option<&PartGiven>>,
     here: Option<Here>,
-    theme: &Theme,
-    run: &Run,
+    writes: &Writes<'_>,
 ) -> Div {
     let Nth { part, at } = nth;
-    let writes = Writes::new(theme, run);
+    let theme = writes.theme;
+    let title = writes.title(&format!("asks:{at}"), &part.text);
+    let more = part.more.as_ref().map(|it| {
+        let id = format!("more:{at}");
+        writes.text(&id, words::written, it, theme.text_2)
+    });
     let quiet = |says: String| {
         div()
             .text_size(theme.small_size)
@@ -469,8 +473,8 @@ fn part_of(
     let name = part.title.as_ref().filter(|_| is_one_of_several);
     let nothing_recommended = match &part.advice {
         Some(Advice::Nothing { why }) => {
-            let why = words::recommends_nothing(why);
-            let why = writes.text(&format!("nothing:{at}"), &why, theme.muted);
+            let id = format!("nothing:{at}");
+            let why = writes.text(&id, words::recommends_nothing, why, theme.muted);
             Some(why.text_size(theme.small_size))
         }
         Some(Advice::Recommends { .. } | Advice::Unknown) | None => None,
@@ -478,19 +482,15 @@ fn part_of(
     let words = given.flatten().and_then(|it| it.words.as_ref());
     let choices = part.choices.iter().zip(1..);
     let choices: Vec<_> = choices
-        .map(|(choice, number)| choice_of(nth, choice, number, given, here, theme, run))
+        .map(|(choice, number)| choice_of(nth, choice, number, given, here, writes))
         .collect();
     div()
         .flex()
         .flex_col()
         .gap(px(8.))
         .children(name.map(|it| quiet(words::without_marks(it))))
-        .child(writes.title(&format!("asks:{at}"), &part.text))
-        .children(part.more.as_ref().map(|it| {
-            let more = words::written(it);
-            let more = writes.text(&format!("more:{at}"), &more, theme.text_2);
-            more.text_size(px(14.)).mb(px(4.))
-        }))
+        .child(title)
+        .children(more.map(|it| it.text_size(px(14.)).mb(px(4.))))
         .children((part.pick == Pick::Several).then(|| quiet(words::SEVERAL.to_owned())))
         .children(choices)
         .children(nothing_recommended.filter(|_| given.is_none()))
@@ -509,17 +509,16 @@ fn choice_of(
     number: usize,
     given: Option<Option<&PartGiven>>,
     here: Option<Here>,
-    theme: &Theme,
-    run: &Run,
+    writes: &Writes<'_>,
 ) -> Stateful<Div> {
+    let theme = writes.theme;
     let recommended = part.recommends().filter(|(answer, _)| *answer == number);
     let is_mine = given
         .flatten()
         .is_some_and(|it| it.answers.contains(&number));
     let is_taken = here.is_some_and(|it| it.began.taken().contains(&number));
-    let writes = Writes::new(theme, run);
     let id = |what: &str| format!("{what}:{at}:{number}");
-    let run = Rc::clone(run);
+    let run = Rc::clone(writes.run);
     let bright = theme.accent;
     // The frame says that `⏎` takes it.
     let is_marked = here.is_some_and(|it| it.by_enter == Some(number));
@@ -532,11 +531,10 @@ fn choice_of(
         (false, false) => None,
     };
     let why = recommended.and_then(|(_, why)| why);
-    let why = why.map(|why| writes.text(&id("why"), &words::because(why), theme.text_2));
-    let answer = words::written(&choice.answer);
-    let answer = writes.strong(&id("answer"), &answer, theme.text);
-    let leads_to = choice.leads_to.as_ref().map(words::written);
-    let leads_to = leads_to.map(|it| writes.text(&id("leads-to"), &it, theme.muted));
+    let answer = writes.strong(&id("answer"), &choice.answer, theme.text);
+    let leads_to = choice.leads_to.as_ref();
+    let leads_to = leads_to.map(|it| writes.text(&id("leads-to"), words::written, it, theme.muted));
+    let why = why.map(|why| writes.text(&id("why"), words::because, why, theme.text_2));
     div()
         .id(SharedString::from(format!("choice:{number}")))
         .when(here.is_some(), |it| {
