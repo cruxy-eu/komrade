@@ -353,34 +353,26 @@ Those that are built are described in [the control plane](../architecture/contro
 
 - **`start-session` starts a session in a directory that is there**, and makes no worktree.
   It takes the prompt that the session is started for, and no branch: a branch says that a worktree was made for the session, and that worktree goes when the session is removed.
-- **`start-session` takes a command too, which is typed in my shell.**
-  It is one line: a line break or another control character in it is refused, as each would be a key that I press.
-  It has 16,000 bytes at most, because tmux takes no more than 16,384 in one command.
-  It is typed as it is and once, in the pane that the session started with, whatever my terminal shows by then.
-  The shell stays when the command ends.
-- **The command waits until the shell reads what is typed**, which may take seconds with a configuration of its own.
-  Until then the terminal itself would show the line, and the shell once more.
-  tmux does not say when that is, so three things are asked: that the terminal of the pane hands on each key as it comes, as a line editor wants it; that the shell itself is in front there, and no program that it started; and that the pane is not in a mode of tmux, as while I scroll back.
-- **What I type in the terminal meanwhile is dropped.**
-  Otherwise it would stand in front of the command and run with it, and no key empties the line in every shell, with the keys of vi too.
-  So tmux takes no key for that pane until it types the command, in one step, and at most the ten seconds after which nothing is typed.
-  The status line of the terminal says so meanwhile, and is then again as I configured it; a session with a status line of its own keeps that, and says nothing.
-  The terminal opens again whatever ends meanwhile, the daemon and my own window included: before tmux drops a key, its server is told to take them again fifteen seconds later, and that needs nobody else.
-- **A question that the shell's own configuration asks can still get the command.**
-  I cannot answer it before those ten seconds are over, and in zsh, where a program that asks is waited for, nothing is typed then.
-  bash and fish run such a program in their own process group, where nothing tells it from a job in the background, as `sleep 1000 &` leaves one.
-  So a program there only delays the command, by two seconds from when everything else is ready, and a question that stands longer than that gets it.
-  When the shell itself asks by single keys, as `read -k` in zsh does, nothing tells that from its line editor: the first letter of the command answers, and the shell runs the rest.
-- **A command that could not be typed ends nothing.**
-  The session stays with its shell, and the refusal, `command-not-started`, says which session that is and why.
-  So it is after ten seconds with a shell that never reads each key, such as `dash`, which has no line editor.
-  So it is too when my shell is started by another one that waits for it, as `fish` at the end of a `.bashrc`, unless it is started with `exec`.
-- **A command that may have been typed is not called "not started".**
-  When tmux does not say in time whether it was typed, or its answer cannot be read, the refusal is `command-not-known`: the command may run.
-  Whoever asked is told to look in the terminal first, as typing it again could run it twice.
+- **`start-session` takes a command too, which is the first thing that my shell runs.**
+  It is one line: a line break or another control character in it is refused.
+  It has 15,000 bytes at most, because tmux takes no more than 16,384 in one command, and what starts the shell needs its part.
+- **Nothing is typed in my shell for that.**
+  tmux starts the terminal with my shell and the command as its argument, so the command runs whatever the shell does while it starts, and no time is waited for it.
+  When the command ends, by itself or by `Ctrl-C`, the shell that tmux starts for a session of my own follows in its place, with a prompt.
+- **The command has the environment that it would have at my prompt.**
+  The shell is a login shell that takes keys, as tmux starts one, so it reads the whole of my configuration, and what I have it do before each prompt, as `direnv` and `mise` want, comes before the command.
+  `default-shell` and `default-command` of tmux say which shell that is.
+  This is built for bash, zsh and fish.
+  Another shell that takes `-l`, `-i` and `-c` reads its configuration, and has nothing before a prompt; one that is not known is given `-c` alone.
+- **What I type while the shell starts goes to the command**, as in any terminal.
+- **`Ctrl-Z` brings the command back.**
+  No prompt is there yet to go to, and a command that stops for good in a terminal without one could not be reached any more.
+- **Whoever lists the processes of the machine sees the command** while it runs, as with any command.
+- **A configuration that starts another shell with `exec` loses the command**, because the shell that was given it is gone.
+  The terminal then has that other shell alone.
 - **A start that tmux does not answer in time is not known, and never "not started".**
   So is one whose answer cannot be read.
-  The refusal, `not-known`, says so, and the session stays on the list: with its terminal when that started after all, and then with my shell alone.
+  The refusal, `not-known`, says so, and the session stays on the list: with its terminal when that started after all. A command runs there then, and an agent does not.
   Nobody starts another one by themselves, because there could be two.
 - **A rename that tmux does not answer is not known, and never "not renamed".**
   The refusal is `not-known`: its tmux session may have the new name already.
@@ -389,7 +381,7 @@ Those that are built are described in [the control plane](../architecture/contro
 - **`start-session-with-agent` takes an agent in place of a command**: its CLI, a model, and what it is told first.
   How that reaches the agent is in [starting an agent](../architecture/agents.md#starting-an-agent).
   A session with an agent and no name is called after its CLI, `claude`.
-  The answer comes once the agent starts, and a session whose agent did not start stays with its shell, as with a command.
+  The answer comes once the agent starts, and a session whose agent did not start stays with its shell.
 - **The command is not kept**: a session that is started again gets a plain shell.
   An agent goes on [where it was](../architecture/agents.md#resuming).
 - **Until the old factory leaves, a session can have a worktree made for it, which goes with it.**

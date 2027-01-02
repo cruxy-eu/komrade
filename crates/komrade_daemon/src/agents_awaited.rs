@@ -1,4 +1,4 @@
-//! The lines that the daemon types in terminals, for which it waits when it is told to stop.
+//! The agents that start in new terminals, for which the daemon waits when it is told to stop.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -7,13 +7,13 @@ use std::time::Duration;
 use komrade_kernel::SessionId;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
-/// The lines that are still to be typed, or whose agent did not say yet that it starts: its command asks the daemon first.
-/// They are in memory alone, since the next daemon finds the terminal alive and types nothing in it.
+/// The agents that did not say yet that they start: the command of each asks the daemon first. They are in memory alone,
+/// since the next daemon finds the terminal alive.
 #[derive(Clone, Default)]
-pub(crate) struct LinesToType(Arc<watch::Sender<Lines>>);
+pub(crate) struct AgentsAwaited(Arc<watch::Sender<Awaited>>);
 
 #[derive(Default)]
-struct Lines {
+struct Awaited {
     open: BTreeMap<u64, SessionId>,
     begun: u64,
     starts: Starts,
@@ -24,7 +24,7 @@ struct Lines {
 enum Starts {
     #[default]
     Go,
-    /// For good: whoever still asks as the daemon goes gets a terminal whose line nobody types.
+    /// For good: the agent of whoever still asks as the daemon goes would find nobody to ask.
     Stopped,
 }
 
@@ -36,22 +36,22 @@ pub(crate) struct Changing;
 #[error("the daemon stops, so it starts no terminal")]
 pub(crate) struct DaemonStops;
 
-/// A line is waited for until this is dropped, or its agent starts.
-pub(crate) struct LineToType {
-    lines: LinesToType,
+/// An agent is waited for until this is dropped, or it starts.
+pub(crate) struct AgentAwaited {
+    awaited: AgentsAwaited,
     number: u64,
 }
 
-impl LinesToType {
-    pub(crate) fn begin(&self, session: SessionId) -> LineToType {
+impl AgentsAwaited {
+    pub(crate) fn begin(&self, session: SessionId) -> AgentAwaited {
         let mut number = 0;
-        self.0.send_modify(|lines| {
-            lines.begun += 1;
-            number = lines.begun;
-            lines.open.insert(number, session);
+        self.0.send_modify(|awaited| {
+            awaited.begun += 1;
+            number = awaited.begun;
+            awaited.open.insert(number, session);
         });
-        LineToType {
-            lines: self.clone(),
+        AgentAwaited {
+            awaited: self.clone(),
             number,
         }
     }
@@ -70,34 +70,34 @@ impl LinesToType {
     /// The agent of `session` starts, and its command asks nothing more.
     pub(crate) fn agent_starts(&self, session: &SessionId) {
         self.0
-            .send_modify(|lines| lines.open.retain(|_, it| it != session));
+            .send_modify(|awaited| awaited.open.retain(|_, it| it != session));
     }
 
     async fn all_done(&self) {
-        let mut lines = self.0.subscribe();
-        // It fails only once nobody holds a line any more.
-        let _ = lines.wait_for(|lines| lines.open.is_empty()).await;
+        let mut awaited = self.0.subscribe();
+        // It fails only once nobody holds them any more.
+        let _ = awaited.wait_for(|awaited| awaited.open.is_empty()).await;
     }
 }
 
-impl LineToType {
-    /// Has the line waited for `limit` longer, unless its agent starts before: a command that failed says nothing.
+impl AgentAwaited {
+    /// Has the agent waited for `limit` longer, unless it starts before: a command that failed says nothing.
     pub(crate) async fn stays_for(self, limit: Duration) {
         tokio::time::sleep(limit).await;
     }
 }
 
-impl Drop for LineToType {
+impl Drop for AgentAwaited {
     fn drop(&mut self) {
-        self.lines
+        self.awaited
             .0
-            .send_modify(|lines| drop(lines.open.remove(&self.number)));
+            .send_modify(|awaited| drop(awaited.open.remove(&self.number)));
     }
 }
 
 /// What a daemon that is told to stop waits for while it still serves.
-pub struct LastLines {
-    pub(crate) lines: LinesToType,
+pub struct LastStarts {
+    pub(crate) agents: AgentsAwaited,
     pub(crate) changing: Arc<Mutex<Changing>>,
 }
 
@@ -106,20 +106,20 @@ pub struct LastLines {
 #[error("an agent may not have started before the daemon stopped")]
 pub struct StillStarting;
 
-impl LastLines {
-    /// Has no terminal start any more, and waits until every line is typed and its agent starts, or could not.
+impl LastStarts {
+    /// Has no terminal start any more, and waits until every agent starts, or could not.
     ///
     /// # Errors
     ///
     /// [`StillStarting`] when that takes longer than `limit`.
     pub async fn done(self, limit: Duration) -> Result<(), StillStarting> {
-        self.lines
+        self.agents
             .0
-            .send_modify(|lines| lines.starts = Starts::Stopped);
+            .send_modify(|awaited| awaited.starts = Starts::Stopped);
         let done = async {
             // Whoever starts a terminal now asked whether it may before that.
             drop(self.changing.lock().await);
-            self.lines.all_done().await;
+            self.agents.all_done().await;
         };
         let done = tokio::time::timeout(limit, done).await;
         done.map_err(|_| StillStarting)
@@ -131,33 +131,33 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn a_daemon_waits_for_every_line_and_no_longer_than_it_may() {
-        let lines = LinesToType::default();
+    async fn a_daemon_waits_for_every_agent_and_no_longer_than_it_may() {
+        let agents = AgentsAwaited::default();
         let [one, other] = ["one", "other"].map(SessionId::from);
-        let [first, _second] = [&one, &other].map(|id| lines.begin(id.clone()));
+        let [first, _second] = [&one, &other].map(|id| agents.begin(id.clone()));
         let done = |limit| {
             let changing = Arc::default();
-            let lines = lines.clone();
-            LastLines { lines, changing }.done(limit)
+            let agents = agents.clone();
+            LastStarts { agents, changing }.done(limit)
         };
 
         drop(first);
         let soon = Duration::from_millis(20);
-        assert!(done(soon).await.is_err(), "one is still to be typed");
-        lines.agent_starts(&other);
+        assert!(done(soon).await.is_err(), "one still starts");
+        agents.agent_starts(&other);
         assert!(done(Duration::from_secs(10)).await.is_ok());
     }
 
     #[test]
-    fn the_line_of_a_session_that_started_again_is_not_the_one_before() {
-        let lines = LinesToType::default();
+    fn the_agent_of_a_session_that_started_again_is_not_the_one_before() {
+        let agents = AgentsAwaited::default();
         let id = SessionId::from("one");
-        let before = lines.begin(id.clone());
-        lines.agent_starts(&id);
-        let _again = lines.begin(id);
+        let before = agents.begin(id.clone());
+        agents.agent_starts(&id);
+        let _again = agents.begin(id);
 
         drop(before);
 
-        assert_eq!(lines.0.borrow().open.len(), 1);
+        assert_eq!(agents.0.borrow().open.len(), 1);
     }
 }

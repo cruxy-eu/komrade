@@ -4,7 +4,7 @@ mod common;
 
 use common::{TempRepo, TestContext};
 use komrade_machine::prelude::*;
-use komrade_pty::{MockPtyCall, PtyName};
+use komrade_pty::PtyName;
 use komrade_session::{
     AskedBy, Place, SessionName, TerminalName, TerminalState, Terminals, WorkspaceAddress,
 };
@@ -19,10 +19,12 @@ fn notes(repo: &TempRepo) -> StartInDirectoryOpts {
     let directory = repo.worktrees_dir.join("notes");
     std::fs::create_dir_all(&directory).unwrap();
     StartInDirectoryOpts {
+        id: new_session_id(),
         directory,
         place: Place::Free,
         name: Some(name("notes")),
         prompt: None,
+        first: None,
         asked_by: AskedBy::Me,
     }
 }
@@ -49,52 +51,27 @@ async fn a_session_starts_in_the_directory_and_no_worktree_is_made() {
     assert_eq!(now.state_of(&session), TerminalState::Live);
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_line_is_typed_once_when_the_shell_reads_and_a_failure_ends_nothing() {
+#[tokio::test]
+async fn a_shell_runs_its_line_first_only_when_it_starts() {
     let repo = TempRepo::new();
     let client = repo.client().build();
-    let session = started(&client, notes(&repo)).await;
+    let opts = StartInDirectoryOpts {
+        first: Some("npm run dev".to_owned()),
+        ..notes(&repo)
+    };
+    let id = opts.id.clone();
+    let session = started(&client, opts).await;
+    assert_eq!(session.id, id);
     let pty = client.pty().unwrap();
-    let typed = || {
-        let calls = pty.calls().into_iter();
-        calls
-            .filter(|call| matches!(call, MockPtyCall::TypeLine { .. }))
-            .collect::<Vec<_>>()
-    };
+    assert_eq!(pty.first_lines(), ["npm run dev"]);
+    let goes_on = || client.start_terminal(id.clone(), Some("it goes on".to_owned()));
 
-    pty.is_not_ready(3);
-    let line = "npm run dev";
-    let hold = || {
-        client
-            .hold_terminal(&session.terminal(), "it starts")
-            .unwrap()
-    };
-    hold().type_line(line).await.unwrap();
-    let once = MockPtyCall::TypeLine {
-        name: session.pty(),
-        line: line.to_owned(),
-    };
-    assert_eq!(typed(), std::slice::from_ref(&once));
-    let name = session.pty();
-    let out = MockPtyCall::KeepKeysOut {
-        name: name.clone(),
-        why: "it starts".to_owned(),
-    };
-    let calls = pty.calls();
-    assert_eq!(calls[calls.len() - 2..], [out, once], "no key is before it");
+    goes_on().await.unwrap();
+    assert_eq!(pty.first_lines().len(), 1, "its terminal runs");
 
-    pty.is_not_ready(usize::MAX);
-    let began = tokio::time::Instant::now();
-    let never = hold().type_line(line).await;
-    let waited = began.elapsed();
-    let ten = std::time::Duration::from_secs(10);
-    assert!(waited >= ten && waited < ten * 11 / 10, "{waited:?}");
-    assert_eq!(pty.calls().last(), Some(&MockPtyCall::LetKeysIn { name }));
-    let reason = never.unwrap_err().to_string();
-    assert!(reason.contains("does not read"), "{reason}");
-    assert_eq!(typed().len(), 1);
-    let now = client.sessions_now().await.unwrap();
-    assert_eq!(now.state_of(&session), TerminalState::Live);
+    pty.mark_dead(&session.pty());
+    goes_on().await.unwrap();
+    assert_eq!(pty.first_lines(), ["npm run dev", "it goes on"]);
 }
 
 #[tokio::test]
@@ -282,10 +259,12 @@ async fn every_kept_session_is_among_the_addresses_also_one_without() {
     let client = repo.client().build();
     let free = started(&client, notes(&repo)).await;
     let opts = StartInDirectoryOpts {
+        id: new_session_id(),
         directory: repo.worktrees_dir.clone(),
         place: at_login(),
         name: Some(name("claude")),
         prompt: None,
+        first: None,
         asked_by: AskedBy::Me,
     };
     let at_an_address = started(&client, opts).await;
@@ -496,10 +475,12 @@ fn at_login() -> Place {
 
 async fn started_in(client: &Client<TestContext>, host: &Session) -> Session {
     let opts = StartInDirectoryOpts {
+        id: new_session_id(),
         directory: host.path.clone(),
         place: Place::Free,
         name: Some(name("claude")),
         prompt: None,
+        first: None,
         asked_by: AskedBy::Me,
     };
     let session = started(client, opts).await;

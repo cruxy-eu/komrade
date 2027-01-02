@@ -1082,8 +1082,7 @@ One dialog starts a workspace.
   When something goes wrong after that, a [toast](#toasts) says it, and when all went well the card is there and the selection stays where I am.
 - **What is done half stays, and the dialog says what is there.**
   When the workspace is made and its session did not start, the button starts the session again, and another one goes to the workspace.
-  When the session runs and [its command](sessions.md#what-the-feature-serves) could not be typed in it, the dialog says so, and the session is there as a plain shell.
-  The same goes for [an agent that did not start](../architecture/agents.md#starting-an-agent): the dialog says why, and how I start it there by hand, in the words that the CLI uses, and its button goes to that session.
+  When the session runs and [its agent did not start](../architecture/agents.md#starting-an-agent), the session is there as a plain shell: the dialog says why, and how I start it there by hand, in the words that the CLI uses, and its button goes to that session.
   The daemon does both steps, so when it does not say how it went, neither is known, and the dialog says so.
   It stays at the name that it asked for, and proposes no other: when the workspace is there after all, that name is refused, and no second one is made.
   When it is not known whether its session started, only the workspace is offered: another try could make two.

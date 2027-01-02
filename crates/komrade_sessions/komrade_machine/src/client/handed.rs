@@ -11,7 +11,6 @@ use komrade_session::{
 
 use crate::client::Context;
 use crate::client::run::{self, NotAnswered, Run};
-use crate::client::start::new_session_id;
 
 /// A session that was started or renamed, and the sessions of the machine as that left them.
 #[derive(Debug)]
@@ -23,6 +22,8 @@ pub struct ChangedSession {
 /// A session to start in a directory that is there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartInDirectoryOpts {
+    /// A [new one](crate::client::new_session_id), so that whoever starts it knows it before its terminal does.
+    pub id: SessionId,
     /// An absolute path.
     pub directory: PathBuf,
     pub place: Place,
@@ -30,6 +31,8 @@ pub struct StartInDirectoryOpts {
     pub name: Option<SessionName>,
     /// What it is started for.
     pub prompt: Option<String>,
+    /// What the shell in it runs first. The shell stays when that ends, and it is not kept.
+    pub first: Option<String>,
     pub asked_by: AskedBy,
 }
 
@@ -250,7 +253,7 @@ pub(in crate::client) async fn start<C: Context>(
                 reason: error.reason,
             })?;
     let request = Request::Start(Box::new(StartSession {
-        id: new_session_id(),
+        id: opts.id,
         called: Called::In {
             place: opts.place,
             name: opts.name,
@@ -261,6 +264,7 @@ pub(in crate::client) async fn start<C: Context>(
         source_path: None,
         source_branch: None,
         owner: None,
+        first: opts.first,
         show: None,
         asked_by: opts.asked_by,
     }));

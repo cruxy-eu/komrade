@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 /// One line for my shell, as `npm run dev`, with no space around it. With `serde` it is that text.
 ///
-/// It is typed in a terminal, where a line break or another control character would be a key that I press, and
-/// tmux, which types it, takes no more than [`LONGEST`](Self::LONGEST).
+/// A line break or another control character in it would not do what it looks like, and tmux, which starts the shell with
+/// it, takes no more than [`LONGEST`](Self::LONGEST).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct CommandLine(String);
@@ -27,8 +27,9 @@ pub enum CommandLineError {
 }
 
 impl CommandLine {
-    /// How many bytes it has at most. tmux takes 16,384 in one command, which are the line and what says where it goes.
-    pub const LONGEST: usize = 16_000;
+    /// How many bytes it has at most. tmux takes 16,384 in one command, which are the line, what my shell does before and
+    /// after it, and the directory and the name of the session.
+    pub const LONGEST: usize = 15_000;
 
     pub fn new(line: &str) -> Result<Self, CommandLineError> {
         let line = line.trim();

@@ -14,11 +14,6 @@ impl<'b, B: Backend> Sequence<'b, B> {
         }
     }
 
-    /// The commands as they are now, each word one, with a `;` between two commands.
-    pub fn args(&self) -> &[String] {
-        &self.args
-    }
-
     pub fn then(mut self, command: &impl Args) -> Self {
         if !self.args.is_empty() {
             self.args.push(";".to_string());

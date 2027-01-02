@@ -321,7 +321,7 @@ pub async fn daemon(args: DaemonArgs, end: &StopEnd) -> Result<(), CmdError> {
         .with_agents(AgentFiles::new(dirs.agent_files()))
         .starting_agents_with(&this_komrade)
         .with_token_key(token_key);
-    let last_lines = machine_sessions.last_lines();
+    let last_starts = machine_sessions.last_starts();
     let mut control = review::mounted_on(
         control,
         &dirs.config_file(),
@@ -380,7 +380,7 @@ pub async fn daemon(args: DaemonArgs, end: &StopEnd) -> Result<(), CmdError> {
         done = async {
             stopped().await;
             end.told_to_stop(Instant::now());
-            last_lines.done(LINES_WAIT).await
+            last_starts.done(AGENTS_WAIT).await
         } => {
             if let Err(error) = done {
                 tracing::warn!(%error, "its session may be left with the shell alone");
@@ -500,7 +500,7 @@ fn client_in(
 
 /// How long the daemon waits until the agents start whose terminals it just started. A shell may take ten seconds, and
 /// what comes after this needs its part of the [one end](StopEnd).
-const LINES_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+const AGENTS_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// How long the daemon takes to tell the other machines that it goes.
 const LEAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -583,7 +583,7 @@ mod tests {
         end.told_to_stop(told);
         let mut now = told;
 
-        now += end.left_of(LINES_WAIT, now);
+        now += end.left_of(AGENTS_WAIT, now);
         for keeps in [JOURNAL_WAIT, QUESTIONS_WAIT] {
             assert_eq!(end.left_of(keeps, now), keeps, "it keeps the last of it");
         }

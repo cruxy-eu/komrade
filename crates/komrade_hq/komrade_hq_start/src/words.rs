@@ -464,23 +464,6 @@ pub(crate) fn half_way(outcome: &Outcome, not_told: Option<&NotTold>) -> Option<
             },
             go_on: "Go to the workspace: its card says which sessions it has.".to_owned(),
         }),
-        Outcome::CommandNotStarted {
-            workspace, reason, ..
-        } => Some(HalfWay {
-            title: format!("{workspace} is made, and its command was not started"),
-            reason: format!("Its session runs with a plain shell: {}", sentence(reason)),
-            go_on: "Go to the workspace, whose session is open there, and type the command."
-                .to_owned(),
-        }),
-        Outcome::CommandNotKnown {
-            workspace, reason, ..
-        } => Some(HalfWay {
-            title: format!("{workspace} is made, and it is not known whether its command started"),
-            reason: sentence(reason),
-            go_on: "Go to the workspace, whose session is open there, and look whether the command ran before you type \
-                    it."
-                .to_owned(),
-        }),
         Outcome::AgentNotStarted {
             workspace, reason, ..
         } => Some(HalfWay {
@@ -517,8 +500,6 @@ pub(crate) fn toast(
         Outcome::Unfinished { .. }
         | Outcome::SessionNotStarted { .. }
         | Outcome::SessionNotAnswered { .. }
-        | Outcome::CommandNotStarted { .. }
-        | Outcome::CommandNotKnown { .. }
         | Outcome::AgentNotStarted { .. } => {
             let said = half_way(outcome, not_told)?;
             (
