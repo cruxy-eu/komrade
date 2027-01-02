@@ -10,7 +10,8 @@ const THEN: &str = ": ";
 /// What a question of an agent says next to its words.
 #[derive(Args, Default)]
 pub struct AsksArgs {
-    /// An answer to choose from and what it leads to, as `main: 0.19 ships with the bug`. Once for each, 2 to 8. A
+    /// An answer to choose from and what it leads to, as `main: 0.19 ships with the bug`. Once for each, 2 to 8. What it
+    /// leads to is Markdown, and may have several lines with a sketch of code. A
     /// `: ` that is part of the answer is written `\: `, and a `\` at its end `\\`
     #[arg(long = "option", value_name = "ANSWER: LEADS TO", allow_hyphen_values = true, value_parser = text)]
     pub options: Vec<String>,
@@ -306,6 +307,15 @@ mod tests {
                 "{typed}"
             );
         }
+    }
+
+    #[test]
+    fn a_sketch_behind_an_answer_is_as_it_was_typed() {
+        let sketch =
+            "it is read once\n\n```rust\nfn read(file: File) -> Rows {\n    let a: u8 = b\\n;\n```";
+        let (answer, leads_to) = read(&format!("the reader: {sketch}"));
+        assert_eq!(answer, "the reader");
+        assert_eq!(leads_to.as_deref(), Some(sketch));
     }
 
     #[test]

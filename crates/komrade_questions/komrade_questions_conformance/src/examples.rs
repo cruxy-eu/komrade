@@ -14,15 +14,21 @@ use crate::{first_moment, later, named};
 /// A question of an agent with an address, with everything that one can say.
 fn whole(character: char) -> Question {
     let colours = vec![
-        Choice::new("Red", Some("It stands out.")),
+        Choice::new(
+            "Red",
+            Some("It stands out:\n\n```\nfn red() {\n    loud();\n}\n```"),
+        ),
         // Longer than there is room for, so it was cut before it was kept.
-        Choice::new(&"blue".repeat(100), Some(&"calm ".repeat(200))),
+        Choice::new(&"blue".repeat(100), Some("It is calm.")),
     ];
     let colour = Part::new(
         "Which colour?\n\nIt is on every page.",
         Some("Colour"),
         colours,
-        Some(Advice::recommends(1, Some("It is seen from afar."))),
+        Some(Advice::recommends(
+            1,
+            Some("It is seen from afar.\n\nNobody misses it."),
+        )),
         Pick::One,
     );
     let colour = colour.with_background("The old one is grey.\n\nNobody chose it.");

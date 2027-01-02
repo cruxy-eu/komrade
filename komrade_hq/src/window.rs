@@ -1682,6 +1682,66 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn a_sketch_next_to_the_list_begins_at_its_left_whatever_the_one_before_was_scrolled_to(
+        cx: &mut TestAppContext,
+    ) {
+        begins_at_the_left("g h enter", cx);
+    }
+
+    #[gpui::test]
+    fn a_sketch_in_the_briefing_begins_at_its_left_whatever_the_one_before_was_scrolled_to(
+        cx: &mut TestAppContext,
+    ) {
+        begins_at_the_left("g b", cx);
+    }
+
+    /// Scrolls the sketch of one question sideways and goes to the next one, which has its own at the same place.
+    fn begins_at_the_left(keys: &str, cx: &mut TestAppContext) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        let open = komrade_hq_questions::fixtures::open_at(Utc::now());
+        let named = |name| ItemId::Question(komrade_hq_questions::fixtures::id_of(name));
+        let one = open
+            .into_iter()
+            .find(|it| it.question.id == named("metrics"));
+        let one = one.expect("one with a sketch");
+        let mut other = one.clone();
+        other.question.id = named("other");
+        cx.update(|_, cx| {
+            hq.update(cx, |hq, cx| {
+                let both = QuestionsInput::Open(vec![one, other]);
+                hq.hq.handle(Input::Questions(both), Utc::now());
+                cx.notify();
+            });
+        });
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().questions.place_of_the_selected())
+        };
+        let code = |cx: &mut VisualTestContext| cx.debug_bounds("leads-to:0:1-1-code").unwrap();
+        let left = |cx: &mut VisualTestContext| {
+            let lines = cx.debug_bounds("leads-to:0:1-1-lines").unwrap();
+            lines.left() - code(cx).left()
+        };
+        let (first, begins) = (at(&mut cx), left(&mut cx));
+        let position = code(&mut cx).center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(-60.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        assert!(left(&mut cx) < begins, "it is scrolled");
+
+        cx.simulate_keystrokes("j");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_ne!(at(&mut cx), first);
+        assert_eq!(left(&mut cx), begins);
+    }
+
     /// Turns the wheel over the question to the next one.
     fn turns_to_the_next(cx: &mut VisualTestContext) {
         cx.simulate_event(ScrollEvent {

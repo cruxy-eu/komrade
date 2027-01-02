@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use backon::{BackoffBuilder as _, ExponentialBuilder};
 use komrade_agent_status::{AgentRun, Moment};
 use komrade_agents::{
-    Dialog, DialogAnswer, DialogDoes, DialogEnd, DialogHook, DialogPicks, DialogShows, DialogTakes,
-    DialogText,
+    Dialog, DialogAnswer, DialogChoice, DialogDoes, DialogEnd, DialogHook, DialogPicks,
+    DialogTakes, DialogText,
 };
 use komrade_machine::dialog_files::{DialogFiles, LeftDialogs};
 use komrade_questions_client::{
@@ -337,7 +337,7 @@ fn parts(dialog: &Dialog) -> Vec<Part> {
             .iter()
             .map(|choice| Choice {
                 answer: text(&choice.label),
-                leads_to: choice.leads_to.as_ref().map(text),
+                leads_to: leads_to(choice),
             })
             .collect(),
         advice: None,
@@ -345,9 +345,27 @@ fn parts(dialog: &Dialog) -> Vec<Part> {
             DialogPicks::One => Pick::One,
             DialogPicks::Several => Pick::Several,
         },
-        is_cut: question.shows == DialogShows::More,
+        is_cut: false,
     });
     parts.collect()
+}
+
+/// What a choice says of itself, with its preview under that.
+fn leads_to(choice: &DialogChoice) -> Option<QuestionText> {
+    let says = choice.leads_to.as_ref().map(|it| it.as_str().to_owned());
+    let preview = choice.preview.as_ref().map(DialogText::as_str);
+    let preview = preview.filter(|it| !it.trim().is_empty()).map(as_code);
+    let both: Vec<_> = says.into_iter().chain(preview).collect();
+    (!both.is_empty()).then(|| QuestionText::new(both.join("\n\n")))
+}
+
+/// A preview as its dialog shows it, in letters of one width. One that has a block of code says itself what is code.
+fn as_code(preview: &str) -> String {
+    const FENCE: &str = "```";
+    match preview.contains(FENCE) {
+        true => preview.to_owned(),
+        false => format!("{FENCE}\n{}\n{FENCE}", preview.trim_end()),
+    }
 }
 
 fn dialog_answer(given: PartGiven) -> DialogAnswer {
@@ -704,5 +722,29 @@ mod tests {
         say(&of_session(&socket), &agent(10), &begins(alike)).await;
         let list = soon(list_once(&socket, AnsweredWhere::InItsTerminal)).await;
         assert_eq!(list.questions.len(), 1);
+    }
+
+    #[test]
+    fn a_preview_stands_under_what_its_choice_says_as_code() {
+        let of = |says: Option<&str>, preview: Option<&str>| {
+            let text = |it: &str| DialogText::new(it.to_owned());
+            let choice = DialogChoice {
+                label: text("The reader"),
+                leads_to: says.map(text),
+                preview: preview.map(text),
+            };
+            leads_to(&choice).map(|it| it.as_str().to_owned())
+        };
+        let (says, sketch) = (Some("It is read once."), Some("fn read() {\n}\n"));
+        let both = "It is read once.\n\n```\nfn read() {\n}\n```";
+        assert_eq!(of(says, sketch).as_deref(), Some(both));
+        assert_eq!(
+            of(None, sketch).as_deref(),
+            Some("```\nfn read() {\n}\n```")
+        );
+        assert_eq!(of(says, Some(" ")).as_deref(), says);
+        assert_eq!(of(None, None), None);
+        let fenced = Some("So:\n```rust\nlet a;\n```");
+        assert_eq!(of(None, fenced).as_deref(), fenced);
     }
 }
