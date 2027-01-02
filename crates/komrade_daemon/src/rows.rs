@@ -1,4 +1,4 @@
-//! The rows of the workspaces and the checkouts in the projects, next to the rows of what is in none.
+//! The rows of the workspaces and the checkouts in the projects.
 //!
 //! It reads nothing: it is handed the tree of the workspaces and what the machine knows of its checkouts and sessions.
 
@@ -71,8 +71,7 @@ pub(crate) fn group_of(project: &ProjectName) -> StatedGroup {
 /// A row before it is known what it is listed under.
 struct Drawn<'a> {
     row: StatedRow,
-    /// None for a checkout in no project: its group and its title are the ones it had.
-    spot: Option<Spot>,
+    spot: Spot,
     /// The directory that is its own, when it has one here.
     directory: Option<PathBuf>,
     sessions: Vec<&'a LivingSession>,
@@ -84,12 +83,11 @@ struct Drawn<'a> {
     repositories: Vec<StatedRow>,
 }
 
-/// The rows of the workspaces in `tree`, then the ones of the checkouts in its projects that are none, and then
-/// `outside`, the ones of the checkouts that are in no project.
+/// The rows of the workspaces in `tree`, and then the ones of the checkouts in its projects that are none.
 ///
 /// - A workspace has one row, whether its machine knows its checkout or not. It has the name that the row of its
 ///   checkout had, so what is selected and folded stays when a worktree is adopted. Where somebody else's checkout is
-///   in its directory, that one keeps its own row and its name.
+///   in its directory, it is called after its address.
 /// - Its group is its project, and it is in the folders of its address.
 /// - The sessions whose place it is are attached to it, and the ones with no place that live in its directory.
 /// - A workspace whose directory is its worktree attaches the branch that is checked out, and the last one of its record
@@ -99,24 +97,15 @@ struct Drawn<'a> {
 ///   its sessions. What is not listed has nothing under it: an archived workspace has no row.
 /// - A checkout below the directory of a project is listed in that project, in its folders, also before it is adopted, and
 ///   its row says so while it is not.
-/// - One that `outside` states too is listed once, as its project has it.
 /// - One that is not there any more has no row, and one that an archived workspace left where it was has none either,
 ///   unless the tree says that it was discovered there since: that one is somebody's.
-///
-/// With no project the rows are `outside`, as they are.
-pub(crate) fn with_workspaces(
-    outside: Vec<StatedRow>,
-    known: &Known<'_>,
-    tree: &Tree,
-) -> Vec<StatedRow> {
-    if tree.projects.is_empty() {
-        return outside;
-    }
+pub(crate) fn with_workspaces(known: &Known<'_>, tree: &Tree) -> Vec<StatedRow> {
     let contents = in_folders(tree);
-    let (workspaces, archived): (Vec<&ListedWorkspace>, Vec<&ListedWorkspace>) = contents
+    let workspaces: Vec<&ListedWorkspace> = contents
         .iter()
         .flat_map(|within| &within.contents.workspaces)
-        .partition(|listed| listed.workspace.may_have_worktrees());
+        .filter(|listed| listed.workspace.may_have_worktrees())
+        .collect();
     let discovered: BTreeMap<&Path, Spot> = contents
         .iter()
         .flat_map(|within| {
@@ -133,10 +122,6 @@ pub(crate) fn with_workspaces(
         .collect();
 
     let taken: BTreeSet<PathBuf> = workspaces.iter().flat_map(|it| own_paths(it)).collect();
-    let left: BTreeSet<PathBuf> = archived.iter().flat_map(|it| own_paths(it)).collect();
-    let is_there = |path: &Path| known.checkouts.contains_key(path);
-    let is_of_the_tree =
-        |path: &Path| taken.contains(path) || left.contains(path) || discovered.contains_key(path);
 
     let mut drawn: Vec<Drawn<'_>> = workspaces
         .iter()
@@ -148,18 +133,7 @@ pub(crate) fn with_workspaces(
             .get(*path)
             .filter(|_| !taken.contains(*path))
         {
-            let row = known.row_of(checkout, &spot.name);
-            let path = Some(checkout.path.clone());
-            drawn.push(known.checkout(row, path, Some(spot.clone()), &workspaces));
-        }
-    }
-    for row in outside {
-        let path = path_of(&row);
-        if path
-            .as_deref()
-            .is_none_or(|path| is_there(path) && !is_of_the_tree(path))
-        {
-            drawn.push(known.checkout(row, path, None, &workspaces));
+            drawn.push(known.checkout(checkout, spot.clone(), &workspaces));
         }
     }
     listed_under_each_other(drawn)
@@ -266,11 +240,7 @@ fn own_paths(listed: &ListedWorkspace) -> impl Iterator<Item = PathBuf> {
 
 /// Every directory in which `tree` knows of a worktree, or of a workspace that may be about to have one there.
 pub(crate) fn known_directories(tree: &Tree) -> BTreeSet<PathBuf> {
-    let mut known: BTreeSet<PathBuf> = tree
-        .outside
-        .iter()
-        .map(|it| it.worktree.path.clone())
-        .collect();
+    let mut known = BTreeSet::new();
     for within in in_folders(tree) {
         let workspaces = within.contents.workspaces.iter();
         for listed in workspaces.filter(|it| it.workspace.may_have_worktrees()) {
@@ -286,21 +256,12 @@ pub(crate) fn known_directories(tree: &Tree) -> BTreeSet<PathBuf> {
 
 /// Whether a worktree that the last search found is not there, and no workspace is about to make or remove it.
 pub(crate) fn has_one_that_is_gone(tree: &Tree) -> bool {
-    let mut outside = tree.outside.iter();
-    outside.any(|it| !it.worktree.path.exists())
-        || in_folders(tree).iter().any(|within| {
-            let settled = within.contents.workspaces.iter();
-            let settled = settled.filter(|it| it.workspace.parts().unfinished.is_none());
-            let of_workspaces = settled.flat_map(|it| &it.worktrees);
-            let discovered = within.contents.discovered.iter().map(|it| &it.worktree);
-            of_workspaces.chain(discovered).any(|it| !it.path.exists())
-        })
-}
-
-fn path_of(row: &StatedRow) -> Option<PathBuf> {
-    row.attachments.iter().find_map(|it| match it {
-        Attachment::Worktree { path } => Some(path.clone()),
-        _ => None,
+    in_folders(tree).iter().any(|within| {
+        let settled = within.contents.workspaces.iter();
+        let settled = settled.filter(|it| it.workspace.parts().unfinished.is_none());
+        let of_workspaces = settled.flat_map(|it| &it.worktrees);
+        let discovered = within.contents.discovered.iter().map(|it| &it.worktree);
+        of_workspaces.chain(discovered).any(|it| !it.path.exists())
     })
 }
 
@@ -424,7 +385,7 @@ impl<'a> Known<'a> {
                     .max(),
                 ..StatedRow::new(id, &spot.name)
             },
-            spot: Some(spot),
+            spot,
             directory,
             sessions,
             kept_parent: workspace.parts().parent.as_ref(),
@@ -466,35 +427,32 @@ impl<'a> Known<'a> {
         (attached, local_head(checkout, self.heads))
     }
 
-    /// The row of a checkout at `path` that is no workspace, without the sessions whose place is a workspace.
+    /// The row of `checkout`, which is at `spot` and no workspace, without the sessions whose place is a workspace.
     fn checkout(
         &self,
-        mut row: StatedRow,
-        path: Option<PathBuf>,
-        spot: Option<Spot>,
+        checkout: &Checkout,
+        spot: Spot,
         workspaces: &[&ListedWorkspace],
     ) -> Drawn<'a> {
+        let mut row = self.row_of(checkout, &spot.name);
         let at_home = |session: &LivingSession| {
             !workspaces
                 .iter()
                 .any(|listed| Self::lives_in(session, listed, workspaces))
         };
         let (sessions, of_workspaces): (Vec<_>, Vec<_>) = self
-            .sessions
-            .iter()
-            .filter(|session| Some(&session.worktree) == path.as_ref())
+            .living_at(&checkout.path)
             .partition(|session| at_home(session));
         row.attachments.retain(|attachment| {
             !of_workspaces
                 .iter()
                 .any(|session| attached(session) == *attachment)
         });
-        // Only a worktree that a project has discovered has a spot here.
-        row.adoption = spot.is_some().then_some(Adoption::NotAdopted);
+        row.adoption = Some(Adoption::NotAdopted);
         Drawn {
             row,
             spot,
-            directory: path,
+            directory: Some(checkout.path.clone()),
             sessions,
             kept_parent: None,
             workspace: None,
@@ -537,7 +495,6 @@ fn is_joining(listed: &ListedWorkspace, touched: &WorkspaceRepository) -> Option
 
 /// Says of each of `drawn` what it is listed under.
 fn listed_under_each_other(drawn: Vec<Drawn<'_>>) -> Vec<StatedRow> {
-    let at = |id: &RowId| drawn.iter().position(|it| it.row.id == *id);
     let mut parents: Vec<Option<usize>> = drawn
         .iter()
         .map(|it| {
@@ -549,7 +506,6 @@ fn listed_under_each_other(drawn: Vec<Drawn<'_>>) -> Vec<StatedRow> {
         if parents[own].is_some() {
             continue;
         }
-        let stated = it.row.parent.as_ref().and_then(&at);
         let started = || {
             let started_in = it.sessions.iter().filter_map(|it| it.started_in.as_deref());
             started_in
@@ -557,23 +513,19 @@ fn listed_under_each_other(drawn: Vec<Drawn<'_>>) -> Vec<StatedRow> {
                 .next()
         };
         // A session may start another where its own workspace is a child: the parent that was kept is the one.
-        parents[own] = stated
-            .or_else(started)
-            .filter(|parent| !leads_to(*parent, own, &parents));
+        parents[own] = started().filter(|parent| !leads_to(*parent, own, &parents));
     }
     let ids: Vec<RowId> = drawn.iter().map(|it| it.row.id.clone()).collect();
     let mut rows = Vec::new();
     for (it, parent) in drawn.into_iter().zip(parents) {
-        let mut row = StatedRow {
+        let row = StatedRow {
             parent: parent.map(|parent| ids[parent].clone()),
+            group: Some(it.spot.group()),
+            full_title: Some(it.spot.whole()),
+            folders: it.spot.folders,
+            title: it.spot.name,
             ..it.row
         };
-        if let Some(spot) = it.spot {
-            row.group = Some(spot.group());
-            row.full_title = Some(spot.whole());
-            row.folders = spot.folders;
-            row.title = spot.name;
-        }
         let of_repositories = it.repositories.into_iter().map(|under| StatedRow {
             parent: Some(row.id.clone()),
             ..under
@@ -757,9 +709,9 @@ mod tests {
         }
     }
 
-    /// The rows without projects, and with the ones of `tree`, on a machine with these checkouts and sessions.
+    /// The row of each of these checkouts by itself, and the rows of `tree` on a machine with them and these sessions.
     /// Every branch is at [`COMMIT`].
-    fn before_and_with(
+    fn alone_and_with(
         checkouts: Vec<Checkout>,
         sessions: &[LivingSession],
         tree: &Tree,
@@ -786,26 +738,12 @@ mod tests {
             heads: &heads,
             alive: &AliveTerminals::new(),
         };
-        let before: Vec<StatedRow> = checkouts.iter().map(|it| outside(it, &known)).collect();
-        let with = with_workspaces(before.clone(), &known, tree);
-        (before, with)
-    }
-
-    /// The row of `checkout` where no project has it: in the group of its directory.
-    fn outside(checkout: &Checkout, known: &Known<'_>) -> StatedRow {
-        let title = checkout.path.file_name().unwrap().to_string_lossy();
-        let directory = checkout.path.parent().unwrap().display().to_string();
-        StatedRow {
-            group: Some(StatedGroup {
-                id: GroupId::new(&format!("directory:{directory}")),
-                title: Some(directory),
-            }),
-            ..known.row_of(checkout, &title)
-        }
+        let alone = checkouts.iter().map(|it| known.row_of(it, "alone"));
+        (alone.collect(), with_workspaces(&known, tree))
     }
 
     fn with(checkouts: Vec<Checkout>, sessions: &[LivingSession], tree: &Tree) -> Vec<StatedRow> {
-        before_and_with(checkouts, sessions, tree).1
+        alone_and_with(checkouts, sessions, tree).1
     }
 
     /// Each row on a line: its group, its folders and its title, with the title of the row it is under after `<`.
@@ -833,13 +771,12 @@ mod tests {
     }
 
     #[test]
-    fn with_no_project_and_with_an_empty_one_the_rows_are_the_checkouts() {
+    fn a_checkout_that_the_tree_does_not_have_has_no_row() {
         let checkouts = || vec![of_widgets("main"), of_widgets("0.19/login")];
         let sessions = [session("one", "0.19/login", Some("main"))];
 
         for tree in [Tree::default(), platform(vec![], vec![])] {
-            let (before, with) = before_and_with(checkouts(), &sessions, &tree);
-            assert_eq!(with, before);
+            assert_eq!(with(checkouts(), &sessions, &tree), []);
         }
     }
 
@@ -850,7 +787,7 @@ mod tests {
         let not_adopted = platform(vec![], vec![discovered("0.19/login")]);
         let adopted = platform(vec![listed(workspace("0.19/login"))], vec![]);
 
-        let (before, found) = before_and_with(checkouts(), &sessions, &not_adopted);
+        let (alone, found) = alone_and_with(checkouts(), &sessions, &not_adopted);
         let after = with(checkouts(), &sessions, &adopted);
 
         assert_eq!(outline(&after), ["platform/0.19: login"]);
@@ -870,10 +807,9 @@ mod tests {
             after[..],
             "it was in its folder before it was adopted"
         );
-        assert_eq!(after.len(), before.len());
-        assert_eq!(after[0].id, before[0].id);
-        assert_eq!(after[0].attachments, before[0].attachments);
-        assert_eq!(after[0].head, before[0].head);
+        assert_eq!(after[0].id, alone[0].id);
+        assert_eq!(after[0].attachments, alone[0].attachments);
+        assert_eq!(after[0].head, alone[0].head);
         assert!(after[0].head.is_some());
     }
 
@@ -956,38 +892,25 @@ mod tests {
     fn the_checkout_of_a_workspace_that_was_archived_or_removed_does_not_come_back() {
         let archived = || changed(workspace("0.19/login"), |it| it.archived_at = Some(nine()));
         let left = || vec![of_widgets("0.19/login"), of_widgets("elsewhere")];
-        let titles = |rows: Vec<StatedRow>| -> Vec<String> {
-            rows.into_iter().map(|row| row.title).collect()
-        };
 
         let last_one_archived = platform(vec![listed(archived())], vec![]);
-        assert_eq!(titles(with(left(), &[], &last_one_archived)), ["elsewhere"]);
+        assert_eq!(with(left(), &[], &last_one_archived), []);
 
         let made_there_since = platform(vec![listed(archived())], vec![discovered("0.19/login")]);
         assert_eq!(
-            outline(&with(left(), &[], &made_there_since))[0],
-            "platform/0.19: login",
+            outline(&with(left(), &[], &made_there_since)),
+            ["platform/0.19: login"],
             "it is somebody's"
         );
     }
 
     #[test]
-    fn a_checkout_that_is_not_there_has_a_row_only_without_a_project() {
-        let nothing = (HashMap::new(), HashMap::new());
-        let known = Known {
-            checkouts: &HashMap::new(),
-            sessions: &[],
-            repositories: &nothing.0,
-            heads: &nothing.1,
-            alive: &AliveTerminals::new(),
-        };
-        let rows = vec![outside(&of_widgets("gone"), &known)];
+    fn a_worktree_that_was_found_and_is_not_there_has_no_row() {
+        let tree = platform(vec![], vec![discovered("gone"), discovered("main")]);
 
-        let without = with_workspaces(rows.clone(), &known, &Tree::default());
-        let with_a_project = with_workspaces(rows.clone(), &known, &platform(vec![], vec![]));
+        let rows = with(vec![of_widgets("main")], &[], &tree);
 
-        assert_eq!(without, rows);
-        assert_eq!(with_a_project, []);
+        assert_eq!(outline(&rows), ["platform: main"]);
     }
 
     #[test]
@@ -1124,7 +1047,8 @@ mod tests {
     }
 
     #[test]
-    fn a_checkout_of_somebody_else_keeps_its_row_where_a_workspace_was_to_be() {
+    fn a_workspace_with_a_checkout_of_somebody_else_in_its_place_has_no_directory_and_no_session_of_it()
+     {
         let in_the_way = ListedWorkspace {
             of_others: vec![at("login")],
             ..listed(workspace("login"))
@@ -1133,12 +1057,12 @@ mod tests {
         let checkouts = vec![checkout(at("login"), GIZMOS, "theirs")];
         let sessions = [session("one", "login", None)];
 
-        let (before, rows) = before_and_with(checkouts, &sessions, &tree);
+        let rows = with(checkouts, &sessions, &tree);
 
         assert_eq!(rows[0].id, RowId::new("workspace:platform/login"));
         assert_eq!(branch_of(&rows[0]), Some(("login", None)));
         assert_eq!(rows[0].attachments.len(), 1, "it has no directory here");
-        assert_eq!(rows[1..], before, "with the session that runs there");
+        assert_eq!(rows.len(), 1);
     }
 
     #[test]
@@ -1147,72 +1071,22 @@ mod tests {
             vec![listed(workspace("main"))],
             vec![discovered("main/nested"), discovered("0.19/login")],
         );
-        let outside = PathBuf::from("/elsewhere/widgets");
         let checkouts = vec![
             of_widgets("main"),
             of_widgets("main/nested"),
             of_widgets("0.19/login"),
-            checkout(outside.clone(), WIDGETS, "outside"),
         ];
 
         let rows = with(checkouts, &[], &tree);
 
-        let not_adopted: Vec<PathBuf> = rows
+        let not_adopted = rows
             .iter()
-            .filter(|row| row.adoption == Some(Adoption::NotAdopted))
-            .filter_map(path_of)
-            .collect();
-        assert_eq!(not_adopted, [at("0.19/login"), at("main/nested")]);
-        assert!(
-            rows.iter()
-                .any(|row| path_of(row).as_ref() == Some(&outside))
-        );
-    }
-
-    #[test]
-    fn where_the_tree_and_the_overview_meet_no_row_is_there_twice_and_none_is_lost() {
-        let checkouts = vec![
-            of_widgets("main"),
-            of_widgets("0.19/login"),
-            of_widgets("0.19/new"),
-            checkout("/elsewhere/widgets".into(), WIDGETS, "outside"),
-        ];
-        let sessions = [
-            session("one", "0.19/login", Some("main")),
-            session("two", "main", None),
-        ];
-        let tree = platform(
-            vec![listed(workspace("main"))],
-            vec![discovered("0.19/login")],
-        );
-
-        let (of_the_overview, with_both) = before_and_with(checkouts, &sessions, &tree);
-        let known_to_the_tree_alone = |rows: Vec<StatedRow>| {
-            let of_the_project = rows.into_iter().filter(|row| {
-                let title = row.group.as_ref().and_then(|group| group.title.as_deref());
-                title == Some("platform")
-            });
-            outline(&of_the_project.collect::<Vec<_>>())
-        };
-
+            .filter(|row| row.adoption == Some(Adoption::NotAdopted));
+        let not_adopted: Vec<&RowId> = not_adopted.map(|row| &row.id).collect();
+        assert_eq!(rows.len(), 3);
         assert_eq!(
-            outline(&with_both),
-            [
-                "platform: main",
-                "platform/0.19: login < main",
-                "/work/platform/0.19: new",
-                "/elsewhere: widgets",
-            ],
-            "the search has not found `new` yet"
-        );
-        let mut names: Vec<&RowId> = with_both.iter().map(|row| &row.id).collect();
-        let mut before: Vec<&RowId> = of_the_overview.iter().map(|row| &row.id).collect();
-        names.sort_unstable();
-        before.sort_unstable();
-        assert_eq!(names, before);
-        assert_eq!(
-            known_to_the_tree_alone(with_both),
-            ["platform: main", "platform/0.19: login < main"]
+            not_adopted,
+            [&row_id(&at("0.19/login")), &row_id(&at("main/nested"))]
         );
     }
 
@@ -1244,7 +1118,10 @@ mod tests {
             workspace: Some("platform/login".parse().unwrap()),
             ..session("placed", "elsewhere", None)
         };
-        let tree = platform(vec![listed(workspace("login"))], vec![]);
+        let tree = platform(
+            vec![listed(workspace("login"))],
+            vec![discovered("elsewhere")],
+        );
         let sessions = [placed, session("by-path", "login", None)];
 
         let rows = with(vec![of_widgets("elsewhere")], &sessions, &tree);

@@ -13,7 +13,6 @@ mod gitoxide;
 mod gitoxide_clone;
 mod head_watch;
 mod index_watch;
-mod repo_url;
 mod search;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -39,7 +38,6 @@ pub use gitoxide::GitoxideBackend;
 pub use gitoxide_clone::GitoxideClone;
 pub use head_watch::{HeadWatch, HeadWatchError, HeadsChange};
 pub use index_watch::{IndexWatch, IndexWatchError};
-pub use repo_url::{GitRepoUrl, InvalidGitRepoUrl};
 pub use search::{CheckoutKind, FoundCheckout, SearchedDirectory, checkouts_in};
 
 use std::fmt::Debug;

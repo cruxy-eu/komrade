@@ -15,9 +15,9 @@ pub mod dialog_files;
 pub mod directory;
 pub mod on_machine;
 pub mod prelude;
+mod shell_names;
 pub mod status;
 pub mod terminals;
-pub mod workspace;
 pub mod worktree;
 
 pub use prelude::*;

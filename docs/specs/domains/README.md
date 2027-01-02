@@ -90,7 +90,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Place** | A screen of HQ that is no workspace: Walkie Talkie, Board, Komrades, Journal, Fleet. |
 | **Placement** | Where a workspace runs: anywhere, a machine by name, or a label. Its hub binds it to one machine, once. |
 | **Position** | Where a change sits in its stack: `2/3`. |
-| **Project** | A name, a directory on each machine, and one or more repositories that are worked on together. It belongs to one factory, and has the workspaces. `[projects.<name>]` in the configuration of a machine is something older, which it replaces. |
+| **Project** | A name, a directory on each machine, and one or more repositories that are worked on together. It belongs to one factory, and has the workspaces. |
 | **Pull request** | What a forge knows about a change: its number, its title, its state, its checks, its description. |
 | **Question** | Something that an agent wants of me. One in a dialog it does not go on without. All of them are in [one list](questions.md). |
 | **Read mark** | The commit I read a change up to: the head I had on the screen. It is on the change. |

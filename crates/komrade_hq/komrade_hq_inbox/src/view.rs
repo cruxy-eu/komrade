@@ -54,7 +54,7 @@ pub struct InboxView {
     pub left_out: Option<LeftOut>,
     /// The search, while there is one.
     pub search: Option<SearchView>,
-    /// The groups that have something to list: the projects, then the configured projects, then the rest, each by its
+    /// The groups that have something to list: the projects, and then the rest, each by its
     /// name.
     pub groups: Vec<GroupView>,
     /// Why no group is listed, when none is. That nothing needs me is also said over the selected item, which `Inbox`

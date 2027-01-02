@@ -88,8 +88,7 @@ fn no_workspaces(fleet: &Directory) -> &'static str {
     }
 }
 
-/// What `tree` has of the projects that belong to `factory` in `fleet`, named by its name or an alias. A worktree in no
-/// project is in no factory.
+/// What `tree` has of the projects that belong to `factory` in `fleet`, named by its name or an alias.
 fn of_factory(mut tree: Tree, fleet: &Directory, factory: &str) -> Result<Tree, CmdError> {
     let name = factory_name(factory)?;
     let factory = fleet
@@ -100,7 +99,6 @@ fn of_factory(mut tree: Tree, fleet: &Directory, factory: &str) -> Result<Tree, 
             .projects_of(&factory.name)
             .any(|of| of.name == it.name)
     });
-    tree.outside.clear();
     Ok(tree)
 }
 
@@ -109,7 +107,6 @@ fn of_project(mut tree: Tree, fleet: &Directory, project: &str) -> Tree {
     let called = ProjectName::new(project).ok();
     let name = called.and_then(|called| project_called(&tree, fleet, &called));
     tree.projects.retain(|it| Some(&it.name) == name.as_ref());
-    tree.outside.clear();
     tree
 }
 
@@ -120,7 +117,6 @@ fn needing_me(mut tree: Tree, sessions: &[Session], archived: Archived) -> Tree 
         let has_any = keep_needing_me(&mut project.contents, sessions, archived);
         has_any || project.status != ProjectStatus::Ready
     });
-    tree.outside.clear();
     tree
 }
 
@@ -174,11 +170,6 @@ fn lines(tree: &Tree, sessions: &[Session], archived: Archived) -> Vec<String> {
     for project in &tree.projects {
         lines.push(heading(project));
         push_contents(&project.contents, sessions, archived, &mut lines);
-    }
-    if !tree.outside.is_empty() {
-        lines.push("in no project".to_owned());
-        let outside = tree.outside.iter().map(|it| worktree_line(&it.worktree));
-        lines.extend(outside.map(|line| format!("  {line}")));
     }
     lines
 }
@@ -302,8 +293,7 @@ pub mod tests {
     use komrade_fleet_client::{Factory, Mesh, Project};
     use komrade_sessions_client::{Agent, AgentCli, AgentState, BlockedOn};
     use komrade_workspaces_client::{
-        Discovered, Folder, OutsideWorktree, Placement, Unfinished, UnreadableWorkspace,
-        WorkspaceAddress,
+        Discovered, Folder, Placement, Unfinished, UnreadableWorkspace, WorkspaceAddress,
     };
 
     use super::*;
@@ -620,10 +610,6 @@ pub mod tests {
         let mut web = tree_of(vec![workspace("web/main")]).projects.remove(0);
         web.name = "web".parse().unwrap();
         tree.projects.push(web);
-        tree.outside.push(OutsideWorktree {
-            worktree: workspace("elsewhere/main").worktrees.remove(0),
-            configured_project: None,
-        });
         let factory = |name: &str, aliases: &[&str]| Factory {
             name: name.parse().unwrap(),
             aliases: aliases.iter().map(|it| it.parse().unwrap()).collect(),

@@ -405,7 +405,7 @@ mod tests {
 
     use super::*;
     use crate::app::Mode;
-    use crate::live::tests::{outside, session_at, snapshot, terminal};
+    use crate::live::tests::{fleet, in_gmq, session_at, snapshot, terminal};
     use komrade_workspaces_api::TreeSearch;
 
     const LOGIN: &str = "/git/gmq/login";
@@ -432,7 +432,8 @@ mod tests {
     fn with_a_session() -> Picker {
         let mut picker = picker(RunsIn::Command);
         refuse(&mut picker);
-        picker.handle(Input::Tree(snapshot(outside(&[LOGIN]))));
+        picker.handle(Input::Fleet(snapshot(fleet())));
+        picker.handle(Input::Tree(snapshot(in_gmq(&[LOGIN]))));
         picker.handle(Input::Sessions(snapshot(SessionList {
             sessions: vec![session_at(LOGIN)],
             terminals: vec![terminal(
@@ -489,10 +490,12 @@ mod tests {
     fn the_build_directories_are_followed_once() {
         let mut picker = picker(RunsIn::Command);
 
-        let first = picker.handle(Input::Tree(snapshot(outside(&[LOGIN]))));
-        let again = picker.handle(Input::Tree(snapshot(outside(&[LOGIN]))));
+        let first = picker.handle(Input::Tree(snapshot(in_gmq(&[LOGIN]))));
+        let again = picker.handle(Input::Tree(snapshot(in_gmq(&[LOGIN]))));
 
-        let of = BuildDirectoriesIn { project: None };
+        let of = BuildDirectoriesIn {
+            project: "gmq".parse().unwrap(),
+        };
         assert_eq!(first, [Effect::Measure(of)]);
         assert!(again.is_empty());
     }
@@ -555,7 +558,7 @@ mod tests {
     fn searched(search: TreeSearch, paths: &[&str]) -> Tree {
         Tree {
             search,
-            ..outside(paths)
+            ..in_gmq(paths)
         }
     }
 
@@ -635,7 +638,7 @@ mod tests {
             let mut picker = picker(RunsIn::Command);
             refuse(&mut picker);
             picker.handle(Input::Sessions(snapshot(SessionList::default())));
-            picker.handle(Input::Tree(snapshot(outside(two))));
+            picker.handle(Input::Tree(snapshot(in_gmq(two))));
             let effects = press(&mut picker, &format!("  {keys}"));
             assert_eq!(effects.len(), 2);
 
@@ -717,10 +720,10 @@ mod tests {
             });
             refuse(&mut picker);
             lists(&mut picker, Vec::new());
-            after(&mut picker, outside(&["/git/gmq/main", LOGIN]));
+            after(&mut picker, in_gmq(&["/git/gmq/main", LOGIN]));
 
             press(&mut picker, "nfix inbox");
-            after(&mut picker, outside(&[LOGIN]));
+            after(&mut picker, in_gmq(&[LOGIN]));
             let created = picker.handle(Input::Key(Key::Enter));
 
             let [Effect::Close(Choice::Create { cwd, prompt })] = &created[..] else {
@@ -737,7 +740,7 @@ mod tests {
         let mut picker = picker(RunsIn::Command);
         refuse(&mut picker);
         lists(&mut picker, Vec::new());
-        after(&mut picker, outside(all));
+        after(&mut picker, in_gmq(all));
         press(&mut picker, "  ");
 
         after(&mut picker, searched(TreeSearch::First, &[]));
@@ -745,7 +748,7 @@ mod tests {
         after(&mut picker, searched(TreeSearch::First, &all[..1]));
         assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
         assert!(press(&mut picker, "dy").is_empty(), "not all are listed");
-        after(&mut picker, outside(all));
+        after(&mut picker, in_gmq(all));
 
         assert_eq!(picker.app.marked_count(), 2);
         let opened = picker.handle(Input::Key(Key::Enter));
@@ -753,7 +756,7 @@ mod tests {
         assert_eq!(opened, [Effect::Close(third)]);
 
         after(&mut picker, searched(TreeSearch::First, &[]));
-        after(&mut picker, outside(&all[1..2]));
+        after(&mut picker, in_gmq(&all[1..2]));
         assert_eq!(picker.app.marked_count(), 1);
         assert!(picker.app.selected_row().is_some(), "it did not come back");
     }
@@ -770,7 +773,7 @@ mod tests {
                 let mut picker = picker(RunsIn::Lobby);
                 refuse(&mut picker);
                 lists(&mut picker, sessions.clone());
-                after(&mut picker, outside(all));
+                after(&mut picker, in_gmq(all));
                 press(&mut picker, keys);
                 after(&mut picker, searched(TreeSearch::First, &[]));
                 lists(&mut picker, Vec::new());
@@ -778,7 +781,7 @@ mod tests {
                 assert!(picker.handle(Input::Key(opens)).is_empty());
                 assert!(press(&mut picker, "fix session dy").is_empty());
                 assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
-                after(&mut picker, outside(all));
+                after(&mut picker, in_gmq(all));
                 let created = picker.handle(Input::Key(Key::Enter));
 
                 let [Effect::Close(Choice::Create { cwd, prompt })] = &created[..] else {
@@ -802,17 +805,18 @@ mod tests {
 
             assert!(press(&mut picker, "nfix d").is_empty());
             refuse(&mut picker);
+            picker.handle(Input::Fleet(snapshot(fleet())));
             lists(&mut picker, Vec::new());
             after(&mut picker, searched(TreeSearch::First, &[LOGIN]));
             assert!(press(&mut picker, "y").is_empty());
             assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
             let said = picker.app.status.clone().unwrap_or_default();
             assert!(said.contains("still looked for"), "{said}");
-            after(&mut picker, outside(&[LOGIN]));
+            after(&mut picker, in_gmq(&[LOGIN]));
             assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
             let said = picker.app.status.clone().unwrap_or_default();
             assert!(said.contains("in gmq;"), "{said}");
-            after(&mut picker, outside(&[LOGIN]));
+            after(&mut picker, in_gmq(&[LOGIN]));
             let created = picker.handle(Input::Key(Key::Enter));
 
             let [Effect::Close(Choice::Create { cwd, prompt })] = &created[..] else {
@@ -836,7 +840,7 @@ mod tests {
             });
             refuse(&mut picker);
             lists(&mut picker, Vec::new());
-            after(&mut picker, outside(&[LOGIN]));
+            after(&mut picker, in_gmq(&[LOGIN]));
             press(&mut picker, "/zzz");
             picker.handle(Input::Key(Key::Enter));
 
@@ -863,7 +867,7 @@ mod tests {
             let mut picker = picker(RunsIn::Lobby);
             refuse(&mut picker);
             picker.handle(Input::Sessions(snapshot(tmux())));
-            after(&mut picker, outside(&[LOGIN]));
+            after(&mut picker, in_gmq(&[LOGIN]));
             press(&mut picker, "G");
             assert_eq!(picker.previewed(), Some("notes"));
             if is_missing {
@@ -874,7 +878,7 @@ mod tests {
 
             assert!(press(&mut picker, "nfix d").is_empty());
             picker.handle(Input::Sessions(snapshot(tmux())));
-            after(&mut picker, outside(&[LOGIN]));
+            after(&mut picker, in_gmq(&[LOGIN]));
             assert!(press(&mut picker, "y").is_empty());
             assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
 
@@ -895,7 +899,7 @@ mod tests {
         let mut picker = picker(RunsIn::Command);
         refuse(&mut picker);
         lists(&mut picker, Vec::new());
-        after(&mut picker, outside(&[LOGIN]));
+        after(&mut picker, in_gmq(&[LOGIN]));
         after(&mut picker, searched(TreeSearch::First, &[]));
 
         for key in ["d", "D", "x", " ", "m"] {
@@ -904,7 +908,7 @@ mod tests {
             assert!(said.contains("still looked for"), "{key}: {said}");
             assert_eq!(picker.app.mode, Mode::Normal, "{key}");
         }
-        after(&mut picker, outside(&[LOGIN]));
+        after(&mut picker, in_gmq(&[LOGIN]));
         press(&mut picker, "d");
         assert!(matches!(picker.app.mode, Mode::Confirm(_)));
     }
@@ -1042,7 +1046,7 @@ mod tests {
                     terminals,
                 };
                 picker.handle(Input::Sessions(snapshot(list)));
-                picker.handle(Input::Tree(snapshot(outside(&[LOGIN]))));
+                picker.handle(Input::Tree(snapshot(in_gmq(&[LOGIN]))));
                 press(&mut picker, "d");
                 drawn(&picker)
             };

@@ -11,13 +11,13 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    AgentIs, BranchAt, Caller, EndOccupantsError, EnrollError, FetchBranchError, FindOutsideError,
-    ForgottenClone, IfOneFails, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError,
-    MakeWorktreeError, MayEnd, MergedAt, Nested, NestedNotKnown, Occupant, Premises,
-    ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError,
-    WorkAt, WorkToLose, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
+    AgentIs, BranchAt, Caller, EndOccupantsError, EnrollError, FetchBranchError, ForgottenClone,
+    IfOneFails, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError, MakeWorktreeError,
+    MayEnd, MergedAt, Nested, NestedNotKnown, Occupant, Premises, ReadOccupantsError,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
+    WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
 };
-use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, WorktreeKind};
+use crate::discovered::{self, Discovered, FoundCheckouts, WorktreeKind};
 use crate::item::{AskForge, FoundTitles, LookedUp, TitleWords};
 use crate::naming::BranchNaming;
 use crate::tree::Tree;
@@ -52,7 +52,7 @@ pub use proposing::{
 use removing::Removing;
 pub use removing::{CloneToRemove, FilesLeft, RemoveCheckoutError, Removed, WhatToRemove};
 pub use renaming::RenameWorkspaceError;
-use searching::{FoundAll, LookedFor, Outside, Search, Searched};
+use searching::{FoundAll, LookedFor, Search, Searched};
 use starting::{Held, Making, Starting};
 pub use starting::{StartOn, StartWorkspace, StartWorkspaceError};
 use titles::{TitleSearch, TitlesSaid};
@@ -106,7 +106,6 @@ pub struct Workspaces {
     elsewhere: BTreeMap<ProjectName, MachineName>,
     /// What the last search of each directory found.
     found: FoundCheckouts,
-    outside: Outside,
     /// The searches that run, by their directories.
     searches: BTreeMap<PathBuf, Search>,
     /// The directories that are searched for somebody who began to look, until that ended.
@@ -862,14 +861,6 @@ pub enum Input {
         directory: PathBuf,
         checkouts: FoundCheckouts,
     },
-    /// The worktrees that are in no project, or why they are not known.
-    OutsideFound {
-        found: Result<Vec<OutsideWorktree>, FindOutsideError>,
-    },
-    /// Some time went by since the worktrees that are in no project were looked for.
-    OutsideDue,
-    /// A worktree that is in no project may have come or gone. A search that runs may have passed it.
-    OutsideNow,
     /// Somebody began to look at the tree. What a search found before may be hours old, so all of it is searched, and the
     /// tree says that it is until then.
     LookedAt,
@@ -992,9 +983,6 @@ pub enum Output {
         directory: PathBuf,
         projects: Vec<PathBuf>,
     },
-    /// Find every worktree that is in no project while everything else goes on, and answer with
-    /// [`Input::OutsideFound`].
-    SearchOutside,
     /// Keep `workspace`, and answer with [`Input::Saved`].
     Save { id: RequestId, workspace: Workspace },
     /// Clone `url` to `path` while everything else goes on, and answer with [`Input::Cloned`].
@@ -1185,7 +1173,6 @@ impl Workspaces {
             projects: BTreeMap::new(),
             elsewhere: BTreeMap::new(),
             found: FoundCheckouts::default(),
-            outside: Outside::NotLookedFor,
             searches: BTreeMap::new(),
             renewed: BTreeSet::new(),
             looked_for: Vec::new(),
@@ -1240,33 +1227,6 @@ impl Workspaces {
         })
     }
 
-    /// The same workspaces, which also look for the worktrees that are in no project ([`Output::SearchOutside`]).
-    ///
-    /// It leaves with `[projects]` of the user's config.
-    #[must_use]
-    pub fn looking_outside(mut self) -> Self {
-        self.outside = Outside::before();
-        self
-    }
-
-    /// The worktrees below the directory of no project: they cannot be adopted. One that a project got around it since
-    /// is among them until that was searched and what it keeps is known, so that it is always listed somewhere.
-    pub fn outside(&self) -> impl Iterator<Item = OutsideWorktree> {
-        let searched = self.found.worktrees.iter().map(|worktree| OutsideWorktree {
-            worktree: worktree.clone(),
-            configured_project: None,
-        });
-        let is_in_none = |it: &OutsideWorktree| self.project_at(&it.worktree.path).is_none();
-        let outside = self.outside.found().iter().filter(move |it| {
-            is_in_none(it)
-                || self.outside.is_held(&it.worktree.path) && !self.is_listed_in(&it.worktree.path)
-        });
-        outside
-            .cloned()
-            .chain(searched.filter(is_in_none))
-            .filter(|it| it.worktree.kind != WorktreeKind::HalfMade)
-    }
-
     /// Takes one input, at the moment `now`, and returns everything that follows from it.
     pub fn handle(&mut self, input: Input, now: DateTime<Utc>) -> Vec<Output> {
         let mut outputs = self.decide(input, now);
@@ -1304,12 +1264,6 @@ impl Workspaces {
                 directory,
                 checkouts,
             } => self.found(&directory, checkouts),
-            Input::OutsideFound { found } => self.outside_found(found).into_iter().collect(),
-            Input::OutsideDue => self.search_outside().into_iter().collect(),
-            Input::OutsideNow => {
-                self.outside.outdate();
-                self.search_outside().into_iter().collect()
-            }
             Input::LookedAt => self.looked_at(),
             Input::SearchDue => {
                 self.finish_what_was_left_to_git();
@@ -1317,7 +1271,7 @@ impl Workspaces {
             }
             Input::SearchNow => {
                 self.outdate_all();
-                self.search_all()
+                self.look_again()
             }
             Input::Asked {
                 id,
@@ -2549,13 +2503,6 @@ impl Workspaces {
                 Some((name, project, below))
             })
             .min_by_key(|(_, _, below)| below.as_path().components().count())
-    }
-
-    /// Whether the project around `path` says which worktrees are in it.
-    fn is_listed_in(&self, path: &Path) -> bool {
-        self.project_at(path).is_some_and(|(_, project, _)| {
-            project.searched != Searched::NotYet && project.loaded().is_some()
-        })
     }
 
     /// The name of the workspace that has the worktree at `path`, also when its record cannot be read: what is in the

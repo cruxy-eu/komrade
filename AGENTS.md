@@ -69,7 +69,6 @@ The toolchain is in `rust-toolchain.toml`: Rust 1.100.1, edition 2024.
 | [Shared](docs/specs/architecture/crates/shared.md) | Names, git, GitHub, tmux, the event bus and the directories. |
 
 The crates with a hyphen in their name [leave](docs/specs/architecture/crates.md#leaves), and nothing new builds on them.
-An entry of `[projects]` in the user's configuration is no project of the fleet: it is older, and the code calls it a configured project.
 
 ## Where to read on
 
