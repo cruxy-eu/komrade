@@ -6563,6 +6563,7 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "komrade_control_api",
+ "komrade_hq_code",
  "komrade_hq_prose",
  "komrade_hq_shell",
  "komrade_hq_theme",
@@ -6705,7 +6706,6 @@ dependencies = [
 name = "komrade_machine"
 version = "0.4.0"
 dependencies = [
- "backon",
  "chrono",
  "dirs 6.0.0",
  "exn",

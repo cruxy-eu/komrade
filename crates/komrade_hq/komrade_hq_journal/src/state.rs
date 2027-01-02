@@ -4,13 +4,14 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use komrade_control_api::{RunId, StreamMessage};
-use komrade_hq_shell::{SentBy, Timestamp};
+use komrade_hq_shell::{ChangeRef, SentBy, Timestamp};
 use komrade_journal_api::{Entry, JournalChange, Keeping, Tail};
-use komrade_kernel::{EntryId, ForgeHost, WorkspaceAddress};
+use komrade_kernel::{EntryId, ForgeHost, SessionAddress, SessionId, WorkspaceAddress};
 
+use crate::conversation::Conversation;
 use crate::filter::{Column, Filter, Menu, Shown};
 use crate::forge::{Lately, Meter, forges};
-use crate::words;
+use crate::ways::Way;
 
 /// A message of the live stream of the journal.
 pub type JournalMessage = StreamMessage<Tail, JournalChange>;
@@ -38,11 +39,13 @@ pub enum JournalCommand {
     Previous,
     /// I pressed the entry with this number: it opens, or closes when it is open.
     Press(NonZeroU64),
+    /// Opens the entry with this number, which is in the conversation that I read.
+    OpenEntry(NonZeroU64),
     OpenOrClose,
     /// Closes the entry, and leaves it once it is closed.
     Leave,
     GoToTheNewest,
-    GoToWorkspace,
+    GoTo(Way),
     /// The list was scrolled there.
     Scrolled(ReadingAt),
     Show(Shown),
@@ -85,7 +88,8 @@ impl JournalCommand {
             | Self::OpenOrClose
             | Self::Leave
             | Self::GoToTheNewest
-            | Self::GoToWorkspace
+            | Self::OpenEntry(_)
+            | Self::GoTo(_)
             | Self::Show(_)
             | Self::ShowTheOther
             | Self::PressMeter(_)
@@ -111,6 +115,15 @@ impl JournalCommand {
 pub enum JournalEvent {
     /// I want to go to this workspace.
     WorkspaceAsked(WorkspaceAddress),
+    /// I want to go to this session of this workspace.
+    SessionAsked {
+        workspace: WorkspaceAddress,
+        session: SessionId,
+    },
+    /// I want to go to whoever sent a message. Only how they were called then is known.
+    SenderAsked(SessionAddress),
+    /// I want to see this change.
+    ChangesAsked(ChangeRef),
     /// I went to the field of the words.
     FieldEntered,
     /// The keys are no longer for a field, but for what the place shows.
@@ -184,6 +197,9 @@ pub struct Selected {
 pub struct OpenView {
     pub entry: Entry,
     pub kept: Kept,
+    /// What was written around it, of what had happened when I came to it.
+    pub conversation: Option<Conversation>,
+    pub ways: Vec<Way>,
 }
 
 /// Whether an entry is kept, as far as the daemon says it.
@@ -205,25 +221,19 @@ pub enum Older {
 }
 
 /// The entry that I am at, by its number.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct At {
     number: NonZeroU64,
     panel: Panel,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 enum Panel {
     Closed,
-    Open,
-}
-
-impl Panel {
-    fn turned(self) -> Self {
-        match self {
-            Self::Closed => Self::Open,
-            Self::Open => Self::Closed,
-        }
-    }
+    Open {
+        /// As it was when the entry opened, so nothing moves in it while I read.
+        conversation: Option<Conversation>,
+    },
 }
 
 /// The state of the journal in one window.
@@ -232,7 +242,7 @@ pub struct JournalState {
     sight: Sight,
     /// What the daemon said last, of this run of it.
     said: Option<(RunId, Arc<Tail>)>,
-    /// While I read, the number of the newest entry that is listed.
+    /// While I read, the number of the newest entry that may be listed.
     holds_at: Option<u64>,
     at: Option<At>,
     view: JournalView,
@@ -367,12 +377,14 @@ impl JournalState {
     /// Says where the entry is that I am at, and what is open of it. I am at none that is listed no more.
     fn points(&mut self) {
         let entries = self.view.entries.as_deref().map_or(&[][..], Vec::as_slice);
-        let selected = self.at.and_then(|at| {
+        let selected = self.at.as_ref().and_then(|at| {
             let place = entries.iter().position(|it| it.number == at.number)?;
-            let open = match at.panel {
+            let open = match &at.panel {
                 Panel::Closed => None,
-                Panel::Open => Some(OpenView {
+                Panel::Open { conversation } => Some(OpenView {
                     kept: self.kept(&entries[place]),
+                    conversation: conversation.clone(),
+                    ways: Way::of(&entries[place]),
                     entry: entries[place].clone(),
                 }),
             };
@@ -382,6 +394,27 @@ impl JournalState {
             self.at = None;
         }
         self.view.selected = selected;
+    }
+
+    /// The entry `number` as it opens now.
+    fn opened(&self, number: NonZeroU64) -> Panel {
+        let entries = || self.said.iter().flat_map(|(_, tail)| &tail.entries);
+        let entry = entries().find(|it| it.number == number);
+        Panel::Open {
+            conversation: entry.and_then(|it| Conversation::of(it, entries())),
+        }
+    }
+
+    /// The line `number` of the conversation that I read, for as long as the daemon has its entry.
+    fn line(&self, number: NonZeroU64) -> Option<&Entry> {
+        let conversation = self.view.open()?.conversation.as_ref()?;
+        let line = conversation
+            .lines
+            .iter()
+            .find(|it| it.entry.number == number)?;
+        let (_, tail) = self.said.as_ref()?;
+        // After another run of the daemon the number may be that of something else.
+        tail.entries.iter().find(|it| **it == line.entry)
     }
 
     fn kept(&self, entry: &Entry) -> Kept {
@@ -405,29 +438,41 @@ impl JournalState {
             JournalCommand::Next => self.goes_by(|at| at.saturating_add(1)),
             JournalCommand::Previous => self.goes_by(|at| at.saturating_sub(1)),
             JournalCommand::Press(number) => {
-                let before = self.at.filter(|at| at.number == number);
-                let panel = before.map_or(Panel::Open, |at| at.panel.turned());
+                let before = self.at.as_ref().filter(|at| at.number == number);
+                let panel = match before.map(|at| &at.panel) {
+                    Some(Panel::Open { .. }) => Panel::Closed,
+                    Some(Panel::Closed) | None => self.opened(number),
+                };
                 self.at = Some(At { number, panel });
             }
             JournalCommand::OpenOrClose => {
-                if let Some(at) = &mut self.at {
-                    at.panel = at.panel.turned();
+                if let Some(At { number, panel }) = self.at.take() {
+                    let panel = match panel {
+                        Panel::Open { .. } => Panel::Closed,
+                        Panel::Closed => self.opened(number),
+                    };
+                    self.at = Some(At { number, panel });
                 }
             }
             JournalCommand::Leave => {
-                self.at = self.at.and_then(|at| match at.panel {
-                    Panel::Open => Some(At {
+                self.at = self.at.take().and_then(|at| match at.panel {
+                    Panel::Open { .. } => Some(At {
                         panel: Panel::Closed,
-                        ..at
+                        number: at.number,
                     }),
                     Panel::Closed => None,
                 });
             }
             JournalCommand::GoToTheNewest => self.goes_to_the_newest(),
-            JournalCommand::GoToWorkspace => {
-                let workspace = self.workspace_of_the_selected();
-                return workspace.map(JournalEvent::WorkspaceAsked);
+            JournalCommand::OpenEntry(number) => {
+                if let Some(entry) = self.line(number).cloned() {
+                    self.lets_in(&entry);
+                    let panel = self.opened(number);
+                    self.at = Some(At { number, panel });
+                    self.lists();
+                }
             }
+            JournalCommand::GoTo(way) => return self.leads(way),
             JournalCommand::Scrolled(reading_at) => self.view.reading_at = reading_at,
             JournalCommand::Show(shown) => self.filters(|filter| {
                 filter.goes_to(None);
@@ -495,6 +540,18 @@ impl JournalState {
         self.goes_to_the_newest();
     }
 
+    /// Lists `entry`: what of the filter leaves it out gives way, and it waits no longer.
+    fn lets_in(&mut self, entry: &Entry) {
+        let filter = &mut self.view.filter;
+        if !filter.lets_in(entry) {
+            *filter = filter.widened();
+        }
+        if !filter.lets_in(entry) {
+            filter.shows(Shown::Everything);
+        }
+        self.holds_at = self.holds_at.map(|at| at.max(entry.number.get()));
+    }
+
     fn goes_to_a_line(&mut self, to: impl Fn(usize) -> usize) {
         if let Some(menu) = &mut self.view.menu {
             menu.at = to(menu.at).min(menu.lines.len().saturating_sub(1));
@@ -523,10 +580,12 @@ impl JournalState {
         let entries = self.view.entries.as_deref().map_or(&[][..], Vec::as_slice);
         let last = entries.len().saturating_sub(1);
         let place = self.view.place().map_or(0, |at| to(at).min(last));
-        let panel = self.at.map_or(Panel::Closed, |at| at.panel);
         self.at = entries.get(place).map(|it| At {
             number: it.number,
-            panel,
+            panel: match self.at.as_ref().map(|at| &at.panel) {
+                Some(Panel::Open { .. }) => self.opened(it.number),
+                Some(Panel::Closed) | None => Panel::Closed,
+            },
         });
     }
 
@@ -542,8 +601,8 @@ impl JournalState {
             return;
         }
         if self.holds_at.is_none() {
-            let entries = self.view.entries.as_ref();
-            let newest = entries.and_then(|it| it.first());
+            // Of everything, so what the filter hides now is not new once it gives way.
+            let newest = self.said.as_ref().and_then(|(_, tail)| tail.entries.back());
             self.holds_at = newest.map(|it| it.number.get());
         }
         self.points();
@@ -583,8 +642,8 @@ impl JournalState {
         self.view.selected.is_some()
     }
 
-    pub(crate) fn workspace_of_the_selected(&self) -> Option<WorkspaceAddress> {
-        let entry = self.view.entries.as_ref()?.get(self.view.place()?)?;
-        words::workspace_of(entry).cloned()
+    /// What the app is asked when I go `way` from the entry that I am at.
+    pub(crate) fn leads(&self, way: Way) -> Option<JournalEvent> {
+        way.from(self.view.entries.as_ref()?.get(self.view.place()?)?)
     }
 }

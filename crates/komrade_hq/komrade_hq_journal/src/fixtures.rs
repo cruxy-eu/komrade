@@ -1,4 +1,5 @@
-//! A journal to show without a daemon. Every name in it is made up. Its workspaces are those of the fixtures of the inbox.
+//! A journal to show without a daemon. Every name in it is made up. Its workspaces, their sessions and its change are
+//! those of the fixtures of the inbox.
 
 use std::cmp::Reverse;
 use std::num::NonZeroU64;
@@ -11,7 +12,7 @@ use komrade_journal_api::{
     Keeping, Kind, MessageKind, Points, PullRequestBecame, RepliesTo, Subject, Tail, Verdict,
     WaitsFor,
 };
-use komrade_kernel::{BranchName, CommitId, ItemNumber};
+use komrade_kernel::{BranchName, CommitId, ItemNumber, MessageId};
 
 use crate::state::JournalMessage;
 
@@ -91,11 +92,12 @@ fn facts(now: Timestamp) -> Vec<Happened> {
         };
         (minutes, claude(workspace), session(workspace), kind)
     };
-    let mailed = |minutes: i64, from: Option<Actor>, to: &str, number: u64| {
+    let nothing = RepliesTo::Nothing;
+    let mailed = |minutes: i64, from: Option<Actor>, to: &str, number: u64, replies_to| {
         let kind = Kind::MessageSent {
             to: to.parse().expect("an address"),
             of: MessageKind::Note,
-            replies_to: RepliesTo::Nothing,
+            replies_to,
         };
         (minutes, from, message(number), kind)
     };
@@ -129,20 +131,39 @@ fn facts(now: Timestamp) -> Vec<Happened> {
         ),
         (290, me(), workspace(FAIL_FETCH), Kind::WorkspacePlaced),
         (290, me(), session(FAIL_FETCH), Kind::SessionStarted),
-        (240, None, change("feat/fail-fetch"), Kind::ChangeAppeared),
+        (
+            240,
+            None,
+            change("feature/fetch/fail"),
+            Kind::ChangeAppeared,
+        ),
         (
             200,
             None,
-            change("feat/fail-fetch"),
+            change("feature/fetch/fail"),
             of_412(PullRequestBecame::Came),
         ),
         became(170, FAIL_FETCH, blocked),
-        mailed(95, claude(FAIL_FETCH), "claude@platform/backup-resume", 813),
-        mailed(88, claude(BACKUP), "claude@platform/0.19/fail-fetch", 814),
+        mailed(
+            95,
+            claude(FAIL_FETCH),
+            "claude@platform/backup-resume",
+            813,
+            nothing.clone(),
+        ),
+        mailed(
+            88,
+            claude(BACKUP),
+            "claude@platform/0.19/fail-fetch",
+            814,
+            RepliesTo::Message {
+                id: message_id(813),
+            },
+        ),
         (
             60,
             None,
-            change("feat/fail-fetch"),
+            change("feature/fetch/fail"),
             Kind::ChangeMoved {
                 head: Head::Pushed,
                 from: commit("91bc0de"),
@@ -152,7 +173,7 @@ fn facts(now: Timestamp) -> Vec<Happened> {
         (
             41,
             None,
-            change("feat/fail-fetch"),
+            change("feature/fetch/fail"),
             of_412(PullRequestBecame::ChecksEnded {
                 passed: 12,
                 failed: 2,
@@ -162,13 +183,13 @@ fn facts(now: Timestamp) -> Vec<Happened> {
         (
             30,
             me(),
-            change("feat/fail-fetch"),
+            change("feature/fetch/fail"),
             Kind::VerdictGiven {
                 review: 1,
                 verdict: Verdict::RequestChanges,
             },
         ),
-        mailed(29, me(), "claude@platform/0.19/fail-fetch", 815),
+        mailed(29, me(), "claude@platform/0.19/fail-fetch", 815, nothing),
         became(12, BACKUP, asks),
         became(3, FAIL_FETCH, AgentStatus::Done),
     ]
@@ -222,7 +243,10 @@ fn claude(workspace: &str) -> Option<Actor> {
 fn session(workspace: &str) -> Option<Subject> {
     let address = format!("claude@{workspace}");
     Some(Subject::Session {
-        id: "a1b2c3d4".into(),
+        id: match workspace {
+            BACKUP => "0099aabb".into(),
+            _ => "e5f6a7b8".into(),
+        },
         address: Some(address.parse().expect("the address of a session")),
     })
 }
@@ -234,18 +258,21 @@ fn workspace(address: &str) -> Option<Subject> {
 
 fn change(branch: &str) -> Option<Subject> {
     Some(Subject::Change {
-        repository: "github.com/acme/platform".parse().expect("a repository"),
+        repository: "example.com/acme/gizmos".parse().expect("a repository"),
         branch: BranchName::new(branch).expect("a branch"),
     })
 }
 
 fn message(number: u64) -> Option<Subject> {
-    let id = format!("msg-7f3a9c-{number}");
     let safehouse = "sh-7f3a9c-813".parse().expect("a safehouse");
     Some(Subject::Message {
-        id: id.parse().expect("a message"),
+        id: message_id(number),
         safehouse: Some(safehouse),
     })
+}
+
+fn message_id(number: u64) -> MessageId {
+    format!("msg-7f3a9c-{number}").parse().expect("a message")
 }
 
 fn commit(beginning: &str) -> CommitId {

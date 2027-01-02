@@ -10,7 +10,7 @@ use komrade_hq_shell::{
     Within, WorkspaceLayout, bound_to, offered,
 };
 use komrade_kernel::{
-    FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
+    FolderName, ProjectName, Repository, RepositoryCode, SessionId, SessionName, WorkspaceAddress,
 };
 use komrade_review_api::{Group, Inbox, InboxChange, Row};
 use komrade_sessions_api::{SessionList, SessionListChange};
@@ -39,6 +39,14 @@ pub type InboxMessage = StreamMessage<Inbox, InboxChange>;
 
 /// A message of the live stream of the sessions.
 pub type SessionsMessage = StreamMessage<SessionList, SessionListChange>;
+
+/// A session that something from before is about, which may be gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionOfThen {
+    Known(SessionId),
+    /// Only how it was called then is known.
+    Called(SessionName),
+}
 
 /// What reaches the inbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +88,11 @@ pub enum InboxInput {
     GoToSession {
         workspace: WorkspaceAddress,
         session: SessionId,
+    },
+    /// Go to a session that was in `workspace` once. When it is gone I am told so, at the workspace.
+    GoToSessionOfThen {
+        workspace: WorkspaceAddress,
+        session: SessionOfThen,
     },
     /// I asked for what GitHub says now, on another screen. When a refresh asks it nothing, I am told why.
     GitHubWanted,
@@ -356,6 +369,21 @@ fn is_not_listed(workspace: &WorkspaceAddress) -> Toast {
     }
 }
 
+fn is_gone(workspace: &WorkspaceAddress, session: &SessionOfThen) -> Toast {
+    Toast {
+        about: ToastSubject::new(format!("session-of:{workspace}")),
+        tone: ToastTone::Warning,
+        title: "The session is gone".to_owned(),
+        reason: match session {
+            SessionOfThen::Known(_) => format!("`{workspace}` does not have it any more."),
+            SessionOfThen::Called(name) => {
+                format!("`{workspace}` has no session that is called `{name}` now.")
+            }
+        },
+        button: None,
+    }
+}
+
 fn has_no_row(change: &ChangeRef) -> Toast {
     Toast {
         about: ToastSubject::new(format!("change:{change}")),
@@ -567,6 +595,26 @@ impl InboxState {
                 Some(row) => {
                     self.go_there(&row, &mut events);
                     events.push(InboxEvent::SessionChosen(session));
+                }
+                None => events.push(InboxEvent::Say(is_not_listed(&workspace))),
+            },
+            InboxInput::GoToSessionOfThen { workspace, session } => match self.row_of(&workspace) {
+                Some(row) => {
+                    self.go_there(&row, &mut events);
+                    let tile = view::open_tile(self);
+                    let sessions = tile.map(|it| view::tile_sessions(it.row, &self.sessions));
+                    let mut sessions = sessions.into_iter().flatten();
+                    let found = sessions.find(|it| match &session {
+                        SessionOfThen::Known(id) => it.id == *id,
+                        SessionOfThen::Called(name) => it.name == name.as_str(),
+                    });
+                    match found {
+                        Some(found) => events.push(InboxEvent::SessionChosen(found.id)),
+                        None => events.extend([
+                            InboxEvent::WentToTheWorkspace,
+                            InboxEvent::Say(is_gone(&workspace, &session)),
+                        ]),
+                    }
                 }
                 None => events.push(InboxEvent::Say(is_not_listed(&workspace))),
             },

@@ -14,6 +14,7 @@
 //! | [`Question`], [`Asked`], [`Part`], [`Facts`], [`Reference`] | What is asked, by whom, and what is known around it. |
 //! | [`LogSaid`] | What came of reading the decision log. |
 //! | [`CodeIs`], [`CodeSaid`] | Whether the code of a question is there, and what came of reading it. |
+//! | [`CodeShows`], [`Sideways`] | How much of it shows, and where it is scrolled to. |
 //! | [`Motion`] | How the question in the Briefing moves. |
 //! | [`Turn`], [`Distance`] | A turn of the wheel, or of two fingers, of which one gesture brings one question at most. |
 //! | [`Writing`], [`Began`] | What I have for a question and did not answer yet. |
@@ -46,7 +47,7 @@ pub use answers::{
     AnswerIs, AnswerOutcome, Holds, LATER_IS, LEAVES_AFTER, LookedUp, MyAnswer, Stands,
     TOO_LATE_FOR,
 };
-pub use code::{CodeIs, CodeSaid};
+pub use code::{CodeIs, CodeSaid, CodeShows, Sideways};
 pub use commands::COMMANDS;
 pub use komrade_kernel::QuestionId;
 pub use komrade_questions_api::{PartGiven, QuestionText, Terminals};

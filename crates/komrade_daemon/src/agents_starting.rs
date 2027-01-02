@@ -67,7 +67,7 @@ impl AgentsStarting {
         }
     }
 
-    /// Whether an agent is about to start in `session`: its command was typed there, or is, and did not take it yet.
+    /// Whether an agent is about to start in `session`: its shell runs its command, or will, and that did not take it yet.
     pub(crate) fn is_pending(&self, session: &SessionId) -> bool {
         self.waiting().contains_key(session) || self.going_on().contains(session)
     }
@@ -112,8 +112,8 @@ impl Expected {
         match tokio::time::timeout(limit, &mut self.answer).await {
             Ok(Ok(said)) => said,
             Ok(Err(_)) | Err(_) => Err(
-                "its command was typed in the terminal and did not answer in time, so something else may have read it \
-                 there"
+                "its command did not answer in time, so the configuration of the shell in the terminal may still run, \
+                 or have started another program in its place"
                     .to_owned(),
             ),
         }

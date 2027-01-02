@@ -20,7 +20,8 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
-    InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
+    InboxMessage, InboxState, InboxView, QuestionView, SessionOfThen, SessionsMessage, Toward,
+    WorkspaceEnd,
 };
 use komrade_hq_journal::{
     JournalCommand, JournalEvent, JournalInput, JournalMessage, JournalState, JournalView, Sight,
@@ -515,6 +516,8 @@ pub enum Effect {
     ShowSelected,
     /// Scroll the question in the Briefing by so much.
     ScrollBriefing(Distance),
+    /// Scroll the code of the question that I am at by a step.
+    ScrollCode(komrade_hq_questions::Sideways),
     /// Scroll what the question whether a workspace ends says above its answers.
     ScrollQuestion(Toward),
 }
@@ -795,6 +798,23 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Journal(JournalEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }
+        Event::Journal(JournalEvent::SessionAsked { workspace, session }) => {
+            let session = SessionOfThen::Known(session);
+            vec![Routed::Inbox(InboxInput::GoToSessionOfThen {
+                workspace,
+                session,
+            })]
+        }
+        Event::Journal(JournalEvent::SenderAsked(sender)) => {
+            vec![Routed::Inbox(InboxInput::GoToSessionOfThen {
+                workspace: sender.workspace,
+                session: SessionOfThen::Called(sender.session),
+            })]
+        }
+        Event::Journal(JournalEvent::ChangesAsked(change)) => {
+            let goes = InboxCommand::GoToChange { change };
+            vec![Routed::Inbox(InboxInput::Command(goes))]
+        }
         Event::Questions(QuestionsEvent::Waits(waits)) => {
             vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]
         }
@@ -823,6 +843,9 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Shell(ShellInput::Command(ShellCommand::Show(
                 Screen::Briefing,
             )))]
+        }
+        Event::Questions(QuestionsEvent::CodeScrolled(toward)) => {
+            vec![Routed::Task(Effect::ScrollCode(toward))]
         }
         Event::Questions(QuestionsEvent::Scrolled(by)) => {
             vec![Routed::Task(Effect::ScrollBriefing(by))]

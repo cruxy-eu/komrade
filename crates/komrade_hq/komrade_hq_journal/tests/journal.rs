@@ -3,14 +3,15 @@
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_journal::words::Who;
 use komrade_hq_journal::{
-    Choice, Column, JournalCommand, JournalEvent, JournalInput, JournalState, JournalView, Kept,
-    Older, ReadingAt, Shown, Sight, Topic, Within, fixtures,
+    Begins, Choice, Column, JournalCommand, JournalEvent, JournalInput, JournalState, JournalView,
+    Kept, Older, ReadingAt, Shown, Sight, Topic, Way, Within, fixtures, words,
 };
-use komrade_hq_shell::{Focus, Timestamp};
+use komrade_hq_shell::{ChangeRef, Clock, Focus, Timestamp, Zone};
 use komrade_journal_api::{
     Actor, AskOutcome, AskedBecause, Class, Entry, ForgeQuestion, JournalChange, Keeping, Kind,
-    Subject, Tail,
+    MessageKind, RepliesTo, Subject, Tail,
 };
+use komrade_kernel::{BranchName, MessageId};
 
 const MOST: usize = 5;
 
@@ -357,6 +358,347 @@ fn nothing_moves_further_down_also_once_all_that_i_read_fell_out_of_the_tail() {
     assert_eq!(journal.view().came, 1);
 }
 
+fn presses(number: u64) -> JournalCommand {
+    JournalCommand::Press(number.try_into().unwrap())
+}
+
+fn message_id(number: u64) -> MessageId {
+    format!("msg-7f3a9c-{number}").parse().unwrap()
+}
+
+/// The entry `number`, of the message with that number in the safehouse that message `opened_by` opened.
+fn sent(number: u64, opened_by: u64, replies_to: RepliesTo) -> Entry {
+    Entry {
+        actor: Some(Actor::Session {
+            address: "claude@kp/api".parse().unwrap(),
+        }),
+        subject: Some(Subject::Message {
+            id: message_id(number),
+            safehouse: Some(format!("sh-7f3a9c-{opened_by}").parse().unwrap()),
+        }),
+        class: Class::Fact,
+        kind: Kind::MessageSent {
+            to: "claude@kp/docs".parse().unwrap(),
+            of: MessageKind::Note,
+            replies_to,
+        },
+        ..entry(number)
+    }
+}
+
+/// The entry `number`, which says that `message` was handed over.
+fn handed(number: u64, message: u64) -> Entry {
+    Entry {
+        subject: Some(Subject::Message {
+            id: message_id(message),
+            safehouse: None,
+        }),
+        class: Class::Traffic,
+        kind: Kind::MessageHandedOver {
+            to: "claude@kp/docs".parse().unwrap(),
+        },
+        ..entry(number)
+    }
+}
+
+fn to(message: u64) -> RepliesTo {
+    RepliesTo::Message {
+        id: message_id(message),
+    }
+}
+
+/// The place over `entries`, at the one with the number `open`, which is open.
+fn reads(entries: Vec<Entry>, open: u64) -> JournalState {
+    let mut journal = JournalState::new();
+    journal.handle(JournalInput::InSight(Sight::InFront));
+    let state = Tail {
+        most: 50,
+        entries: entries.into(),
+        ..tail([])
+    };
+    journal.handle(snapshot(1, state));
+    does(&mut journal, presses(open));
+    journal
+}
+
+/// Each line of the open conversation as the number of its entry and how many it is under, and where that begins.
+fn conversation(journal: &JournalState) -> Option<(Vec<(u64, usize)>, Begins)> {
+    let conversation = journal.view().open()?.conversation.as_ref()?;
+    let lines = conversation.lines.iter();
+    let lines = lines.map(|it| (it.entry.number.get(), it.depth)).collect();
+    Some((lines, conversation.begins))
+}
+
+#[test]
+fn a_message_opens_with_its_conversation_each_reply_under_what_it_replies_to() {
+    let entries = vec![
+        sent(1, 1, RepliesTo::Nothing),
+        sent(2, 2, RepliesTo::Nothing),
+        handed(3, 1),
+        sent(4, 1, to(1)),
+        sent(5, 1, RepliesTo::Nothing),
+        sent(6, 1, to(4)),
+        sent(7, 1, to(1)),
+        handed(8, 4),
+    ];
+    let all = vec![(1, 0), (3, 1), (4, 1), (6, 2), (8, 2), (7, 1), (5, 0)];
+    for open in [1, 6, 5] {
+        let journal = reads(entries.clone(), open);
+        let expected = Some((all.clone(), Begins::Here));
+        assert_eq!(conversation(&journal), expected, "of {open}");
+    }
+    let alone = reads(entries, 2);
+    assert_eq!(conversation(&alone), None);
+}
+
+#[test]
+fn a_reply_to_what_is_not_listed_any_more_is_the_first_and_the_conversation_says_that_it_began_before()
+ {
+    let journal = reads(vec![sent(5, 1, to(1)), sent(6, 1, to(5))], 6);
+    let expected = (vec![(5, 0), (6, 1)], Begins::Before);
+    assert_eq!(conversation(&journal), Some(expected));
+}
+
+#[test]
+fn a_conversation_began_before_unless_the_message_that_opened_its_safehouse_is_listed() {
+    let goes_on = reads(vec![sent(5, 1, RepliesTo::Nothing), sent(6, 1, to(5))], 6);
+    let expected = (vec![(5, 0), (6, 1)], Begins::Before);
+    assert_eq!(conversation(&goes_on), Some(expected));
+
+    let alone = reads(vec![sent(5, 1, to(1))], 5);
+    assert_eq!(conversation(&alone), Some((vec![(5, 0)], Begins::Before)));
+}
+
+#[test]
+fn a_line_that_the_tail_lets_go_of_stays_while_i_read_and_opens_nothing() {
+    let mut journal = JournalState::new();
+    journal.handle(JournalInput::InSight(Sight::InFront));
+    let state = Tail {
+        most: 2,
+        entries: vec![sent(1, 1, RepliesTo::Nothing), sent(2, 1, to(1))].into(),
+        ..tail([])
+    };
+    journal.handle(snapshot(1, state));
+    does(&mut journal, presses(2));
+    let entry = Box::new(sent(3, 1, to(2)));
+    journal.handle(changed(JournalChange::EntryAdded { entry }));
+
+    let as_it_opened = Some((vec![(1, 0), (2, 1)], Begins::Here));
+    assert_eq!(conversation(&journal), as_it_opened);
+    does(
+        &mut journal,
+        JournalCommand::OpenEntry(1.try_into().unwrap()),
+    );
+    assert_eq!(open(journal.view()), Some(2));
+    assert_eq!(conversation(&journal), as_it_opened);
+}
+
+#[test]
+fn what_the_filter_had_hidden_is_not_new_when_it_gives_way() {
+    let entries = vec![sent(1, 1, RepliesTo::Nothing), handed(2, 1), handed(3, 1)];
+    let mut journal = reads(entries, 1);
+    does(
+        &mut journal,
+        JournalCommand::OpenEntry(2.try_into().unwrap()),
+    );
+    assert_eq!(listed(journal.view()), [3, 2, 1]);
+    assert_eq!(journal.view().came, 0);
+}
+
+#[test]
+fn a_message_of_which_nothing_says_whether_it_is_a_reply_says_so() {
+    let clock = Clock {
+        now: now(),
+        zone: Zone::new(|_| chrono::FixedOffset::east_opt(0).unwrap()),
+    };
+    let replies_to = |said: RepliesTo| {
+        let journal = reads(vec![sent(5, 1, said)], 5);
+        let fields = words::fields(journal.view().open().unwrap(), clock);
+        let mut fields = fields.into_iter();
+        fields.find(|it| it.label == "Replies to").map(|it| it.says)
+    };
+    assert_eq!(replies_to(RepliesTo::Unknown).unwrap(), "Not known");
+    assert_eq!(replies_to(to(1)).unwrap(), "msg-7f3a9c-1");
+    assert_eq!(replies_to(RepliesTo::Nothing), None);
+}
+
+#[test]
+fn a_conversation_holds_still_while_i_read_it_and_has_what_came_once_i_come_back() {
+    let mut journal = reads(vec![sent(1, 1, RepliesTo::Nothing), sent(2, 1, to(1))], 2);
+    let added = JournalChange::EntryAdded {
+        entry: Box::new(sent(3, 1, to(2))),
+    };
+    journal.handle(changed(added));
+    let before = (vec![(1, 0), (2, 1)], Begins::Here);
+    assert_eq!(conversation(&journal), Some(before));
+
+    does(&mut journal, JournalCommand::GoToTheNewest);
+    does(&mut journal, presses(3));
+    let after = (vec![(1, 0), (2, 1), (3, 2)], Begins::Here);
+    assert_eq!(conversation(&journal), Some(after));
+}
+
+#[test]
+fn a_press_on_a_line_of_the_conversation_opens_it_and_never_closes_it() {
+    let mut journal = reads(vec![sent(1, 1, RepliesTo::Nothing), sent(2, 1, to(1))], 2);
+    let first = 1.try_into().unwrap();
+    for _ in 0..2 {
+        does(&mut journal, JournalCommand::OpenEntry(first));
+        assert_eq!(journal.view().open().unwrap().entry.number, first);
+    }
+}
+
+#[test]
+fn an_entry_leads_to_its_session_and_to_its_changes() {
+    let about = |subject, kind| Entry {
+        actor: None,
+        subject: Some(subject),
+        kind,
+        ..entry(2)
+    };
+    let session = Subject::Session {
+        id: "a1b2c3d4".into(),
+        address: Some("claude@kp/api".parse().unwrap()),
+    };
+    let free = Subject::Session {
+        id: "a1b2c3d4".into(),
+        address: None,
+    };
+    let change = Subject::Change {
+        repository: "github.com/acme/widgets".parse().unwrap(),
+        branch: BranchName::new("feat/sign-in").unwrap(),
+    };
+    let to_the_session = JournalEvent::SessionAsked {
+        workspace: "kp/api".parse().unwrap(),
+        session: "a1b2c3d4".into(),
+    };
+    let to_the_sender = JournalEvent::SenderAsked("claude@kp/api".parse().unwrap());
+    let to_the_change = JournalEvent::ChangesAsked(ChangeRef {
+        repository: "github.com/acme/widgets".parse().unwrap(),
+        branch: "feat/sign-in".to_owned(),
+    });
+    let both = vec![Way::Session, Way::Workspace];
+    for (entry, ways, key, goes) in [
+        (
+            about(session.clone(), Kind::SessionStarted),
+            both.clone(),
+            "g s",
+            Some(to_the_session),
+        ),
+        (
+            about(session, Kind::SessionEnded),
+            vec![Way::Workspace],
+            "g s",
+            None,
+        ),
+        (about(free, Kind::SessionStarted), vec![], "g s", None),
+        (
+            sent(2, 1, RepliesTo::Nothing),
+            both,
+            "g s",
+            Some(to_the_sender),
+        ),
+        (
+            about(change, Kind::ChangeAppeared),
+            vec![Way::Changes],
+            "g c",
+            Some(to_the_change),
+        ),
+    ] {
+        let mut journal = reads(vec![entry], 2);
+        assert_eq!(journal.view().open().unwrap().ways, ways);
+        let command = journal.command_for(key, Focus::Tab);
+        let asked = command.map(|it| does(&mut journal, it));
+        assert_eq!(asked, goes.map(|it| vec![it]));
+    }
+}
+
+#[test]
+fn what_keeps_a_line_of_the_conversation_out_of_the_list_gives_way_when_i_open_it() {
+    let entries = vec![
+        sent(1, 1, RepliesTo::Nothing),
+        handed(2, 1),
+        sent(3, 1, to(1)),
+    ];
+    let mut journal = reads(entries, 3);
+    let opens = |journal: &mut JournalState, number: u64| {
+        let number = number.try_into().unwrap();
+        does(journal, JournalCommand::OpenEntry(number));
+        assert_eq!(journal.view().open().unwrap().entry.number, number);
+    };
+
+    does(
+        &mut journal,
+        JournalCommand::FilterByWords("nowhere".to_owned()),
+    );
+    does(
+        &mut journal,
+        JournalCommand::FilterByWords("sent".to_owned()),
+    );
+    does(&mut journal, presses(3));
+    opens(&mut journal, 1);
+    assert_eq!(journal.view().filter.words, "sent", "it lets that one in");
+
+    opens(&mut journal, 2);
+    let filter = &journal.view().filter;
+    assert_eq!(
+        (filter.words.as_str(), filter.of_the_journal()),
+        ("", Some(Shown::Everything))
+    );
+    assert_eq!(listed(journal.view()), [3, 2, 1]);
+}
+
+#[test]
+fn a_line_of_the_conversation_that_came_while_i_read_can_be_opened() {
+    let mut journal = reads(vec![sent(1, 1, RepliesTo::Nothing), sent(2, 1, to(1))], 1);
+    for number in [3, 4] {
+        let entry = Box::new(sent(number, 1, to(1)));
+        journal.handle(changed(JournalChange::EntryAdded { entry }));
+    }
+    assert_eq!(listed(journal.view()), [2, 1]);
+    // It is a line once I came to another entry.
+    does(
+        &mut journal,
+        JournalCommand::OpenEntry(2.try_into().unwrap()),
+    );
+    does(
+        &mut journal,
+        JournalCommand::OpenEntry(3.try_into().unwrap()),
+    );
+    assert_eq!(open(journal.view()), Some(3));
+    assert_eq!(listed(journal.view()), [3, 2, 1]);
+    assert_eq!(journal.view().came, 1, "what is newer still waits");
+}
+
+#[test]
+fn a_conversation_stays_after_another_run_of_the_daemon_and_opens_nothing_else_by_an_old_number() {
+    let first = || vec![sent(1, 1, RepliesTo::Nothing), sent(2, 1, to(1))];
+    let mut before = first();
+    before.push(sent(3, 1, to(1)));
+    let mut journal = reads(before, 2);
+    let again = Tail {
+        most: 50,
+        started: 3.try_into().unwrap(),
+        entries: first().into(),
+        ..tail([])
+    };
+    journal.handle(snapshot(2, again));
+    let entry = Box::new(sent(3, 1, to(2)));
+    journal.handle(changed(JournalChange::EntryAdded { entry }));
+    let as_it_opened = Some((vec![(1, 0), (2, 1), (3, 1)], Begins::Here));
+    assert_eq!(conversation(&journal), as_it_opened);
+
+    does(
+        &mut journal,
+        JournalCommand::OpenEntry(3.try_into().unwrap()),
+    );
+    assert_eq!(open(journal.view()), Some(2));
+    does(&mut journal, JournalCommand::GoToTheNewest);
+    does(&mut journal, presses(3));
+    let as_it_is_now = Some((vec![(1, 0), (2, 1), (3, 2)], Begins::Here));
+    assert_eq!(conversation(&journal), as_it_is_now);
+}
+
 /// The place in front, over the journal of the fixtures.
 fn over_the_fixtures() -> JournalState {
     let mut journal = JournalState::new();
@@ -483,7 +825,7 @@ fn who_what_and_where_each_leave_out_what_is_not_chosen() {
     does(&mut journal, JournalCommand::OpenMenu(Column::Where));
     let menu = journal.view().menu.clone().expect("it is open");
     let repository = Choice::Where(Within::Repository(
-        "github.com/acme/platform".parse().unwrap(),
+        "example.com/acme/gizmos".parse().unwrap(),
     ));
     let project = Choice::Where(Within::Project("platform".parse().unwrap()));
     assert_eq!(

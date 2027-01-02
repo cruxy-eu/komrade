@@ -12,7 +12,7 @@ pub struct NewSession<'b, B: Backend> {
     detached: bool,
     session_name: Option<String>,
     start_directory: Option<String>,
-    shell_command: Option<String>,
+    command: Vec<String>,
     environment: Vec<(String, String)>,
     format: Option<String>,
 }
@@ -30,7 +30,7 @@ impl<'b, B: Backend> NewSession<'b, B> {
             detached: false,
             session_name: None,
             start_directory: None,
-            shell_command: None,
+            command: Vec::new(),
             environment: Vec::new(),
             format: None,
         }
@@ -62,8 +62,15 @@ impl<'b, B: Backend> NewSession<'b, B> {
         self
     }
 
+    /// A line for the shell of tmux.
     pub fn shell_command(mut self, cmd: &str) -> Self {
-        self.shell_command = Some(cmd.to_string());
+        self.command = vec![cmd.to_string()];
+        self
+    }
+
+    /// A program and its arguments, which tmux starts without a shell: two words at least, or it takes the one for a line.
+    pub fn program(mut self, words: &[String]) -> Self {
+        self.command = words.to_vec();
         self
     }
 
@@ -101,8 +108,8 @@ impl<B: Backend> Args for NewSession<'_, B> {
         for (key, value) in &self.environment {
             builder.arg("-e").arg(&format!("{key}={value}"));
         }
-        if let Some(cmd) = &self.shell_command {
-            builder.arg(cmd);
+        for word in &self.command {
+            builder.arg(word);
         }
     }
 }

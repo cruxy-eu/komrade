@@ -5,8 +5,10 @@
 
 mod asked;
 mod columns;
+mod conversation;
 mod head;
 mod meter;
+mod ways;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -598,6 +600,11 @@ fn came(count: usize, theme: &Theme, run: &Run) -> Div {
 }
 
 fn open(open: &OpenView, clock: Clock, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let number = open.entry.number;
+    let conversation = open.conversation.as_ref();
+    let conversation =
+        conversation.map(|it| conversation::conversation(it, number, clock, theme, run));
+    let ways = ways::ways(&open.ways, theme, run);
     let run = Rc::clone(run);
     let sign = words::says(&open.entry, clock).sign;
     let fields = words::fields(open, clock).into_iter().map(|field| {
@@ -656,4 +663,6 @@ fn open(open: &OpenView, clock: Clock, theme: &Theme, run: &Run) -> Stateful<Div
                 ),
         )
         .children(fields)
+        .children(ways)
+        .children(conversation)
 }

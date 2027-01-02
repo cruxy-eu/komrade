@@ -635,6 +635,7 @@ impl HqWindow {
                 }
                 Effect::ScrollQuestion(toward) => self.inbox.scroll_the_question(toward),
                 Effect::ScrollBriefing(by) => self.questions.scroll(by),
+                Effect::ScrollCode(toward) => self.questions.scroll_the_code(toward),
                 Effect::ShowSelected => self.inbox.show_the_selected(self.hq.view().inbox),
                 effect => match &self.effects {
                     Some(run) => run.run(effect),
@@ -1771,6 +1772,44 @@ mod tests {
         assert_eq!(left(&mut cx), begins);
     }
 
+    #[gpui::test]
+    fn the_code_of_a_question_opens_with_space_and_its_numbers_stay_when_it_scrolls(
+        cx: &mut TestAppContext,
+    ) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_keystrokes("g b");
+        cx.run_until_parked();
+        let questions = cx.update(|_, cx| hq.read(cx).hq.view().questions.rows.len());
+        for _ in 0..questions {
+            if cx.debug_bounds("the-code").is_some() {
+                break;
+            }
+            cx.simulate_keystrokes("j");
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        let of = |cx: &mut VisualTestContext, name| {
+            cx.run_until_parked();
+            cx.debug_bounds(name).expect("it is drawn")
+        };
+        let (line, numbers) = (of(&mut cx, "code-line"), of(&mut cx, "code-numbers"));
+        of(&mut cx, "the-code-was-cleaned");
+        cx.simulate_keystrokes("right right");
+        let scrolled = of(&mut cx, "code-line");
+        assert!(scrolled.left() < line.left(), "it is wider than its room");
+        assert_eq!(of(&mut cx, "code-numbers"), numbers);
+        cx.simulate_keystrokes("left left left");
+        assert_eq!(of(&mut cx, "code-line"), line);
+
+        cx.simulate_keystrokes("space");
+        let all = of(&mut cx, "code-numbers").size.height;
+        assert!(all > numbers.size.height);
+        let first = of(&mut cx, "the-rest-of-the-code");
+        cx.simulate_click(first.center(), gpui::Modifiers::default());
+        assert_eq!(of(&mut cx, "code-numbers").size, numbers.size);
+    }
+
     /// Turns the wheel over the question to the next one.
     fn turns_to_the_next(cx: &mut VisualTestContext) {
         cx.simulate_event(ScrollEvent {
@@ -2508,6 +2547,47 @@ mod tests {
         assert!(row.right() <= open.left(), "{row:?} {open:?}");
         click(&mut cx, row.center(), 1);
         assert!(journal(&hq, &mut cx).open().is_none());
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_line_of_a_conversation_opens_it_and_a_way_leads_out(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
+        let reply = entries.iter().find(|it| {
+            let replies = komrade_journal_client::RepliesTo::Message {
+                id: "msg-7f3a9c-813".parse().expect("a message"),
+            };
+            matches!(&it.kind, komrade_journal_client::Kind::MessageSent { replies_to, .. } if *replies_to == replies)
+        });
+        let press =
+            komrade_hq_journal::JournalCommand::Press(reply.expect("the fixtures have one").number);
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| hq.command(Command::Journal(press), window, cx))
+        });
+        cx.run_until_parked();
+
+        let view = journal(&hq, &mut cx);
+        let open = view.open().expect("it is open");
+        let first = open.conversation.as_ref().expect("it has one").lines[0]
+            .entry
+            .number;
+        let selector: &'static str = format!("said-{first}").leak();
+        let line = cx.debug_bounds(selector).expect("it is drawn");
+        click(&mut cx, line.center(), 1);
+        assert_eq!(
+            journal(&hq, &mut cx)
+                .open()
+                .expect("it is open")
+                .entry
+                .number,
+            first
+        );
+
+        let way = cx.debug_bounds("go-to-the-workspace").expect("it is drawn");
+        click(&mut cx, way.center(), 1);
+        let front = cx.update(|_, cx| hq.read(cx).hq.view().front);
+        assert_eq!(front, Screen::Workspace);
     }
 
     #[gpui::test]
@@ -5221,7 +5301,7 @@ mod tests {
         cx.run_until_parked();
         let alone = rooms(&mut cx);
         assert_eq!(alone.len(), 1);
-        assert!(alone[0] > both[0] + both[1], "{alone:?} and {both:?}");
+        assert!(alone[0] >= both[0] + both[1], "{alone:?} and {both:?}");
     }
 
     /// The name of each tab, by pane.

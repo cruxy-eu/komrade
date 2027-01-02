@@ -150,7 +150,12 @@ pub enum Request {
     /// Show the one session that `query` matches, starting its terminal again first when it is down.
     Open { query: String, how: Show },
     /// Start the terminal of the session `id` again when it is down, and then show it, or not at all.
-    OpenSession { id: SessionId, show: Option<Show> },
+    OpenSession {
+        id: SessionId,
+        show: Option<Show>,
+        /// What my shell runs first in a terminal that starts again.
+        first: Option<String>,
+    },
     /// Show the terminal `name`, whoever started it.
     OpenTerminal { name: TerminalName, how: Show },
     /// Show my shell in `directory` that is no session, or not at all: of several one that is marked as that
@@ -238,6 +243,8 @@ pub struct StartSession {
     pub source_path: Option<PathBuf>,
     pub source_branch: Option<String>,
     pub owner: Option<Owner>,
+    /// What my shell runs first. It is not kept.
+    pub first: Option<String>,
     /// How to show it once it runs, or not at all.
     pub show: Option<Show>,
     pub asked_by: AskedBy,
@@ -1183,13 +1190,13 @@ impl Sessions {
         }
         let planned = match request {
             Request::Open { query, how } => match self.find(&query) {
-                Ok(session) => self.open(session.clone(), Some(how)),
+                Ok(session) => self.open(session.clone(), Some(how), None),
                 Err(error) => {
                     Plan::answer(Answer::Opened(Err(OpenSessionError::Unmatched { error })))
                 }
             },
-            Request::OpenSession { id, show } => match self.record(&id) {
-                Some(session) => self.open(session.clone(), show),
+            Request::OpenSession { id, show, first } => match self.record(&id) {
+                Some(session) => self.open(session.clone(), show, first),
                 None => Plan::answer(Answer::Opened(Err(OpenSessionError::Unmatched {
                     error: FindSessionError::NotFound {
                         query: id.to_string(),
@@ -1237,7 +1244,7 @@ impl Sessions {
         }
     }
 
-    fn open(&self, session: Session, show: Option<Show>) -> Plan {
+    fn open(&self, session: Session, show: Option<Show>, first: Option<String>) -> Plan {
         let name = session.terminal();
         match self.state_of(&session) {
             TerminalState::Gone => Plan::answer(Answer::Opened(Err(OpenSessionError::Gone {
@@ -1275,7 +1282,7 @@ impl Sessions {
                 let start = Step::Start(StartTerminal {
                     name: name.clone(),
                     directory: restarted.path.clone(),
-                    runs: Runs::Shell,
+                    runs: Runs::shell(first),
                 });
                 let save = Step::Save(restarted);
                 let (about, steps) = match *kept == name {
@@ -1541,7 +1548,7 @@ impl Sessions {
             Step::Start(StartTerminal {
                 name: name.clone(),
                 directory: session.path.clone(),
-                runs: Runs::Shell,
+                runs: Runs::shell(start.first),
             }),
         ];
         if let Some(how) = start.show {

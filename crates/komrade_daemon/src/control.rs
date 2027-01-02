@@ -3182,12 +3182,14 @@ pub(crate) mod tests {
             served.stores.removes.notified().await;
             let ended = served.alive();
             let opts = komrade_machine::StartInDirectoryOpts {
+                id: komrade_machine::new_session_id(),
                 directory: served.root.join("by-hand"),
                 place: komrade_session::Place::Workspace {
                     workspace: adopted.clone(),
                 },
                 name: None,
                 prompt: None,
+                first: None,
                 asked_by: komrade_kernel::AskedBy::Me,
             };
             let started = served.machine.start_in_directory(opts).await;
