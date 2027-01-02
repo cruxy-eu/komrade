@@ -10,7 +10,9 @@ use komrade_questions_client::{
     ReadLog, ReadLogError, ReadQuestionError,
 };
 
-use super::{ended, for_the_user_alone, given_lines, not_kept, not_known_who_asks, quoted, who};
+use super::{
+    code_lines, ended, for_the_user_alone, given_lines, not_kept, not_known_who_asks, quoted, who,
+};
 use crate::error::CmdError;
 use crate::local_daemon::ControlPlane;
 
@@ -132,6 +134,7 @@ fn question_lines(over: &Over, lines: &mut Vec<String>) {
             lines.push("  This komrade does not know what it asked: update it.".to_owned());
         }
     }
+    code_lines(&over.question.code, lines);
     if over.how == How::InItsMailbox && counts.is_some() {
         lines.push(format!("  {NOBODY_READS}"));
     }
