@@ -2417,7 +2417,7 @@ mod tests {
         let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
         let reply = entries.iter().find(|it| {
             let replies = komrade_journal_client::RepliesTo::Message {
-                id: "msg-7f3a9c-813".parse().expect("a message"),
+                id: "msg-7f3a9c-817".parse().expect("a message"),
             };
             matches!(&it.kind, komrade_journal_client::Kind::MessageSent { replies_to, .. } if *replies_to == replies)
         });
@@ -2449,6 +2449,36 @@ mod tests {
         click(&mut cx, way.center(), 1);
         let front = cx.update(|_, cx| hq.read(cx).hq.view().front);
         assert_eq!(front, Screen::Workspace);
+    }
+
+    #[gpui::test]
+    fn a_message_of_the_journal_opens_its_safehouse_to_read_with_no_field(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
+        let sent = entries.iter().find(|it| {
+            let id = "msg-7f3a9c-817".parse().expect("a message");
+            matches!(&it.subject, Some(komrade_journal_client::Subject::Message { id: of, .. }) if *of == id)
+        });
+        let press =
+            komrade_hq_journal::JournalCommand::Press(sent.expect("the fixtures have one").number);
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| hq.command(Command::Journal(press), window, cx))
+        });
+        cx.run_until_parked();
+        let way = cx.debug_bounds("go-to-the-safehouse").expect("it is drawn");
+        click(&mut cx, way.center(), 1);
+
+        let writing = cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            assert_eq!(view.front, Screen::WalkieTalkie);
+            view.mail.open.as_ref().map(|it| it.writing)
+        });
+        assert_eq!(writing, Some(komrade_hq_mail::Writing::ReadOnly));
+        assert!(
+            cx.debug_bounds("field:none").is_some(),
+            "it says that I only read"
+        );
     }
 
     #[gpui::test]

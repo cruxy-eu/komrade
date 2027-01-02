@@ -171,8 +171,11 @@ impl MailState {
 
     /// Not to what I wrote myself, and to nothing where I only read.
     fn can_reply_to(&self, message: &Message) -> bool {
+        let is_begun =
+            || self.writes_to() == Some(&message.id) || self.drafts.of(&message.id).is_some();
         let writes_here = match self.writing() {
             Some(Writing::Open) => true,
+            Some(Writing::NotKnown) => is_begun(),
             Some(Writing::ReadOnly) | None => false,
         };
         writes_here && message.written_by != Writer::User

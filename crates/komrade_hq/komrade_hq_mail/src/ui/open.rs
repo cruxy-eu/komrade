@@ -121,10 +121,16 @@ impl Messages {
         // Its message may be on its way again.
         let about = reply.and_then(|it| talk::message_of(&open.messages, &it.message));
         let title = about.map(talk::title);
-        let field = match open.writing {
-            Writing::Open => reply::field(reply, &name, title.as_deref(), &pane.reply, theme, run),
-            Writing::ReadOnly => reply::read_only(theme),
-        };
+        let nothing = words::no_field(open.writing);
+        let field = reply::field(
+            reply,
+            nothing,
+            &name,
+            title.as_deref(),
+            &pane.reply,
+            theme,
+            run,
+        );
         let trouble = match &open.contact {
             Contact::Live | Contact::Connecting => None,
             Contact::Lost { reason } => Some(format!("This may not be current: {reason}")),
@@ -513,7 +519,7 @@ impl Drawing {
         let time = head.is_none().then(|| self.time(message));
         let begins = match self.writing {
             Writing::Open => (!is_mine).then(|| reply::begins(message, theme, &self.run)),
-            Writing::ReadOnly => None,
+            Writing::ReadOnly | Writing::NotKnown => None,
         };
         let pointed_at = div()
             .absolute()

@@ -158,6 +158,30 @@ pub enum MailCommand {
 }
 
 impl MailCommand {
+    /// Whether I go on with it in the place, so a safehouse that I wait for does not take me away from there.
+    fn goes_on(&self) -> bool {
+        match self {
+            Self::Next
+            | Self::Previous
+            | Self::OpenSelected
+            | Self::Choose { .. }
+            | Self::Show { .. }
+            | Self::OpenSearch
+            | Self::Search { .. }
+            | Self::Reply(_)
+            | Self::Write { .. }
+            | Self::Send
+            | Self::SendTo { .. }
+            | Self::KeepSearch
+            | Self::CloseSearch => true,
+            Self::InView { .. }
+            | Self::GoToWorkspace
+            | Self::CopyReply { .. }
+            | Self::LetGoOfReply { .. }
+            | Self::LeaveReply => false,
+        }
+    }
+
     /// Whether I type with it, in a field.
     pub fn is_typing(&self) -> bool {
         match self {
@@ -342,7 +366,7 @@ pub struct MailState {
     revision: Revision,
     within: Within,
     in_sight: Option<Shown>,
-    /// The safehouse that I wait for, until I go to another one or leave the place.
+    /// The safehouse that I wait for, until I go on in the place or leave it.
     awaited: Option<SafehouseId>,
     window: Attention,
     /// The list of each place where mail was in sight, which is as I left it when it is again.
@@ -407,10 +431,15 @@ impl MailState {
     pub fn handle(&mut self, input: MailInput, now: Timestamp) -> Vec<MailEvent> {
         let mut events = Vec::new();
         match input {
-            MailInput::Command(command) => match self.answers(&command) {
-                Some(done) => events.extend(done),
-                None => events.extend(self.command(command, now)),
-            },
+            MailInput::Command(command) => {
+                if command.goes_on() {
+                    self.awaited = None;
+                }
+                match self.answers(&command) {
+                    Some(done) => events.extend(done),
+                    None => events.extend(self.command(command, now)),
+                }
+            }
             MailInput::Drafts(drafts) => self.drafts = drafts,
             MailInput::Mine(message) => self.take_mine(message),
             MailInput::NotServed => {
@@ -539,13 +568,6 @@ impl MailState {
             let workspace = self.workspace_of_the_open();
             return workspace.cloned().map(MailEvent::WorkspaceAsked);
         }
-        match &command {
-            MailCommand::Next
-            | MailCommand::Previous
-            | MailCommand::OpenSelected
-            | MailCommand::Choose { .. } => self.awaited = None,
-            _ => {}
-        }
         let list = self.lists.get_mut(self.in_sight.as_ref()?)?;
         match command {
             MailCommand::Next => list.go(Toward::Next, now + RESTS_AFTER),
@@ -622,7 +644,10 @@ impl MailState {
             Ok(listed) => {
                 let mut found = listed.safehouses.iter();
                 if let Some(found) = found.find(|it| it.id == *safehouse) {
-                    self.goes_to_safehouse(found);
+                    // What I type would run commands in the one that came.
+                    if !self.is_writing() {
+                        self.goes_to_safehouse(found);
+                    }
                     return None;
                 }
                 match listed.unreadable.contains(safehouse) {
@@ -764,7 +789,8 @@ impl MailState {
 
     /// Only what I chose, in a window that I look at, is read.
     fn marks_what_i_look_at(&mut self) -> Option<MailEvent> {
-        if self.window == Attention::Behind {
+        // I look at where I was while the safehouse that I want is on its way.
+        if self.window == Attention::Behind || self.awaited.is_some() {
             return None;
         }
         let selected = self.list_in_sight()?.selected()?;
@@ -775,11 +801,11 @@ impl MailState {
     /// Whether I can write in the selected safehouse. One that I have no part in came to the place to be read.
     pub(crate) fn writing(&self) -> Option<Writing> {
         let with = &self.list_in_sight()?.selected()?.safehouse().with;
-        let takes_part = || self.mine.as_ref().is_some_and(|it| with.contains(&it.me));
-        Some(match self.in_sight.as_ref()? {
-            Shown::Workspace(_) => Writing::Open,
-            Shown::Place if takes_part() => Writing::Open,
-            Shown::Place => Writing::ReadOnly,
+        Some(match (self.in_sight.as_ref()?, &self.mine) {
+            (Shown::Workspace(_), _) => Writing::Open,
+            (Shown::Place, None) => Writing::NotKnown,
+            (Shown::Place, Some(mine)) if with.contains(&mine.me) => Writing::Open,
+            (Shown::Place, Some(_)) => Writing::ReadOnly,
         })
     }
 

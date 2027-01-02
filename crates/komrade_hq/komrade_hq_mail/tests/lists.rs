@@ -410,21 +410,50 @@ fn a_safehouse_of_mine_opens_at_once_and_i_can_write_in_it() {
 }
 
 #[test]
+fn without_my_mailbox_no_safehouse_says_that_i_have_no_part_in_it() {
+    let mut mail = four();
+    mail.takes(MailInput::NotServed);
+    mail.shows(Shown::Place);
+    mail.takes(goes_to(2));
+    mail.takes(found(2, &[safehouse(2, DOCS, 0)]));
+    assert_eq!(mail.selected(), Some(id(2)));
+    assert_eq!(mail.open().writing, Writing::NotKnown);
+}
+
+#[test]
 fn a_safehouse_that_comes_after_i_went_on_does_not_take_me_back() {
-    let choose = || MailCommand::Choose { safehouse: id(1) };
-    let went_on: [&dyn Fn(&mut Mail); 2] = [&|mail| drop(mail.does(choose())), &|mail| {
-        mail.takes(MailInput::InSight(None));
-        mail.shows(Shown::Place);
-    }];
+    let does = |command: MailCommand| vec![MailInput::Command(command)];
+    let message = "msg-7f3a9c-3".parse().unwrap();
+    let went_on = [
+        does(MailCommand::Next),
+        does(MailCommand::Previous),
+        does(MailCommand::OpenSelected),
+        does(MailCommand::Choose { safehouse: id(1) }),
+        does(MailCommand::Reply(ReplyTo::TheNext)),
+        does(MailCommand::Reply(ReplyTo::This(message))),
+        does(MailCommand::OpenSearch),
+        does(search("subject")),
+        does(ALL),
+        vec![
+            MailInput::InSight(None),
+            MailInput::InSight(Some(Shown::Place)),
+        ],
+    ];
+    let mut taken_back = Vec::new();
     for went_on in went_on {
         let mut mail = four();
         mail.shows(Shown::Place);
         mail.takes(goes_to(9));
-        went_on(&mut mail);
+        for input in went_on.clone() {
+            mail.takes(input);
+        }
         let before = mail.selected();
         mail.takes(found(9, &[of_two_agents()]));
-        assert_eq!(mail.selected(), before);
+        if mail.selected() != before {
+            taken_back.push(went_on);
+        }
     }
+    assert_eq!(taken_back, Vec::<Vec<MailInput>>::new());
 }
 
 #[test]

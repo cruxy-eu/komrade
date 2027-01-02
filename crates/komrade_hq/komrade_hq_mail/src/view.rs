@@ -149,6 +149,8 @@ pub enum Writing {
     Open,
     /// I have no part in it, and a reply of mine would give me one.
     ReadOnly,
+    /// My mailbox is not known, so neither is whether I have a part in it. What I began goes on, and nothing new begins.
+    NotKnown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

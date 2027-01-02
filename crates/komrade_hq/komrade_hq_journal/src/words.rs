@@ -798,8 +798,8 @@ mod tests {
             "When: Today, 12:27:30",
             "Who: claude@platform/0.19/fail-fetch",
             "Where: platform/0.19/fail-fetch",
-            "Message: msg-7f3a9c-813",
-            "Safehouse: sh-7f3a9c-813",
+            "Message: msg-7f3a9c-817",
+            "Safehouse: sh-7f3a9c-817",
             "To: claude@platform/backup-resume",
             "Entry: entry-7f3a9c-4771",
         ];

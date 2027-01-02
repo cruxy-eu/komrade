@@ -151,6 +151,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | In `Files`, folders come first and then files, each by name. `Changed` keeps the order of the patch, as the code does. | [Files](domains/hq.md#files) |
 | `Files` starts with the folders expanded in which something changed. Going to Changes or away from it chooses between `Files` and `Changed` again. | [The files at the side](domains/hq.md#the-files-at-the-side) |
 | The files of a worktree are the ones that git tracks: a new one is listed once it is added to git, a submodule is not, and at most 100,000 files and 8 MiB of paths are. | [The files of a worktree](architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree) |
+| In the Walkie Talkie, a safehouse that I have no part in is there to read alone, and has no "Reply". The tab of a workspace has it, also in mail between two agents. | [Reading a safehouse](domains/hq.md#reading-a-safehouse), [Answering in a safehouse](domains/hq.md#answering-in-a-safehouse) |
 
 #### What is assumed of the Hotline and the Briefing
 
