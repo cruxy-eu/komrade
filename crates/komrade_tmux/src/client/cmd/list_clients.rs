@@ -51,16 +51,13 @@ impl<B: Backend> Args for ListClients<'_, B> {
 }
 
 impl<B: Backend> Cmd for ListClients<'_, B> {
-    /// One line per client.
+    /// One line per client, also when tmux says nothing of it.
     type Output = Vec<String>;
 
     fn handle(mut process: CmdProcess) -> Result<Vec<String>, TmuxError> {
         let mut lines = Vec::new();
         for line in BufReader::new(&mut process.stdout).lines() {
-            let line = line?;
-            if !line.is_empty() {
-                lines.push(line);
-            }
+            lines.push(line?);
         }
         if let Some(mut child) = process.child
             && !child.wait()?.success()

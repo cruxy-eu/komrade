@@ -144,13 +144,34 @@ impl Server {
             .unwrap()
     }
 
+    /// What tmux says of each client, for `format`.
+    ///
+    /// Since 3.7 tmux takes 100 ms for a line, and leaves out what it does not reach in that time, as on a machine with much
+    /// to do. A client always has flags, so a line without them was cut, and tmux is asked again.
+    fn clients(&self, format: &str) -> Vec<String> {
+        let format = format!("{format}\t#{{client_flags}}");
+        let mut whole = Vec::new();
+        until("tmux tells all of each client", || {
+            let listed = Client::with_backend(self.tmux.backend())
+                .list_clients()
+                .format(&format)
+                .execute()
+                .unwrap();
+            whole.clear();
+            listed.iter().all(|line| match line.rsplit_once('\t') {
+                None | Some((_, "")) => false,
+                Some((said, _)) => {
+                    whole.push(said.to_owned());
+                    true
+                }
+            })
+        });
+        whole
+    }
+
     /// The process of each client that shows `session`.
     fn clients_of(&self, session: &str) -> Vec<u32> {
-        let listed = Client::with_backend(self.tmux.backend())
-            .list_clients()
-            .format("#{client_session} #{client_pid}")
-            .execute()
-            .unwrap();
+        let listed = self.clients("#{client_session} #{client_pid}");
         let shown = listed.iter().filter_map(|line| line.split_once(' '));
         shown
             .filter(|(shows, _)| *shows == session)
@@ -194,7 +215,7 @@ impl Drop for Window {
 }
 
 #[track_caller]
-fn until(what: &str, is_so: impl Fn() -> bool) {
+fn until(what: &str, mut is_so: impl FnMut() -> bool) {
     let every = Duration::from_millis(50);
     let looks = (PATIENCE.as_millis() / every.as_millis()) as usize;
     let seen = (|| is_so().then_some(()).ok_or(()))
@@ -318,11 +339,7 @@ struct WithWindow {
 impl WithWindow {
     /// What tmux says of the window, for `format`.
     fn says(&self, format: &str) -> String {
-        let listed = Client::with_backend(self.server.tmux.backend())
-            .list_clients()
-            .format(&format!("#{{client_pid}} {format}"))
-            .execute()
-            .unwrap();
+        let listed = self.server.clients(&format!("#{{client_pid}} {format}"));
         let process = format!("{} ", self.window.0.id());
         let said = listed.iter().find_map(|line| line.strip_prefix(&process));
         said.unwrap().to_owned()
