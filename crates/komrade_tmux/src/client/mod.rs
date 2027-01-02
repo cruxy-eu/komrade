@@ -11,6 +11,10 @@ mod cmd;
 pub use cmd::*;
 mod raw;
 pub use raw::RawBackend;
+mod whole;
+#[cfg(test)]
+pub(crate) use whole::with_end;
+pub use whole::{whole_line, whole_lines};
 
 /// How long tmux may take for a command. It answers within milliseconds.
 pub(crate) const ANSWERS_WITHIN: Duration = Duration::from_secs(10);

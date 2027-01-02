@@ -8,11 +8,12 @@ use komrade_pty::{
 };
 use komrade_session::SeatError;
 
-use crate::client::{Client, Execute, Operations, Sequence};
+use crate::client::{Client, Execute, Operations, Sequence, whole_lines};
 use crate::{CarriedOut, Context, TmuxError, WindowId};
 
 use super::clients::Draws;
 use super::running::running;
+use super::seat::failed;
 use super::{TmuxSession, TmuxStream, clients, exact};
 
 /// Handle to a komrade session running as a tmux session.
@@ -52,14 +53,14 @@ impl<C: Context> TmuxPty<C> {
 
     /// The tmux ids and states of this session's windows, keyed by name.
     fn listed_windows(&self) -> Result<Vec<(WindowId, PtyWindow)>, WindowError> {
-        let output = self
-            .client()
-            .list_windows()
-            .target_session(&self.target)
-            .format("#{window_id}\t#{window_name}\t#{pane_dead}\t#{pane_dead_status}")
-            .execute()
-            .map_err(|_| WindowError::Failed)?;
-        output.lines.iter().map(|line| parse_window(line)).collect()
+        let format = "#{window_id}\t#{window_name}\t#{pane_dead}\t#{pane_dead_status}";
+        let lines = whole_lines("the windows", format, |format| {
+            let tmux = self.client();
+            let windows = tmux.list_windows().target_session(&self.target);
+            Ok(windows.format(format).execute()?.lines)
+        });
+        let lines = lines.map_err(|_| WindowError::Failed)?;
+        lines.iter().map(|line| parse_window(line)).collect()
     }
 
     fn window_id(&self, window: &str) -> Result<WindowId, WindowError> {
@@ -152,7 +153,7 @@ impl<C: Context> TmuxPty<C> {
 
     /// Shows it in the client of the user that was used last.
     pub(super) fn switch_to(&self) -> Result<(), SeatError> {
-        let client = clients::of_the_user(&self.client()).map_err(|_| not_attached())?;
+        let client = clients::of_the_user(&self.client()).map_err(failed)?;
         let Some(client) = client else {
             return Err(SeatError::NobodyThere);
         };
@@ -171,7 +172,7 @@ impl<C: Context> TmuxPty<C> {
 
     /// Shows the session called `to` in every client of the user that shows this one. A stream ends with its session.
     pub(super) fn send_clients_to(&self, to: &PtyName) -> Result<(), SeatError> {
-        let clients = clients::showing(&self.client(), &self.target).map_err(|_| not_attached())?;
+        let clients = clients::showing(&self.client(), &self.target).map_err(failed)?;
         for client in clients
             .iter()
             .filter(|client| client.draws == Draws::Window)
@@ -246,10 +247,12 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         let not_known = |reason: String| RunningError::NotKnown { reason };
         // A pane that is dead stays without a process, and has nothing to lose.
         let format = "#{pane_dead}\t#{pane_tty}\t#{pane_pid}";
-        let listed = self.client().list_panes(&self.target, format).execute();
-        let listed = listed.map_err(|error| not_known(error.to_string()))?;
-        for line in listed.lines() {
-            let (state, pane) = line.split_once('\t').unwrap_or((line, ""));
+        let listed = whole_lines("the panes", format, |format| {
+            let panes = self.client().list_panes(&self.target, format).execute()?;
+            Ok(panes.lines().map(str::to_owned).collect())
+        });
+        for line in listed.map_err(|error| not_known(error.to_string()))? {
+            let (state, pane) = line.split_once('\t').unwrap_or((&line, ""));
             let alive = match state {
                 "0" => parse_pane(pane),
                 "1" => continue,
@@ -384,7 +387,8 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
 mod tests {
     use super::*;
     use crate::MockContext;
-    use crate::client::test_helpers::MockBackend;
+    use crate::client::test_helpers::{CUT, MockBackend};
+    use crate::client::with_end;
 
     fn mock_pty() -> TmuxPty<MockContext> {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout("")));
@@ -449,6 +453,8 @@ mod tests {
             "no\n",
             "0\t/dev/tty\n",
             "2\t\t\n",
+            &format!("1\t{CUT}\n"),
+            &format!("1\t/dev/no-such-tty\t40\n{CUT}\n"),
         ] {
             assert_eq!(running(says), Err(()), "{says:?}");
         }
@@ -493,11 +499,12 @@ mod tests {
         let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
 
         pty.send_clients_to(&PtyName::new("komrade-lobby")).unwrap();
+        let format = with_end(clients::FORMAT);
 
         assert_eq!(
             pty.ctx.backend().all_args(),
             vec![
-                vec!["list-clients", "-F", clients::FORMAT, "-t", "=fix-login:"],
+                vec!["list-clients", "-F", &format, "-t", "=fix-login:"],
                 vec![
                     "switch-client",
                     "-c",
@@ -681,6 +688,34 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_window_that_tmux_had_no_time_to_tell_of_does_not_run_and_did_not_exit() {
+        for cut in ["", "@7\t", "@7\ttesting\t", "@7\ttesting\t1\t"] {
+            let listed = format!("@1\tshell\t0\t\n{cut}{CUT}\n");
+            let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout(&listed)));
+            let windows = TmuxPty::called(PtyName::new("fix-login"), ctx).windows();
+            assert!(windows.is_err(), "{cut:?}: {windows:?}");
+        }
+    }
+
+    #[test]
+    fn why_a_session_is_not_shown_is_what_tmux_said() {
+        let cut = format!("/dev/ttys004\t{CUT}\n");
+        let shown = |responses: Vec<&str>| {
+            let tmux = MockBackend::new().with_responses(responses);
+            let pty = TmuxPty::called(PtyName::new("fix"), Arc::new(MockContext::new(tmux)));
+            pty.switch_to().unwrap_err().to_string()
+        };
+        let clients = "/dev/ttys004\t40\t$1\t10\t0\tattached,UTF-8\n";
+
+        let said = shown(vec![&cut]);
+        assert!(said.contains("the clients"), "{said}");
+        // Nobody else is picked when the one that it is about is not known.
+        let cut = format!("{CUT}\n");
+        let said = shown(vec![clients, &cut]);
+        assert!(said.contains("the client"), "{said}");
     }
 
     #[test]

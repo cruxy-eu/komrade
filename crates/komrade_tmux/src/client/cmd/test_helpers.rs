@@ -162,12 +162,36 @@ impl Backend for MockBackend {
         });
 
         Ok(CmdProcess {
-            stdout: Box::new(std::io::Cursor::new(response.into_bytes())),
+            stdout: Box::new(std::io::Cursor::new(
+                told(&response, &self.last_args()).into_bytes(),
+            )),
             stderr: Box::new(std::io::Cursor::new(Vec::new())),
             child: child.transpose()?,
         })
     }
 }
+
+/// Ends a line of a response where tmux had no time for the rest of it.
+pub const CUT: char = '✂';
+
+/// `response` as tmux says it: the last field of a format that asks for its process is on every line that it did not cut.
+fn told(response: &str, asked: &[String]) -> String {
+    let ends = asked.iter().any(|arg| arg.ends_with("\t#{pid}"));
+    let is_one = asked.first().is_some_and(|name| name == "display-message");
+    let response = match response {
+        "" if ends && is_one => "\n",
+        other => other,
+    };
+    response
+        .split_inclusive('\n')
+        .map(|line| match line.trim_end_matches('\n') {
+            cut if cut.ends_with(CUT) => cut.replace(CUT, "\n"),
+            whole if ends => format!("{whole}\t4242\n"),
+            _ => line.to_owned(),
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub struct ArgCapture {
     pub args: Vec<String>,

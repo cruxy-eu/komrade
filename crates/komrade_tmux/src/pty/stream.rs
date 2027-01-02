@@ -23,7 +23,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use rustix::pty::{grantpt, ptsname, unlockpt};
 use rustix::termios::{OptionalActions, OutputModes, Winsize, tcgetattr, tcsetattr, tcsetwinsize};
 
-use crate::client::{Backend, Client, Execute, FollowSession, Operations};
+use crate::client::{Backend, Client, Execute, FollowSession, Operations, whole_line};
 use crate::{Context, TmuxError};
 
 use super::clients;
@@ -100,11 +100,10 @@ impl<C: Context + 'static> TmuxStream<C> {
         if let Err(error) = clients::strike_gone(&tmux) {
             tracing::debug!(%error, "could not strike the streams that are gone");
         }
-        let session = tmux
-            .display_message("#{session_id}")
-            .target(target)
-            .execute()
-            .map_err(not_opened)?;
+        let session = whole_line("the session", "#{session_id}", |format| {
+            tmux.display_message(format).target(target).execute()
+        })
+        .map_err(not_opened)?;
         if session.is_empty() {
             return Err(not_opened("tmux does not know the session any more"));
         }

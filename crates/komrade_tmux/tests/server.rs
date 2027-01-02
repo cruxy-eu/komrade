@@ -17,9 +17,11 @@ use komrade_session::{
 };
 use komrade_session_conformance::{SeatUnderTest, check_seat};
 use komrade_tmux::client::{
-    Args, Backend, Client, CmdBuilder, Execute, Hangs, Operations, RawBackend,
+    Args, Backend, Client, CmdBuilder, Execute, Hangs, Operations, RawBackend, whole_lines,
 };
-use komrade_tmux::{Context, TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream};
+use komrade_tmux::{
+    Context, TmuxEnvironment, TmuxError, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream,
+};
 use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
 
@@ -144,35 +146,28 @@ impl Server {
             .unwrap()
     }
 
-    /// What tmux says of each client, for `format`.
-    ///
-    /// Since 3.7 tmux takes 100 ms for a line, and leaves out what it does not reach in that time, as on a machine with much
-    /// to do. A client always has flags, so a line without them was cut, and tmux is asked again.
+    /// What tmux says of each client, for `format`. It is asked again when it had no time to tell all.
     fn clients(&self, format: &str) -> Vec<String> {
-        let format = format!("{format}\t#{{client_flags}}");
-        let mut whole = Vec::new();
+        let mut clients = Vec::new();
         until("tmux tells all of each client", || {
-            let listed = Client::with_backend(self.tmux.backend())
-                .list_clients()
-                .format(&format)
-                .execute()
-                .unwrap();
-            whole.clear();
-            listed.iter().all(|line| match line.rsplit_once('\t') {
-                None | Some((_, "")) => false,
-                Some((said, _)) => {
-                    whole.push(said.to_owned());
-                    true
-                }
-            })
+            let listed = whole_lines("the clients", format, |format| {
+                let tmux = Client::with_backend(self.tmux.backend());
+                tmux.list_clients().format(format).execute()
+            });
+            match listed {
+                Ok(listed) => clients = listed,
+                Err(TmuxError::NotRead { .. }) => return false,
+                Err(error) => panic!("{error}"),
+            }
+            true
         });
-        whole
+        clients
     }
 
     /// The process of each client that shows `session`.
     fn clients_of(&self, session: &str) -> Vec<u32> {
-        let listed = self.clients("#{client_session} #{client_pid}");
-        let shown = listed.iter().filter_map(|line| line.split_once(' '));
+        let listed = self.clients("#{client_session}\t#{client_pid}");
+        let shown = listed.iter().filter_map(|line| line.split_once('\t'));
         shown
             .filter(|(shows, _)| *shows == session)
             .map(|(_, process)| process.parse().unwrap())
@@ -339,8 +334,8 @@ struct WithWindow {
 impl WithWindow {
     /// What tmux says of the window, for `format`.
     fn says(&self, format: &str) -> String {
-        let listed = self.server.clients(&format!("#{{client_pid}} {format}"));
-        let process = format!("{} ", self.window.0.id());
+        let listed = self.server.clients(&format!("#{{client_pid}}\t{format}"));
+        let process = format!("{}\t", self.window.0.id());
         let said = listed.iter().find_map(|line| line.strip_prefix(&process));
         said.unwrap().to_owned()
     }
@@ -997,6 +992,22 @@ fn a_line_that_fails_leaves_my_shell() {
             shell.takes_my_keys();
         }
     }
+}
+
+#[test]
+fn a_directory_with_a_line_break_takes_no_other_session_out_of_the_list() {
+    let server = Server::with(&["fix"]);
+    let broken = server.dir.path().join("a\nb");
+    std::fs::create_dir(&broken).unwrap();
+    let broken = broken.to_str().unwrap();
+    server.run(&["new-session", "-d", "-s", "broken", "-c", broken, "cat"]);
+
+    let alive = server.sessions().alive().unwrap();
+
+    assert!(
+        alive.iter().any(|it| it.name.as_str() == "fix"),
+        "{alive:?}"
+    );
 }
 
 #[test]

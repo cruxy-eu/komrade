@@ -87,10 +87,7 @@ impl<B: Backend> Cmd for ListWindows<'_, B> {
         let mut output = ListWindowsOutput { lines: Vec::new() };
 
         for line in reader.lines() {
-            let line = line?;
-            if !line.is_empty() {
-                output.lines.push(line);
-            }
+            output.lines.push(line?);
         }
 
         if let Some(mut child) = process.child {

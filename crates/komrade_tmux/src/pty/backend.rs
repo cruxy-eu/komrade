@@ -290,7 +290,7 @@ mod tests {
 
     use super::*;
     use crate::MockContext;
-    use crate::client::test_helpers::MockBackend;
+    use crate::client::test_helpers::{CUT, MockBackend};
     use komrade_pty::StartedBy;
 
     fn mock_backend(backend: MockBackend) -> TmuxPtyBackend<MockContext> {
@@ -463,6 +463,42 @@ mod tests {
 
         let ended = TmuxPty::called(name, Arc::clone(&backend.ctx)).kill();
         assert!(matches!(*ended.unwrap_err(), KillError::NotKnown { .. }));
+    }
+
+    #[test]
+    fn a_session_that_tmux_had_no_time_to_tell_of_is_not_gone() {
+        let notes = "$1\tnotes\t0\t/work/notes\t\t5\t0\tzsh\t1\t\t";
+        let mut line = String::new();
+        // `@komrade_started` and `@komrade_session` may be empty, so a line that was cut there looks like a whole one.
+        for field in [
+            "$2\t",
+            "fix\t",
+            "0\t",
+            "/a/secret\t",
+            "\t",
+            "5\t",
+            "0\t",
+            "zsh\t",
+            "1\t",
+            "1\t",
+        ] {
+            let listed = format!("{notes}\n{line}{CUT}\n");
+            line.push_str(field);
+            let backend = mock_backend(MockBackend::new().with_stdout(&listed));
+
+            let alive = backend.alive().map_err(|it| it.to_string());
+            let gone = backend.connect(&PtyName::new("fix")).unwrap_err();
+
+            let said = alive.expect_err(&listed);
+            assert!(
+                said.contains("the sessions") && !said.contains("secret"),
+                "{said}"
+            );
+            assert!(
+                matches!(*gone, ConnectError::NotListed { .. }),
+                "{listed}: {gone}"
+            );
+        }
     }
 
     #[test]

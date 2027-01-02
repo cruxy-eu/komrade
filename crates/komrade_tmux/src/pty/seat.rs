@@ -63,7 +63,7 @@ fn pty_name(name: &TerminalName) -> PtyName {
     PtyName::new(name.as_str())
 }
 
-fn failed(error: TmuxError) -> SeatError {
+pub(super) fn failed(error: TmuxError) -> SeatError {
     SeatError::Failed {
         reason: error.to_string(),
     }
@@ -137,7 +137,7 @@ mod tests {
 
     use super::*;
     use crate::MockContext;
-    use crate::client::test_helpers::MockBackend;
+    use crate::client::test_helpers::{CUT, MockBackend};
 
     const PLAIN: TmuxEnvironment = TmuxEnvironment {
         sits: Sits::Outside,
@@ -192,6 +192,15 @@ mod tests {
         for args in asked {
             assert!(args.windows(2).any(|it| it == ["-t", "%3"]), "{args:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_pane_whose_session_tmux_had_no_time_to_name_is_in_no_session_without_a_name() {
+        let cut = format!("{CUT}\n");
+        let tmux = MockBackend::new().with_responses(vec![&cut]);
+        let inside = seat(tmux, in_pane("%3"));
+
+        assert!(inside.terminal().await.is_err());
     }
 
     #[tokio::test]

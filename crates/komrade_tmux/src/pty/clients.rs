@@ -4,13 +4,11 @@
 //! server holds the processes of those clients in an option, which every komrade on the machine reads.
 
 use crate::TmuxError;
-use crate::client::{Backend, Client, Execute, Operations};
+use crate::client::{Backend, Client, Execute, Operations, whole_line, whole_lines};
 
 /// The option of the server that holds the process of each client that draws a stream, each between two spaces.
 pub(super) const STREAMS: &str = "@komrade_streams";
 
-/// The flags are last, and never empty: since 3.7 tmux takes 100 ms for a line, and what it does not reach in that time it
-/// leaves out, without an error. A client that connects has all of them.
 pub(super) const FORMAT: &str = "#{client_name}\t#{client_pid}\t#{session_id}\t#{client_activity}\t#{m:* #{client_pid} *,#{@komrade_streams}}\t#{client_flags}";
 
 /// A client that shows a session.
@@ -38,7 +36,10 @@ pub(super) enum Draws {
 /// Every client that is not suspended. An error when tmux did not tell all of each: one that is missing would be taken for
 /// one that is gone.
 pub(super) fn all<B: Backend>(tmux: &Client<B>) -> Result<Vec<TmuxClient>, TmuxError> {
-    parse(&tmux.list_clients().format(FORMAT).execute()?)
+    let listed = whole_lines("the clients", FORMAT, |format| {
+        tmux.list_clients().format(format).execute()
+    });
+    Ok(parse(&listed?))
 }
 
 /// Those that show the session at `target`.
@@ -46,15 +47,20 @@ pub(super) fn showing<B: Backend>(
     tmux: &Client<B>,
     target: &str,
 ) -> Result<Vec<TmuxClient>, TmuxError> {
-    let listed = tmux.list_clients().format(FORMAT).target_session(target);
-    parse(&listed.execute()?)
+    let listed = whole_lines("the clients", FORMAT, |format| {
+        let clients = tmux.list_clients().format(format);
+        clients.target_session(target).execute()
+    });
+    Ok(parse(&listed?))
 }
 
 /// The name of the client that a command from here is about, among the terminal windows of the user: the one that tmux
 /// takes itself, or else the last used one, first of those that show the same session. `None` when none is open.
 pub(super) fn of_the_user<B: Backend>(tmux: &Client<B>) -> Result<Option<String>, TmuxError> {
     let clients = all(tmux)?;
-    let taken = tmux.display_message("#{client_name}").execute()?;
+    let taken = whole_line("the client", "#{client_name}", |format| {
+        tmux.display_message(format).execute()
+    })?;
     Ok(instead_of(&taken, &clients).map(|client| client.name.clone()))
 }
 
@@ -91,9 +97,9 @@ pub(super) fn strike_gone<B: Backend>(tmux: &Client<B>) -> Result<(), TmuxError>
     Ok(())
 }
 
-/// Reads lines in [`FORMAT`]. The clients that are suspended or locked are left out: they show nothing and take no command.
-/// tmux 3.8 does not list those itself, and tmux 3.6 does.
-fn parse(lines: &[String]) -> Result<Vec<TmuxClient>, TmuxError> {
+/// Reads lines in [`FORMAT`]. Lines that do not parse are left out, and so are the clients that are suspended or locked:
+/// they show nothing and take no command. tmux 3.8 does not list those itself, and tmux 3.6 does.
+fn parse(lines: &[String]) -> Vec<TmuxClient> {
     let read = |line: &String| {
         let mut fields = line.split('\t');
         let client = TmuxClient {
@@ -106,23 +112,16 @@ fn parse(lines: &[String]) -> Result<Vec<TmuxClient>, TmuxError> {
                 _ => Draws::Window,
             },
         };
-        let flags = fields.next().filter(|flags| !flags.is_empty())?;
-        let is_suspended = flags.split(',').any(|flag| flag == "suspended");
-        Some((!is_suspended).then_some(client))
+        let is_suspended = fields.next()?.split(',').any(|flag| flag == "suspended");
+        (!is_suspended).then_some(client)
     };
-    let not_whole = |line: &String| TmuxError::NotRead {
-        reason: format!("it does not tell all of a client: {line:?}"),
-    };
-    lines
-        .iter()
-        .filter_map(|line| read(line).ok_or_else(|| not_whole(line)).transpose())
-        .collect()
+    lines.iter().filter_map(read).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::test_helpers::MockBackend;
+    use crate::client::test_helpers::{CUT, MockBackend};
 
     fn client(name: &str, session: &str, last_used: u64, draws: Draws) -> TmuxClient {
         TmuxClient {
@@ -167,15 +166,15 @@ mod tests {
     fn a_client_that_tmux_had_no_time_to_tell_of_is_not_left_out() {
         let whole = "/dev/ttys004\t40\t$1\t10\t1\tattached,UTF-8\n";
         let cut = [
-            "\n",
-            "/dev/ttys009\t\n",
-            "/dev/ttys009\t41\t\n",
-            "/dev/ttys009\t41\t$1\t\n",
-            "/dev/ttys009\t41\t$1\t10\t\n",
-            "/dev/ttys009\t41\t$1\t10\t0\t\n",
+            "",
+            "/dev/ttys009\t",
+            "/dev/ttys009\t41\t",
+            "/dev/ttys009\t41\t$1\t",
+            "/dev/ttys009\t41\t$1\t10\t",
+            "/dev/ttys009\t41\t$1\t10\t0\t",
         ];
         for cut in cut {
-            let backend = MockBackend::new().with_stdout(&format!("{whole}{cut}"));
+            let backend = MockBackend::new().with_stdout(&format!("{whole}{cut}{CUT}\n"));
             let listed = all(&Client::with_backend(&backend));
             assert!(
                 matches!(listed, Err(TmuxError::NotRead { .. })),
@@ -186,8 +185,8 @@ mod tests {
 
     #[test]
     fn no_stream_is_struck_for_a_line_that_was_cut() {
-        let backend =
-            MockBackend::new().with_responses(vec![" 40  41 \n", "/dev/ttys009\t\n", "", ""]);
+        let cut = format!("/dev/ttys009\t{CUT}\n");
+        let backend = MockBackend::new().with_responses(vec![" 40  41 \n", &cut, "", ""]);
 
         let struck = strike_gone(&Client::with_backend(&backend));
 
@@ -207,7 +206,7 @@ mod tests {
 
         let mut there = client("/dev/pts/2", "$1", 20, Draws::Window);
         there.process = 41;
-        assert_eq!(parse(&lines).unwrap(), [there]);
+        assert_eq!(parse(&lines), [there]);
     }
 
     #[test]
