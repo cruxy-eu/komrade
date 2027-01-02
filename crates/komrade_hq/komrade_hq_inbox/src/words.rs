@@ -700,15 +700,38 @@ pub fn changed_in(changed_in: ChangedIn) -> &'static str {
 }
 
 /// Why nothing is listed, while there is `search` or none.
-pub fn empty(empty: Empty, search: Option<&SearchView>) -> &'static str {
+pub fn empty(empty: Empty, search: Option<&SearchView>) -> String {
     let is_searching = search.is_some_and(|search| !search.query.trim().is_empty());
-    match empty {
+    let said = match empty {
         _ if is_searching => "Nothing has these words.",
+        Empty::NoProject => return format!("{NO_PROJECT}. {}", what_a_project_is()),
+        Empty::LookingForProjects => LOOKING_FOR_PROJECTS,
         Empty::NoRows => "No workspace is known.",
+        Empty::NoneAdopted => return none_adopted(),
         Empty::NothingHere => "No workspace is here.",
         Empty::NoneKept => "Display options leave everything out.",
         Empty::NothingNeedsMe => "Nothing needs you, Komrade.",
-    }
+    };
+    said.to_owned()
+}
+
+pub const NO_PROJECT: &str = "No project yet";
+pub const LOOKING_FOR_PROJECTS: &str = "Still looking for projects.";
+
+/// What stands with [`NO_PROJECT`].
+pub fn what_a_project_is() -> String {
+    format!(
+        "A project is a directory whose worktrees are listed here. {} has the commands that declare one, to copy.",
+        caps_of(&InboxCommand::StartWork)
+    )
+}
+
+fn none_adopted() -> String {
+    format!(
+        "No workspace yet. {} lists the worktrees that are not adopted, for you to choose from, and {} starts a new one.",
+        caps_of(&InboxCommand::OpenNotAdoptedHere),
+        caps_of(&InboxCommand::StartWork)
+    )
 }
 
 /// What stands below that no workspace is known, while the list names `sources`. A forge is never why: it knows of none.
@@ -718,7 +741,6 @@ pub fn why_no_row(sources: &[Source]) -> String {
         return String::new();
     }
     match of_rows.all(is_current) {
-        // The dialog says what a project is, when none is declared.
         true => format!("Press {} to start one.", caps_of(&InboxCommand::StartWork)),
         false => "The sources below say why.".to_owned(),
     }
@@ -801,6 +823,20 @@ mod tests {
                 "a forge knows of no workspace"
             );
         }
+    }
+
+    #[test]
+    fn a_first_start_says_what_comes_next() {
+        assert_eq!(
+            empty(Empty::NoProject, None),
+            "No project yet. A project is a directory whose worktrees are listed here. N has the commands that declare \
+             one, to copy."
+        );
+        assert_eq!(
+            empty(Empty::NoneAdopted, None),
+            "No workspace yet. U lists the worktrees that are not adopted, for you to choose from, and N starts a new \
+             one."
+        );
     }
 
     #[test]

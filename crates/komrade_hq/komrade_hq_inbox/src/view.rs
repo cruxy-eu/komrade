@@ -3,11 +3,12 @@
 use std::collections::BTreeMap;
 
 use komrade_hq_shell::{
-    ChangeRef, OpenWorkspace, RowId, SessionName, ShownWorktree, Timestamp, WorkspaceKind,
+    ChangeRef, OpenWorkspace, RowId, SessionName, ShownWorktree, Timestamp, Within, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
-    Adoption, Attachment, Checks, Group, Inbox, ReadState, Row, Source, SourceStatus,
+    Adoption, Attachment, Checks, Group, Inbox, Looked, ReadState, Row, Source, SourceKind,
+    SourceStatus,
 };
 use komrade_sessions_api::{Agent, AgentCli, Session, TerminalState};
 
@@ -99,11 +100,17 @@ pub struct SearchView {
     pub query: String,
 }
 
-/// Why the list is empty.
+/// Why the list is empty, or what is missing in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Empty {
-    /// The inbox has no row. Its sources say why.
+    /// No project is declared. The list may have the pull requests of repositories all the same.
+    NoProject,
+    /// The daemon has not looked everywhere yet, and names no project so far.
+    LookingForProjects,
+    /// The inbox has no row, and its sources say why when they are not current.
     NoRows,
+    /// No project has a workspace, and there are worktrees to adopt: the list has the line that they are behind.
+    NoneAdopted,
     /// There are rows, and none in the projects that the list is about.
     NothingHere,
     /// There are rows, and the search or Display options keep none.
@@ -360,6 +367,54 @@ pub enum ChecksMark {
     NoChecks,
 }
 
+/// What is known of the projects, whichever of them the list is about.
+enum Projects {
+    Declared,
+    /// The daemon looked, and none is declared.
+    NoneDeclared,
+    /// It has not looked everywhere yet, and names none so far.
+    LookedFor,
+    /// Who states the rows says nothing, or nothing current.
+    NotKnown,
+}
+
+impl Projects {
+    fn of(inbox: &Inbox) -> Self {
+        let mut groups = inbox.groups.iter();
+        if groups.any(|it| arrange::project_of(&it.id).is_some()) {
+            return Self::Declared;
+        }
+        let mut known = Self::NotKnown;
+        for source in &inbox.sources {
+            let looked = match source.kind {
+                SourceKind::Rows { looked } => looked,
+                SourceKind::Forge | SourceKind::Unknown => continue,
+            };
+            known = match (&source.status, looked, known) {
+                (SourceStatus::Waiting | SourceStatus::Old { .. }, _, _) => return Self::NotKnown,
+                (SourceStatus::Current { .. }, Looked::NotEverywhere, _)
+                | (SourceStatus::Current { .. }, _, Self::LookedFor) => Self::LookedFor,
+                (SourceStatus::Current { .. }, Looked::WhereItCould | Looked::Everywhere, _) => {
+                    Self::NoneDeclared
+                }
+            };
+        }
+        known
+    }
+}
+
+/// Whether one of the projects that the list is about has a workspace, whatever the list leaves out.
+fn has_a_workspace(inbox: &Inbox, within: &Within) -> bool {
+    let groups = inbox.groups.iter();
+    let of_projects =
+        groups.filter(|it| arrange::project_of(&it.id).is_some() && arrange::is_within(it, within));
+    let mut rows = of_projects.flat_map(|group| &group.rows);
+    rows.any(|row| match row.adoption {
+        Some(Adoption::NotAdopted) => false,
+        None => !tiles::has_no_workspace(row),
+    })
+}
+
 /// What the window shows of `inbox`, and its selected row as the rest of the app knows it.
 pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let words = inbox.words();
@@ -389,14 +444,28 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         && arranged.need_me == 0
         && items_left_out == 0
         && (arranged.all > 0 || some_are_behind || nothing_is_here);
-    let empty = match rows_in_the_inbox {
-        0 if groups.is_empty() => Some(Empty::NoRows),
-        _ if nothing_needs_me && (groups.is_empty() || words.is_empty()) => {
-            Some(Empty::NothingNeedsMe)
+    let may_adopt = match inbox.filter() {
+        Filter::All => some_are_behind && !has_a_workspace(inbox.inbox(), within),
+        Filter::Inbox => false,
+    };
+    let is_searching = !words.is_empty();
+    let empty = match Projects::of(inbox.inbox()) {
+        Projects::NoneDeclared if !is_searching => Some(Empty::NoProject),
+        Projects::LookedFor if !is_searching && groups.is_empty() => {
+            Some(Empty::LookingForProjects)
         }
-        _ if groups.is_empty() && nothing_is_here => Some(Empty::NothingHere),
-        _ if groups.is_empty() => Some(Empty::NoneKept),
-        _ => None,
+        Projects::NoneDeclared | Projects::LookedFor | Projects::NotKnown | Projects::Declared => {
+            match rows_in_the_inbox {
+                0 if groups.is_empty() => Some(Empty::NoRows),
+                _ if nothing_needs_me && (groups.is_empty() || !is_searching) => {
+                    Some(Empty::NothingNeedsMe)
+                }
+                _ if groups.is_empty() && nothing_is_here => Some(Empty::NothingHere),
+                _ if groups.is_empty() => Some(Empty::NoneKept),
+                _ if may_adopt && !is_searching => Some(Empty::NoneAdopted),
+                _ => None,
+            }
+        }
     };
     let selected = inbox.selected().and_then(|selected| {
         let mut items = listed.iter().flat_map(|(_, items)| items);
@@ -409,6 +478,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     });
     let open = selected.as_ref().map(|it| &it.tile);
     let open = open.filter(|tile| !tiles::has_no_workspace(tile.row));
+    let lists_nothing = groups.is_empty();
     let view = InboxView {
         main: selected.as_ref().map(|it| main(&it.tile, listing.sessions)),
         sessions_at: BTreeMap::new(),
@@ -432,7 +502,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         }),
         groups,
         empty,
-        sources: sources_to_name(inbox.inbox(), empty),
+        sources: sources_to_name(inbox.inbox(), empty.filter(|_| lists_nothing)),
         sessions_in_no_row: inbox.sessions_in_no_row(),
     };
     let selected = selected.map(|Selected { row, tile, .. }| SelectedRow {
@@ -640,7 +710,10 @@ fn forge_spoke(inbox: &Inbox, change: &ChangeRef) -> bool {
 /// The sources of `inbox` that the list names.
 fn sources_to_name(inbox: &Inbox, empty: Option<Empty>) -> Vec<Source> {
     let is_named = |source: &&Source| {
-        empty == Some(Empty::NoRows) || !matches!(source.status, SourceStatus::Current { .. })
+        matches!(
+            empty,
+            Some(Empty::NoProject | Empty::LookingForProjects | Empty::NoRows)
+        ) || !matches!(source.status, SourceStatus::Current { .. })
     };
     inbox.sources.iter().filter(is_named).cloned().collect()
 }

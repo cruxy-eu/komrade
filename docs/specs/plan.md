@@ -701,6 +701,7 @@ It delivers:
 - HQ, the picker and the CLI know the projects of the fleet alone, and nothing is adopted by itself.
   A worktree outside every project is in none of them.
 - A new shell in a directory is named after its path alone.
+- HQ says [what comes next](domains/hq.md#the-inbox-list) on a first start: how a project is declared, and then that `U` lists the worktrees that are not adopted.
 
 Several worktrees are not [adopted](domains/workspaces.md#made-by-komrade-or-adopted) in one go yet.
 The old agent factory is something else, and leaves in [step D6](#d6-the-old-factory-leaves).
@@ -865,6 +866,7 @@ Delivers:
 3. The Briefing, as a second view of the same crate, without code.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
    What an agent wrote is [drawn as Markdown](domains/hq.md#the-briefing), with its sketches of code.
+   Each answer can have one, also from the preview of a dialog, and the skill `ask-user` tells agents to give them.
 4. To change an answer that left, with "Change": built.
 5. The command that a session wants to run, on its row and in the Briefing: built.
    `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
