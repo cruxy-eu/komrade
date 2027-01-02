@@ -18,6 +18,7 @@ use crate::answers::{
     LookedUp, MyAnswer, MyAnswers, Stands, Was, is_the_same, is_under_way,
 };
 use crate::clock::is_over;
+use crate::code::{CodeIs, CodeSaid, ReadCode};
 use crate::log::{Log, LogSaid};
 use crate::motion::{COMES_IN, Motion, Moving, Side};
 use crate::open::{OpenRows, Toward};
@@ -59,6 +60,11 @@ pub enum QuestionsInput {
     LookedUp {
         question: QuestionId,
         said: LookedUp,
+    },
+    /// What came of a [`QuestionsEvent::CodeAsked`].
+    CodeRead {
+        question: QuestionId,
+        said: CodeSaid,
     },
     /// The stream of the sessions brought a message. They say where the one is that asks.
     Sessions(SessionsMessage),
@@ -225,6 +231,10 @@ pub enum QuestionsEvent {
     },
     /// Read this of the decision log.
     LogAsked(ReadLog),
+    /// Read the code of this question. What comes of it is taken in as [`QuestionsInput::CodeRead`], always.
+    CodeAsked {
+        question: QuestionId,
+    },
     /// Ask the daemon whether this question is over. What comes of it is taken in as [`QuestionsInput::LookedUp`], always.
     LooksUp {
         question: QuestionId,
@@ -259,6 +269,8 @@ pub struct QuestionsView {
     /// The rows of the list, from top to bottom.
     pub rows: Vec<RowView>,
     pub selected: Option<ItemId>,
+    /// Whether the code of that question is there.
+    pub code_is: CodeIs,
     /// How many came while I was at none, because none was open.
     pub came: usize,
     /// How many are for later, and how many of those have no row.
@@ -320,6 +332,7 @@ impl Default for QuestionsView {
             look: Look::Table,
             rows: Vec::new(),
             selected: None,
+            code_is: CodeIs::default(),
             came: 0,
             later: 0,
             for_later: 0,
@@ -585,6 +598,7 @@ pub struct QuestionsState {
     followed: Option<api::OpenQuestions>,
     open: OpenRows,
     log: Log,
+    code: ReadCode,
     sessions: Option<SessionList>,
     shown: Shown,
     briefing_begins: Begins,
@@ -665,6 +679,7 @@ impl QuestionsState {
         let (was_at, was_place) = (self.open.selected().cloned(), self.open.place());
         let (was_shown, was_field) = (self.shown, self.field);
         let (was_filter, was_look) = (self.filter, self.look);
+        let was_selected = self.view.selected.clone();
         let had_a_line_over_it = self.view.may_be_old().is_some();
         let has_ended = matches!(&input, QuestionsInput::Said(message) if ends_something(message));
         // Only what the daemon says changes a question under me.
@@ -703,6 +718,7 @@ impl QuestionsState {
             QuestionsInput::LookedUp { question, said } => {
                 events.extend(self.tells(AnswersInput::LookedUp { question, said }, now));
             }
+            QuestionsInput::CodeRead { question, said } => self.code.said(question, said),
             QuestionsInput::Sessions(message) => self.take_sessions(message),
             QuestionsInput::SessionsNotServed => self.sessions = None,
             QuestionsInput::Shown(shown) => {
@@ -749,6 +765,7 @@ impl QuestionsState {
         }
         self.cut_off = self.cut_off_at(now);
         self.renew(list);
+        events.extend(self.reads_the_code(was_selected.as_ref()));
         match (was_shown, self.shown) {
             (Shown::Briefing, Shown::Briefing) if self.open.selected() != was_at.as_ref() => {
                 let from = match self.open.place() > was_place {
@@ -891,6 +908,7 @@ impl QuestionsState {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.followed = Some(snapshot.state);
                 self.log.was_not_told();
+                self.code.tries_again();
             }
             StreamMessage::Change(change) => {
                 if let Some(followed) = &mut self.followed {
@@ -1484,7 +1502,7 @@ impl QuestionsState {
         let not_known = self.not_known();
         let waits = self.how_many_wait();
         let Listed {
-            rows,
+            mut rows,
             selected,
             came,
             for_later,
@@ -1502,12 +1520,17 @@ impl QuestionsState {
             true => Look::WithTheQuestion,
             false => self.look,
         };
+        let here = rows
+            .iter_mut()
+            .find(|it| selected.as_ref() == Some(&it.question.id));
+        let code_is = here.map_or(CodeIs::Here, |it| self.code.completes(&mut it.question));
         let addresses: Vec<_> = rows.iter().filter_map(address_of).collect();
         self.view = QuestionsView {
             waits,
             filter: self.filter,
             look,
             selected,
+            code_is,
             came,
             later: self.open.later(),
             for_later,
@@ -1535,6 +1558,21 @@ impl QuestionsState {
             leaves: self.leaves_unseen(&rows),
             rows,
         };
+    }
+
+    /// Asks for the code of the question that I am at, when it is told without.
+    fn reads_the_code(&mut self, was_selected: Option<&ItemId>) -> Option<QuestionsEvent> {
+        if self.view.selected.as_ref() != was_selected {
+            self.code.tries_again();
+        }
+        match self.view.code_is {
+            CodeIs::OnTheWay => {}
+            CodeIs::Here | CodeIs::NotRead { .. } => return None,
+        }
+        let row = self.selected().filter(|_| self.shows_the_question())?;
+        let question = row.question.clone();
+        let question = self.code.is_at(&question)?;
+        Some(QuestionsEvent::CodeAsked { question })
     }
 
     fn lists_what_is_open(&self) -> Listed {

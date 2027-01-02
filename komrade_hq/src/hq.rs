@@ -376,6 +376,8 @@ pub enum Effect {
     LetGoOfTheJournal,
     /// Read this of the decision log. What comes of it comes back as [`QuestionsInput::LogRead`], always.
     ReadLog(ReadLog),
+    /// Read the code of this question of an agent. What comes of it comes back as [`QuestionsInput::CodeRead`], always.
+    ReadCode(komrade_kernel::QuestionId),
     /// Ask whether this question of an agent is over. What comes of it comes back as [`QuestionsInput::LookedUp`], always.
     LookUp(komrade_kernel::QuestionId),
     /// Send this answer to a question of an agent. What comes of it comes back as [`QuestionsInput::Came`], always. The same
@@ -831,6 +833,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Questions(QuestionsEvent::LogAsked(read)) => {
             vec![Routed::Task(Effect::ReadLog(read))]
+        }
+        Event::Questions(QuestionsEvent::CodeAsked { question }) => {
+            vec![Routed::Task(Effect::ReadCode(question))]
         }
         Event::Questions(QuestionsEvent::LooksUp { question }) => {
             vec![Routed::Task(Effect::LookUp(question))]
@@ -2702,6 +2707,13 @@ pub mod fixtures {
                     let said = self.questions.reads(&read, now);
                     let read = QuestionsInput::LogRead { read, said };
                     Some(Input::Questions(read))
+                }
+                Effect::ReadCode(question) => {
+                    let said = komrade_hq_questions::fixtures::code_of(&question);
+                    Some(Input::Questions(QuestionsInput::CodeRead {
+                        question,
+                        said,
+                    }))
                 }
                 // The daemon that is made up is always heard, so nothing ended while it was not.
                 Effect::LookUp(question) => {
