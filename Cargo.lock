@@ -5959,21 +5959,21 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kibernetika_apimachinery"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
 ]
 
 [[package]]
 name = "kibernetika_controller_runtime"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "komrade"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "chrono",
@@ -6044,7 +6044,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-agent"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "futures",
@@ -6057,7 +6057,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-api-server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "komrade-api-spec",
@@ -6070,7 +6070,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-api-spec"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6079,14 +6079,14 @@ dependencies = [
 
 [[package]]
 name = "komrade-counter"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "thiserror 2.0.17",
 ]
 
 [[package]]
 name = "komrade-factory"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -6100,7 +6100,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-issue"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "kibernetika_apimachinery",
@@ -6112,7 +6112,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-net"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "iroh",
@@ -6132,7 +6132,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-orchestrator"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -6149,7 +6149,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-protocol"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "postcard",
  "serde",
@@ -6158,7 +6158,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-store-sqlite"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "kibernetika_apimachinery",
@@ -6175,11 +6175,11 @@ dependencies = [
 
 [[package]]
 name = "komrade-workflow"
-version = "0.1.0"
+version = "0.4.0"
 
 [[package]]
 name = "komrade_agent_status"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_agents",
@@ -6187,7 +6187,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_agents"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6197,7 +6197,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_archive"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_fleet",
  "komrade_journal",
@@ -6210,7 +6210,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_archive_sqlite"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -6245,7 +6245,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_checks"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "serde",
@@ -6258,7 +6258,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_control_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_kernel",
  "serde",
@@ -6269,7 +6269,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_control_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "futures",
@@ -6285,7 +6285,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_control_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "exn",
@@ -6304,7 +6304,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_daemon"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "backon",
@@ -6379,14 +6379,14 @@ dependencies = [
 
 [[package]]
 name = "komrade_ddd"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_ddd_macros",
 ]
 
 [[package]]
 name = "komrade_ddd_macros"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6395,7 +6395,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_dev"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "clap",
@@ -6436,7 +6436,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_dirs"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "dirs 6.0.0",
  "thiserror 2.0.17",
@@ -6444,7 +6444,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_events"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "thiserror 2.0.17",
@@ -6453,7 +6453,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_fleet"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_ddd",
  "komrade_kernel",
@@ -6462,7 +6462,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_fleet_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_api",
  "komrade_kernel",
@@ -6473,7 +6473,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_fleet_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_api",
  "komrade_control_client",
@@ -6482,7 +6482,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_fleet_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_fleet",
  "komrade_kernel",
@@ -6491,7 +6491,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_fleet_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_api",
  "komrade_control_client",
@@ -6508,7 +6508,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_git"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "gix",
@@ -6522,7 +6522,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_github"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "chrono",
@@ -6537,7 +6537,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "chrono",
@@ -6595,7 +6595,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_change"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "gpui-component",
@@ -6613,7 +6613,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_code"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "gpui-component",
  "gpui-pre",
@@ -6622,7 +6622,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_inbox"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "gpui-component",
@@ -6638,7 +6638,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_journal"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "gpui-component",
@@ -6652,7 +6652,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_mail"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "gpui-component",
@@ -6667,7 +6667,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_questions"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "gpui-component",
@@ -6682,7 +6682,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_shell"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_agents",
@@ -6694,7 +6694,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_start"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "gpui-component",
  "gpui-pre",
@@ -6711,7 +6711,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_terminal"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "gpui-pre",
@@ -6723,7 +6723,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_theme"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "gpui-component",
  "gpui-pre",
@@ -6731,7 +6731,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_journal"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_ddd",
@@ -6741,7 +6741,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_journal_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -6754,7 +6754,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_journal_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -6765,7 +6765,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_journal_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_journal",
@@ -6775,7 +6775,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_journal_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "chrono",
@@ -6794,7 +6794,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_kernel"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6803,7 +6803,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_logging"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "tracing",
@@ -6812,7 +6812,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_machine"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "chrono",
@@ -6841,7 +6841,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_menubar"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "clap",
@@ -6866,7 +6866,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_orchestration"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_ddd",
  "komrade_kernel",
@@ -6876,7 +6876,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_picker"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -6891,7 +6891,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_pty"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "rustix 1.1.6",
@@ -6902,7 +6902,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_questions"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -6912,7 +6912,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_questions_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -6925,7 +6925,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_questions_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_client",
  "komrade_kernel",
@@ -6934,7 +6934,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_questions_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -6944,7 +6944,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_questions_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -6962,7 +6962,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -6976,7 +6976,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -6989,7 +6989,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "komrade_control_api",
@@ -7002,7 +7002,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -7012,7 +7012,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_diff"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "thiserror 2.0.17",
@@ -7020,7 +7020,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_forgejo"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "chrono",
@@ -7036,7 +7036,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_git"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -7051,7 +7051,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_github"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -7065,7 +7065,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_inbox"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -7074,7 +7074,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_memory"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -7087,7 +7087,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "chrono",
@@ -7109,7 +7109,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_session"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -7122,7 +7122,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_session_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_session",
@@ -7131,7 +7131,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_session_files"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -7147,7 +7147,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_sessions_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -7160,7 +7160,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_sessions_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "komrade_control_api",
@@ -7170,7 +7170,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_sessions_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "exn",
@@ -7188,7 +7188,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_start_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_api",
  "komrade_kernel",
@@ -7201,11 +7201,11 @@ dependencies = [
 
 [[package]]
 name = "komrade_text"
-version = "0.1.0"
+version = "0.4.0"
 
 [[package]]
 name = "komrade_tmux"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "exn",
@@ -7221,7 +7221,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_walkie_talkie"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_ddd",
@@ -7235,7 +7235,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_walkie_talkie_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -7248,7 +7248,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_walkie_talkie_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_api",
  "komrade_control_client",
@@ -7257,7 +7257,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_walkie_talkie_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -7267,14 +7267,14 @@ dependencies = [
 
 [[package]]
 name = "komrade_walkie_talkie_listening"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_walkie_talkie_api",
 ]
 
 [[package]]
 name = "komrade_walkie_talkie_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -7292,7 +7292,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "kibernetika_apimachinery",
@@ -7305,7 +7305,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -7317,7 +7317,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "komrade_control_api",
@@ -7327,7 +7327,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -7337,7 +7337,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces_git"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "komrade_git",
@@ -7351,7 +7351,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "kibernetika_controller_runtime",
