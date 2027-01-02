@@ -16,7 +16,7 @@ use crate::new_tab;
 use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
 use crate::panes::{PaneId, Room, Way};
 use crate::tabs::{
-    AllTabs, DragCommand, EndsWithIt, Failure, KeysGo, Loading, NewSession, OpenWorkspace,
+    AllTabs, Answer, DragCommand, EndsWithIt, Failure, KeysGo, Loading, NewSession, OpenWorkspace,
     SessionName, SessionStart, StartAnswer, StartedBy, Tab, TabCommand, TabsEvent, TabsView,
 };
 use crate::toasts::{Asks, ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
@@ -640,7 +640,7 @@ pub const NEXT_KEY_WITHIN: chrono::TimeDelta = chrono::TimeDelta::milliseconds(1
 /// How long after the last key of a line that I type in a session the next one still belongs to it.
 pub const TYPES_ON_WITHIN: chrono::TimeDelta = chrono::TimeDelta::seconds(1);
 
-/// How long a key does nothing after a dialog closed by itself: I may have pressed it for that.
+/// How long a key does nothing after a dialog closed or a question came by itself.
 const KEYS_REST_FOR: chrono::TimeDelta = chrono::TimeDelta::milliseconds(500);
 
 /// How long a refresh shows as asking when the sources say nothing.
@@ -828,6 +828,21 @@ enum Asking {
     Answered,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShellConfig {
+    /// For how long after I close a tab "nothing runs there" is believed, and the session ends without a question.
+    /// Something may have started since in an answer that comes later.
+    pub nothing_runs_holds_for: chrono::TimeDelta,
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self {
+            nothing_runs_holds_for: chrono::TimeDelta::seconds(1),
+        }
+    }
+}
+
 /// The state of one window that no feature owns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shell {
@@ -843,12 +858,12 @@ pub struct Shell {
     beneath: Focus,
     list: Panel,
     tabs: AllTabs,
+    config: ShellConfig,
     /// The key I pressed last, while it waits for the one after it.
     first_key: Option<FirstKey>,
     /// When the last key came of the line that I type in a session, while I did nothing else since.
     line_typed_at: Option<Timestamp>,
-    /// Until when a key does nothing, after a dialog closed by itself.
-    keys_rest_until: Option<Timestamp>,
+    keys_rest: Option<KeysRest>,
     inbox: Followed,
     sessions: Followed,
     fleet: Followed,
@@ -866,6 +881,21 @@ pub struct Shell {
     told: Option<(String, Timestamp)>,
     /// Since when the main area waits for the layout of the open workspace.
     loading: Option<(Timestamp, Loading)>,
+}
+
+/// A key does nothing until then: I may have pressed it for what was there before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KeysRest {
+    until: Timestamp,
+    after: CameByItself,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CameByItself {
+    /// A dialog closed.
+    Close,
+    /// A question came whose answer ends a session, so each key in the rest makes it longer.
+    Question,
 }
 
 /// The first of two keys that are pressed one after the other.
@@ -899,9 +929,10 @@ impl Shell {
             beneath: Focus::Commands,
             list: Panel::Shown,
             tabs: AllTabs::default(),
+            config: ShellConfig::default(),
             first_key: None,
             line_typed_at: None,
-            keys_rest_until: None,
+            keys_rest: None,
             inbox: OPENING,
             sessions: OPENING,
             fleet: OPENING,
@@ -915,6 +946,14 @@ impl Shell {
             toasts: Toasts::default(),
             told: None,
             loading: None,
+        }
+    }
+
+    /// The same, with `config`.
+    pub fn with_config(config: ShellConfig) -> Self {
+        Self {
+            config,
+            ..Self::new()
         }
     }
 
@@ -1026,7 +1065,7 @@ impl Shell {
                     self.told = Some((says, now + TOLD_FOR));
                     return Vec::new();
                 }
-                let done = self.tabs.run(command);
+                let done = self.tabs.run(command, now);
                 self.tell(done)
             }
             ShellInput::Command(ShellCommand::Drag(command)) => {
@@ -1109,6 +1148,7 @@ impl Shell {
             }
             ShellInput::Typed(typed_in) => {
                 self.tabs.stay_here();
+                self.tabs.drop_what_closes();
                 self.line_typed_at = match typed_in {
                     TypedIn::TheSession => Some(now),
                     TypedIn::AField => None,
@@ -1123,13 +1163,21 @@ impl Shell {
                 let done = self.tabs.comes(session);
                 self.tell(done)
             }
-            ShellInput::Closes { session, ends } => match ends {
-                EndsWithIt::Nothing => {
-                    let done = self.tabs.nothing_ends_with(session);
-                    self.tell(done)
+            ShellInput::Closes { session, ends } => {
+                let holds_for = self.config.nothing_runs_holds_for;
+                let answer = self.tabs.take_closing(&session.id, now, holds_for);
+                match (ends, answer) {
+                    (_, None) => Vec::new(),
+                    (EndsWithIt::Nothing, Some(Answer::Holds)) => {
+                        let done = self.tabs.end_wherever_it_is(session);
+                        self.tell(done)
+                    }
+                    (EndsWithIt::Nothing, Some(Answer::MayBeOld))
+                    | (EndsWithIt::AProgram | EndsWithIt::NotKnown, Some(_)) => {
+                        self.asks_as_it_closes(session, now)
+                    }
                 }
-                EndsWithIt::AProgram | EndsWithIt::NotKnown => self.asks_as_it_closes(session, now),
-            },
+            }
             ShellInput::EndAnswered { session, answer } => {
                 let Err(failure) = answer else {
                     return Vec::new();
@@ -1159,7 +1207,7 @@ impl Shell {
                 let effects = match self.tabs.pane() == Some(pane) {
                     true => Vec::new(),
                     false => {
-                        let done = self.tabs.run(TabCommand::EnterPane(pane));
+                        let done = self.tabs.run(TabCommand::EnterPane(pane), now);
                         self.tell(done)
                     }
                 };
@@ -1169,7 +1217,7 @@ impl Shell {
             }
             ShellInput::Command(ShellCommand::OpenSessionMenu { session, at }) => {
                 let tab = Tab::Session(session.clone());
-                let done = self.tabs.run(TabCommand::GoTo(tab));
+                let done = self.tabs.run(TabCommand::GoTo(tab), now);
                 let effects = self.tell(done);
                 // The one that I pressed may have left just before.
                 let front = self.session_in_front().filter(|it| it.id == session);
@@ -1188,7 +1236,7 @@ impl Shell {
                 }
                 Vec::new()
             }
-            ShellInput::Command(ShellCommand::Menu(command)) => self.in_the_menu(command),
+            ShellInput::Command(ShellCommand::Menu(command)) => self.in_the_menu(command, now),
             // It drops from a button of the tabs.
             ShellInput::Command(ShellCommand::Open(page))
                 if page == Page::NEW_TAB && !self.shows_tabs() =>
@@ -1224,7 +1272,10 @@ impl Shell {
             ShellInput::DialogClosedByItself => {
                 if self.over == Over::Dialog {
                     self.close();
-                    self.keys_rest_until = Some(now + KEYS_REST_FOR);
+                    self.keys_rest = Some(KeysRest {
+                        until: now + KEYS_REST_FOR,
+                        after: CameByItself::Close,
+                    });
                 }
                 Vec::new()
             }
@@ -1625,23 +1676,25 @@ impl Shell {
 
     /// Asks whether `session` ends, whose tab I closed, unless I went on to something else since.
     fn asks_as_it_closes(&mut self, session: SessionName, now: Timestamp) -> Vec<ShellEffect> {
-        let is_closing = self.tabs.is_closing(&session.id);
         let is_here = self.tabs.named(&session.id).is_some();
-        if !is_closing || !is_here || !self.shows_tabs() || self.over != Over::Nothing {
+        if !is_here || !self.shows_tabs() || self.over != Over::Nothing {
             return Vec::new();
         }
         let tab = Tab::Session(session.id.clone());
         let effects = match self.tabs.front() == Some(&tab) {
             true => Vec::new(),
             false => {
-                let done = self.tabs.run(TabCommand::GoTo(tab));
+                let done = self.tabs.run(TabCommand::GoTo(tab), now);
                 self.tell(done)
             }
         };
         let menu = SessionMenu::asking(session, MenuAt::Button);
         self.open(Over::SessionMenu(menu));
         // The question comes by itself, and enter may have been for the session.
-        self.keys_rest_until = Some(now + KEYS_REST_FOR);
+        self.keys_rest = Some(KeysRest {
+            until: now + KEYS_REST_FOR,
+            after: CameByItself::Question,
+        });
         effects
     }
 
@@ -1665,7 +1718,7 @@ impl Shell {
     }
 
     /// Does `command` in the menu of the session in front.
-    fn in_the_menu(&mut self, command: MenuCommand) -> Vec<ShellEffect> {
+    fn in_the_menu(&mut self, command: MenuCommand, now: Timestamp) -> Vec<ShellEffect> {
         let Over::SessionMenu(menu) = &mut self.over else {
             return Vec::new();
         };
@@ -1680,9 +1733,9 @@ impl Shell {
         let session = menu.session().clone();
         self.close();
         let done = match line {
-            MenuLine::OpenInMyTerminal => self.tabs.run(TabCommand::OpenInMyTerminal),
-            MenuLine::MoveTheTab(way) => self.tabs.run(TabCommand::Move(way)),
-            MenuLine::CloseTheTab => self.tabs.run(TabCommand::CloseFront),
+            MenuLine::OpenInMyTerminal => self.tabs.run(TabCommand::OpenInMyTerminal, now),
+            MenuLine::MoveTheTab(way) => self.tabs.run(TabCommand::Move(way), now),
+            MenuLine::CloseTheTab => self.tabs.run(TabCommand::CloseFront, now),
             MenuLine::End => self.tabs.end(&session),
             MenuLine::AskToEnd | MenuLine::KeepRunning => return Vec::new(),
         };
@@ -1807,9 +1860,17 @@ impl Shell {
         types_on
     }
 
-    /// Whether a key that I press at `now` does nothing, wherever the keys are.
-    pub fn keys_rest(&self, now: Timestamp) -> bool {
-        self.keys_rest_until.is_some_and(|until| now < until)
+    /// Whether a key that I press or hold at `now` does nothing, wherever the keys are.
+    pub fn keys_rest(&mut self, now: Timestamp) -> bool {
+        let Some(rest) = self.keys_rest.as_mut().filter(|it| now < it.until) else {
+            return false;
+        };
+        match rest.after {
+            CameByItself::Close => {}
+            // The next key belongs to this one, as in a line that I type on.
+            CameByItself::Question => rest.until = now + TYPES_ON_WITHIN,
+        }
+        true
     }
 
     /// The key that waits for the one I press at `now`. It waits no longer.

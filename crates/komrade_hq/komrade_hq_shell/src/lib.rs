@@ -102,8 +102,8 @@ pub use shell::{
     Area, Attention, COMMANDS, Connection, LOADS_QUIETLY_FOR, NEXT_KEY_WITHIN, Over,
     PANES_BY_ARROW, Panel, REFRESH_SHOWN_FOR, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER,
     Refreshing, Refusal, SESSIONS_HOLD_FOR, Screen, SelectedBy, SentBy, Shell, ShellCommand,
-    ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, TYPES_ON_WITHIN, Timestamp, TypedIn,
-    UnreadCounts, Within,
+    ShellConfig, ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, TYPES_ON_WITHIN,
+    Timestamp, TypedIn, UnreadCounts, Within,
 };
 pub use tabs::{
     DragCommand, DraggedTab, EndsWithIt, Failure, Loading, NewSession, OpenWorkspace, PaneView,

@@ -1404,6 +1404,7 @@ It refuses with `unknown-terminal` and `not-read`.
 `what-runs` takes the `id` of a session, and answers whether anything would be lost if it ended now: `running` is `nothing` or `a-program`.
 Nothing runs while each pane of its tmux session has a shell that waits, and when it has no tmux session.
 A program is one in front, one that is stopped, one in the background, and one that took the place of the shell.
+Each other process in the terminal counts, also when whoever started it is gone; what a shell has beside it for its own prompt does not, which is a list of names.
 It refuses with `unknown-session`, and with `not-known` and a `reason`.
 It is an operation of its own, and no field of `end-session`: a daemon that does not know it refuses it, and ends nothing.
 

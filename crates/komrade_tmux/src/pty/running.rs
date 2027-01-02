@@ -40,6 +40,7 @@ enum Process {
     Prompt,
     /// A shell that was told what to run.
     Told,
+    Helper,
     Program,
 }
 
@@ -53,6 +54,10 @@ impl Process {
         // A login shell has a `-` in front, and any may have its whole path.
         let program = words.next().unwrap_or_default().trim_start_matches('-');
         let program = program.rsplit('/').next().unwrap_or(program);
+        // Its name goes on with the system that it is for, as `gitstatusd-linux-x86_64`.
+        if HELPERS.iter().any(|helper| program.starts_with(helper)) {
+            return Self::Helper;
+        }
         if !SHELLS.contains(&program) {
             return Self::Program;
         }
@@ -68,9 +73,13 @@ impl Process {
     }
 }
 
+/// What a shell has beside it for its own prompt. Nothing is lost with one of them.
+const HELPERS: [&str; 1] = ["gitstatusd"];
+
 /// What runs among `processes`: lines of a process, its parent and its command line. None when `first` is not among them.
 ///
-/// A job that is stopped or in the background counts: it ends with the session too, and nothing shows it.
+/// Each one that is not known to be nothing counts, whoever its parent is: a job in the background stays in the terminal
+/// when the shell that started it is gone, ends with the session too, and nothing shows it.
 fn next_to(processes: &str, first: u32) -> Option<Running> {
     let read = |line: &str| -> Option<(u32, u32, Process)> {
         let (pid, rest) = line.trim().split_once(char::is_whitespace)?;
@@ -78,24 +87,29 @@ fn next_to(processes: &str, first: u32) -> Option<Running> {
         let process = Process::of(command_line);
         Some((pid.parse().ok()?, parent.parse().ok()?, process))
     };
-    let processes: Vec<(u32, u32, Process)> = processes.lines().filter_map(read).collect();
-    let children = |of: u32| -> Vec<(u32, Process)> {
-        let children = processes.iter().filter(|(_, parent, _)| *parent == of);
-        children.map(|(pid, _, process)| (*pid, *process)).collect()
-    };
+    let lines = processes.lines().filter(|it| !it.trim().is_empty());
+    let processes: Vec<(u32, u32, Process)> = lines.map(read).collect::<Option<_>>()?;
     let (_, _, process) = processes.iter().find(|(pid, ..)| *pid == first)?;
-    let waiting = match process {
-        Process::Prompt => Some(first),
-        // tmux has one shell run its `default-command`, and fish stays there until the shell that it started ends.
-        Process::Told => match children(first)[..] {
-            [(pid, Process::Prompt)] => Some(pid),
-            _ => None,
-        },
-        Process::Program => None,
+    let others = |than: u32| {
+        processes
+            .iter()
+            .filter(move |(pid, _, process)| match process {
+                Process::Helper => false,
+                Process::Prompt | Process::Told | Process::Program => *pid != than,
+            })
     };
-    Some(match waiting {
-        Some(shell) if children(shell).is_empty() => Running::Nothing,
-        Some(_) | None => Running::AProgram,
+    let waits = match process {
+        Process::Prompt => others(first).next().is_none(),
+        // tmux has one shell run its `default-command`, and fish stays there until the shell that it started ends.
+        Process::Told => {
+            let others: Vec<_> = others(first).collect();
+            matches!(others[..], [(_, parent, Process::Prompt)] if *parent == first)
+        }
+        Process::Helper | Process::Program => false,
+    };
+    Some(match waits {
+        true => Running::Nothing,
+        false => Running::AProgram,
     })
 }
 
@@ -111,6 +125,12 @@ mod tests {
             ("40 1 /bin/zsh -l\n41 1 gitstatusd\n", Running::Nothing),
             ("40 1 bash\n41 40 vim notes\n", Running::AProgram),
             ("40 1 bash\n41 40 bash\n", Running::AProgram),
+            (
+                "40 1 zsh\n41 40 gitstatusd-linux-x86_64 -G v1\n",
+                Running::Nothing,
+            ),
+            ("40 1 zsh\n41 1 npm run dev\n", Running::AProgram),
+            ("40 1 zsh\n41 1 bash\n", Running::AProgram),
             ("40 1 bash deploy.sh\n", Running::AProgram),
             ("40 1 vim\n", Running::AProgram),
         ] {
@@ -128,6 +148,10 @@ mod tests {
             ),
             (
                 "40 1 fish -c /bin/fish\n41 40 /bin/fish\n42 41 vim\n",
+                Running::AProgram,
+            ),
+            (
+                "40 1 fish -c /bin/fish\n41 40 /bin/fish\n42 1 make\n",
                 Running::AProgram,
             ),
             (

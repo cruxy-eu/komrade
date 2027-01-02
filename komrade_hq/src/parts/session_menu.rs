@@ -51,7 +51,10 @@ pub(crate) fn session_menu(
     };
     let menu = div()
         .w(px(WIDTH))
-        .children(view.asks.as_ref().map(|asks| heading(asks, theme)))
+        .children(view.asks.as_ref().map(|asks| {
+            // It is what I have to read here, so it is no quiet heading.
+            heading(asks, theme).text_color(theme.text)
+        }))
         .children(lines);
     dropped(menu, from, window, theme, Rc::new(does(MenuCommand::Close)))
 }

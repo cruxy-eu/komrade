@@ -998,3 +998,22 @@ fn a_line_runs_in_the_session_until_it_ends_and_my_shell_that_follows_is_nothing
         });
     }
 }
+
+#[test]
+fn what_a_line_leaves_in_the_background_runs_in_the_session() {
+    for shell in my_shells() {
+        shell.runs_first("sleep 30 &");
+        // The shell of the line is gone by then, and the job has another parent.
+        shell.takes_my_keys();
+        let session = shell.server.session("shell");
+        for _ in 0..5 {
+            assert_eq!(
+                session.running().unwrap(),
+                Running::AProgram,
+                "{}",
+                shell.program
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}

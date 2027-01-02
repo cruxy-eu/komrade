@@ -378,7 +378,8 @@ The main area is the open workspace, as tabs.
   With only a prompt in it there is no question.
   When an agent or another command runs in it, [the question](#ending-a-session) comes first: `⏎` ends it, and `esc` leaves it all as it was.
   *Assumed*: a command that is stopped or in the background counts too, and the question also comes when the daemon does not say what runs.
-  *Assumed*: the question does not come once I went on to something else, and the tab stays then.
+  It comes too when that answer took longer than a second, because something may have started since.
+  Once I typed anything since, or went to another tab or workspace, nothing ends and no question comes: the tab stays.
 - **A session that komrade did not start is never ended so.**
   Its tab closes, tmux goes on, and a click on it in its card opens it again, as does the menu of the "+".
   What decides is what the daemon says of the session, and never its name: when it does not list the session as one of its own, nothing is ended.
@@ -465,6 +466,7 @@ It has no key, and [closing its tab](#the-tabs-of-a-workspace) ends it too.
 - **It asks first**, in the same menu: "End claude? What runs in it stops."
   "End claude" is the choice I am on, so `⏎` ends it, and `esc` or "Keep it running" does not.
   *Assumed*: a question that comes as I close a tab takes no key for half a second, because I may have typed it for the session.
+  Each key in that time makes it longer, so the rest of a line that I was typing there is no answer either.
 - **Its tab goes with it**, and the workspace, its worktrees and its other sessions stay.
   *Assumed*: it goes at once, and the keys go where they go when I close a tab.
   When the session does not end, its tab comes back where it was, and a [toast](#toasts) says why.

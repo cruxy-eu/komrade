@@ -619,7 +619,7 @@ const days=t=>/d$/.test(t.age)?parseInt(t.age):0,shown=t=>t.key===s.sel||!!s.q||
 const next=(l,v)=>l[(l.indexOf(v)+1)%l.length];
 const optItems=()=>[['Changed in',s.opt.win,()=>s.opt.win=next(WIN,s.opt.win)],['Unread counts',s.opt.here?'What is here':'What is pushed',()=>s.opt.here=!s.opt.here],['Show',s.opt.prs?'Only with a pull request':'Everything',()=>s.opt.prs=!s.opt.prs],['Files at the side',s.files?'Shown':'Hidden',()=>s.files=!s.files],['Files in Changes',s.one?'One at a time':'All one after the other',()=>s.one=!s.one],['Code size',Math.round(s.zd*100)+'%',()=>s.zd=s.zd>=1.4?.8:Math.round(s.zd*10+1)/10]].map(([l,v,f])=>({g:'Display options',l,r:v,ic:'text',stay:1,run:f}));
 const sesHere=()=>cur()?.ses.find(x=>x.name===active(cur())),toTerm=()=>tell('Opened '+(sesHere()||cur().ses[0]).name+' in your terminal');
-const MENU=[['Open in my terminal','','term',toTerm],['Move the tab right','⇧⌘→','rightb',()=>keyMove('right')],['Close the tab','⌘W','close',()=>closeTab(active(cur()))],['End the session…','','alert',()=>askEnd()]];
+const MENU=[['Open in my terminal','','term',toTerm],['Move the tab right','⇧⌘→','rightb',()=>keyMove('right')],['End the session…','','alert',()=>askEnd()]];
 function askEnd(){const b=$('.pane.mine [data-more]').getBoundingClientRect(),a=$('#app').getBoundingClientRect(),at=s.menu||{x:b.right-240-a.left,y:b.bottom+6-a.top};s.menu={...at,i:0,ask:1};draw(1)}
 function endSes(){const t=cur(),n=active(t);closeTab(n);t.ses=t.ses.filter(x=>x.name!==n);draw(1)}
 const menu=()=>s.menu?.ask?[['Keep it running','','tick',()=>{}],['End '+active(cur()),'','alert',endSes]]:MENU.filter(m=>m[2]!=='rightb'||tabsOf(cur()).length>1);
