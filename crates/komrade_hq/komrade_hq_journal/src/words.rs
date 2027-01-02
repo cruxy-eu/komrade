@@ -11,7 +11,7 @@ use komrade_journal_api::{
 };
 use komrade_kernel::{Address, WorkspaceAddress};
 
-use crate::filter::{Filter, Shown};
+use crate::filter::{Choice, Column, Filter, Shown, Topic, Within};
 use crate::lines::Line;
 use crate::state::{Kept, Older, OpenView};
 
@@ -516,6 +516,57 @@ pub fn shown(shown: Shown) -> &'static str {
     }
 }
 
+pub fn column(column: Column) -> &'static str {
+    match column {
+        Column::Who => "Who",
+        Column::What => "What",
+        Column::Where => "Where",
+    }
+}
+
+/// The line of a menu that leaves nothing out.
+pub const ANY: &str = "Everything";
+
+pub fn choice(choice: &Choice) -> String {
+    match choice {
+        Choice::Who(who) => who_in_a_row(who).to_owned(),
+        Choice::What(topic) => self::topic(*topic).to_owned(),
+        Choice::Where(Within::Project(project)) => project.to_string(),
+        Choice::Where(Within::Repository(repository)) => {
+            format!("{}/{}", name(repository.owner()), name(repository.name()))
+        }
+    }
+}
+
+pub fn topic(topic: Topic) -> &'static str {
+    match topic {
+        Topic::Agents => "Agents",
+        Topic::Sessions => "Sessions",
+        Topic::Messages => "Messages",
+        Topic::Workspaces => "Workspaces",
+        Topic::Branches => "Branches",
+        Topic::PullRequests => "Pull requests",
+        Topic::Reviews => "Reviews",
+        Topic::Daemon => "The daemon",
+        Topic::HandedOver => "Messages handed over",
+        Topic::Forges => "Calls to forges",
+    }
+}
+
+pub fn sign_of(topic: Topic) -> Sign {
+    match topic {
+        Topic::Agents => Sign::Waits,
+        Topic::Sessions => Sign::Session,
+        Topic::Messages | Topic::HandedOver => Sign::Message,
+        Topic::Workspaces => Sign::Workspace,
+        Topic::Branches => Sign::Branch,
+        Topic::PullRequests => Sign::PullRequest,
+        Topic::Reviews => Sign::Review,
+        Topic::Daemon => Sign::Daemon,
+        Topic::Forges => Sign::Forge,
+    }
+}
+
 /// What the line says that lists what came while I read.
 pub fn came(count: usize) -> String {
     format!("{count} new")
@@ -536,14 +587,18 @@ pub fn no_entry(
     filter: &Filter,
 ) -> (&'static str, &'static str) {
     match connection {
-        Connection::Live if filter.is_narrowed() => ("No entry has all of this.", ""),
-        Connection::Live => match older {
-            Older::None => ("Nothing happened yet, Komrade.", ""),
-            Older::NotListed => (
-                "No fact is among the last entries.",
-                "Older entries are not listed here.",
-            ),
-        },
+        Connection::Live => {
+            let line = match (filter.is_narrowed(), older) {
+                (true, _) => "No entry has all of this.",
+                (false, Older::None) => "Nothing happened yet, Komrade.",
+                (false, Older::NotListed) => "No fact is among the last entries.",
+            };
+            let under = match older {
+                Older::None => "",
+                Older::NotListed => "Older entries are not listed here.",
+            };
+            (line, under)
+        }
         Connection::Connecting => ("Reading the journal…", ""),
         Connection::NoDaemon => (
             "No daemon answers.",
@@ -752,6 +807,17 @@ mod tests {
             "Older entries are not listed here.",
         );
         assert_eq!(of_traffic, expected);
+        let narrowed = Filter {
+            words: "links".to_owned(),
+            ..Filter::default()
+        };
+        let why = |older| no_entry(Connection::Live, older, &narrowed);
+        assert_eq!(why(Older::None), ("No entry has all of this.", ""));
+        let expected = (
+            "No entry has all of this.",
+            "Older entries are not listed here.",
+        );
+        assert_eq!(why(Older::NotListed), expected);
     }
 
     #[test]

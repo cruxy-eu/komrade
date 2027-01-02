@@ -1,9 +1,10 @@
 //! What the journal lists and where I am in it, by plain calls.
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
+use komrade_hq_journal::words::Who;
 use komrade_hq_journal::{
-    JournalCommand, JournalEvent, JournalInput, JournalState, JournalView, Kept, Older, ReadingAt,
-    Shown, Sight, fixtures,
+    Choice, Column, JournalCommand, JournalEvent, JournalInput, JournalState, JournalView, Kept,
+    Older, ReadingAt, Shown, Sight, Topic, Within, fixtures,
 };
 use komrade_hq_shell::{Focus, Timestamp};
 use komrade_journal_api::{Actor, Class, Entry, JournalChange, Keeping, Kind, Tail};
@@ -369,6 +370,21 @@ fn words(journal: &mut JournalState, words: &str) -> Vec<u64> {
     listed(journal.view())
 }
 
+/// The line of the menu that chooses `choice`, or that leaves nothing out.
+fn line_of(journal: &JournalState, choice: Option<&Choice>) -> usize {
+    let menu = journal.view().menu.as_ref().expect("a menu is open");
+    let place = menu.lines.iter().position(|it| it.as_ref() == choice);
+    place.expect("it can be chosen")
+}
+
+fn chooses(journal: &mut JournalState, column: Column, choice: &Choice) -> Vec<u64> {
+    does(journal, JournalCommand::OpenMenu(column));
+    let line = line_of(journal, Some(choice));
+    does(journal, JournalCommand::PressLine(line));
+    assert_eq!(journal.view().menu, None, "it closes");
+    listed(journal.view())
+}
+
 #[test]
 fn a_shows_everything_and_then_the_facts_again() {
     let mut journal = over(1..=4);
@@ -399,6 +415,8 @@ fn an_entry_has_each_of_the_words_in_any_order_whichever_column_they_are_in() {
     assert_eq!(words(&mut journal, "sent fail-fetch note"), sent);
     words(&mut journal, "#412");
     assert!(!listed(journal.view()).is_empty());
+    words(&mut journal, "pull requests");
+    assert!(!listed(journal.view()).is_empty(), "what it is about");
     words(&mut journal, "asked");
     assert!(!has(&journal, 4782), "it is among the facts alone");
     does(&mut journal, JournalCommand::Show(Shown::Everything));
@@ -419,6 +437,93 @@ fn what_waits_is_counted_by_the_filter() {
     assert_eq!(journal.view().came, 0);
     journal.handle(happens(20));
     assert_eq!(journal.view().came, 1);
+}
+
+#[test]
+fn who_what_and_where_each_leave_out_what_is_not_chosen() {
+    let mut journal = over_the_fixtures();
+    let all = listed(journal.view());
+    let agents = Choice::What(Topic::Agents);
+    let of_agents = chooses(&mut journal, Column::What, &agents);
+    assert_eq!(of_agents.len(), 4);
+    assert_eq!(journal.view().filter.chosen(Column::What), Some(agents));
+
+    does(&mut journal, JournalCommand::OpenMenu(Column::What));
+    let menu = journal.view().menu.clone().expect("it is open");
+    assert_eq!(
+        menu.at,
+        line_of(&journal, Some(&Choice::What(Topic::Agents)))
+    );
+    assert!(!menu.lines.contains(&Some(Choice::What(Topic::Forges))));
+    let any = line_of(&journal, None);
+    does(&mut journal, JournalCommand::PressLine(any));
+    assert_eq!(listed(journal.view()), all);
+
+    does(&mut journal, JournalCommand::OpenMenu(Column::Who));
+    let menu = journal.view().menu.clone().expect("it is open");
+    let named = |name: &str| Some(Choice::Who(Who::Named(name.to_owned())));
+    let me = Choice::Who(Who::Me);
+    assert_eq!(
+        menu.lines,
+        [None, Some(me.clone()), named("claude"), named("komrade")]
+    );
+    does(&mut journal, JournalCommand::CloseMenu);
+    let mine = chooses(&mut journal, Column::Who, &me);
+    assert!(!mine.is_empty() && mine.len() < all.len(), "{mine:?}");
+
+    does(&mut journal, JournalCommand::Widen);
+    does(&mut journal, JournalCommand::OpenMenu(Column::Where));
+    let menu = journal.view().menu.clone().expect("it is open");
+    let repository = Choice::Where(Within::Repository(
+        "github.com/acme/platform".parse().unwrap(),
+    ));
+    let project = Choice::Where(Within::Project("platform".parse().unwrap()));
+    assert_eq!(
+        menu.lines,
+        [None, Some(repository.clone()), Some(project.clone())]
+    );
+    does(&mut journal, JournalCommand::CloseMenu);
+    let of_the_repository = chooses(&mut journal, Column::Where, &repository);
+    let of_the_project = chooses(&mut journal, Column::Where, &project);
+    assert!(
+        of_the_repository
+            .iter()
+            .all(|it| !of_the_project.contains(it))
+    );
+}
+
+#[test]
+fn what_is_chosen_of_the_traffic_goes_with_it() {
+    let mut journal = over_the_fixtures();
+    let all = listed(journal.view());
+    press(&mut journal, "a");
+    let forges = Choice::What(Topic::Forges);
+    assert_eq!(chooses(&mut journal, Column::What, &forges).len(), 3);
+    press(&mut journal, "a");
+    assert_eq!(listed(journal.view()), all);
+}
+
+#[test]
+fn nothing_moves_in_a_menu_and_the_keys_are_its_own() {
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::OpenMenu(Column::What));
+    let lines = journal.view().menu.clone().expect("it is open").lines;
+    journal.handle(happens(6));
+    assert_eq!(listed(journal.view()), [4, 2]);
+    assert_eq!(journal.view().came, 1);
+    assert_eq!(journal.view().menu.as_ref().unwrap().lines, lines);
+    for key in ["a", "/", "g w"] {
+        assert_eq!(journal.command_for(key, Focus::Tab), None, "{key}");
+    }
+
+    press(&mut journal, "k");
+    press(&mut journal, "j");
+    press(&mut journal, "enter");
+    assert_eq!(journal.view().filter.chosen(Column::What), lines[1]);
+    does(&mut journal, JournalCommand::OpenMenu(Column::What));
+    press(&mut journal, "escape");
+    assert_eq!(journal.view().menu, None);
+    assert_eq!(journal.view().filter.chosen(Column::What), lines[1]);
 }
 
 #[test]
@@ -455,7 +560,9 @@ fn the_field_gives_the_keys_back_at_the_first_entry_or_once_it_is_empty() {
 fn the_filter_is_as_i_left_it_when_i_come_back() {
     let mut journal = over(1..=4);
     words(&mut journal, "missed 2");
+    does(&mut journal, JournalCommand::OpenMenu(Column::Who));
     journal.handle(JournalInput::InSight(Sight::Away));
+    assert_eq!(journal.view().menu, None);
     journal.handle(JournalInput::InSight(Sight::InFront));
     journal.handle(snapshot(1, tail(1..=4)));
     assert_eq!(listed(journal.view()), [2]);

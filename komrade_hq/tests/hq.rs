@@ -4599,6 +4599,25 @@ fn the_words_of_the_journal_are_typed_in_their_field_and_the_keys_come_back() {
 }
 
 #[test]
+fn a_menu_of_the_journal_has_the_keys_wherever_they_were_as_the_palette_opened_it() {
+    for before in ["/", "cmd-l"] {
+        let mut hq = at_the_journal();
+        press(&mut hq, before);
+        press(&mut hq, "cmd-k");
+        typed(&mut hq, "filter the journal by who");
+        press(&mut hq, "enter");
+        let at = |hq: &Hq| hq.view().journal.menu.as_ref().map(|it| it.at);
+        assert_eq!(at(&hq), Some(0), "{before}");
+        let row = hq.view().inbox.open.clone();
+
+        press(&mut hq, "j");
+        assert_eq!(at(&hq), Some(1), "{before}");
+        assert_eq!(hq.view().journal.filter.words, "");
+        assert_eq!(hq.view().inbox.open, row);
+    }
+}
+
+#[test]
 fn escape_closes_the_entry_then_leaves_it_and_then_the_journal() {
     let mut hq = at_the_journal();
     assert_eq!(hq.view().keys_in, Area::Main);

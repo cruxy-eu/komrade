@@ -905,7 +905,9 @@ impl HqWindow {
         if view.focus == Focus::Menu {
             return;
         }
-        let command = self.mail.command_of(event, view.mail, view.focus, cx);
+        let command = self
+            .mail
+            .command_of(event, view.mail, view.focus, window, cx);
         if let Some(command) = command {
             self.command(Command::Mail(command), window, cx);
         }
@@ -923,7 +925,9 @@ impl HqWindow {
         if view.focus == Focus::Menu {
             return;
         }
-        let command = self.journal.command_of(event, view.journal, view.focus, cx);
+        let command = self
+            .journal
+            .command_of(event, view.journal, view.focus, window, cx);
         if let Some(command) = command {
             self.command(Command::Journal(command), window, cx);
         }
@@ -2512,7 +2516,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_journal_is_filtered_by_what_i_type_in_its_field(cx: &mut TestAppContext) {
+    fn the_journal_is_filtered_in_its_field_and_by_the_columns(cx: &mut TestAppContext) {
+        use komrade_hq_journal::{Choice, Column, Topic};
+
         let (hq, mut cx) = at_the_journal(cx);
         let count =
             |cx: &mut VisualTestContext| journal(&hq, cx).entries.expect("the fixtures").len();
@@ -2526,9 +2532,55 @@ mod tests {
         assert_eq!(count(&mut cx), all);
         cx.update(|_, cx| assert_eq!(hq.read(cx).hq.focus(), Focus::Tab));
 
+        for width in [1000., 1440.] {
+            cx.simulate_resize(size(px(width), px(600.)));
+            cx.run_until_parked();
+            for name in ["column:Who", "column:What", "column:Where"] {
+                let column = cx.debug_bounds(name).expect("it is drawn");
+                click(&mut cx, column.center(), 1);
+                let line = cx.debug_bounds("drop-down-line:1").expect("it is open");
+                assert!(line.top() > column.top(), "{name} at {width}");
+                assert!(line.right() <= px(width), "{name} at {width}: {line:?}");
+                // A press beside it closes it, and does nothing else.
+                click(&mut cx, column.center(), 1);
+                assert_eq!(
+                    cx.debug_bounds("drop-down-line:1"),
+                    None,
+                    "{name} at {width}"
+                );
+            }
+        }
+
+        let column = cx.debug_bounds("column:What").expect("it is drawn");
+        click(&mut cx, column.center(), 1);
+        let line = cx.debug_bounds("drop-down-line:1").expect("it is open");
+        click(&mut cx, line.center(), 1);
+        let chosen = journal(&hq, &mut cx).filter.chosen(Column::What);
+        assert_eq!(chosen, Some(Choice::What(Topic::Agents)));
+        assert!(count(&mut cx) < all);
         let everything = cx.debug_bounds("shown:Everything").expect("it is drawn");
         click(&mut cx, everything.center(), 1);
+        cx.simulate_keystrokes("escape");
         assert!(count(&mut cx) > all);
+    }
+
+    #[gpui::test]
+    fn a_field_of_a_place_keeps_the_keys_while_another_window_is_in_front(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        for screen in [Screen::Journal, Screen::WalkieTalkie] {
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    hq.command(Command::Shell(ShellCommand::Show(screen)), window, cx);
+                });
+            });
+            cx.simulate_keystrokes("/");
+            cx.simulate_input("a");
+            cx.deactivate_window();
+            cx.run_until_parked();
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+            cx.update(|_, cx| assert_eq!(hq.read(cx).hq.focus(), Focus::TextInPlace, "{screen:?}"));
+        }
     }
 
     #[gpui::test]

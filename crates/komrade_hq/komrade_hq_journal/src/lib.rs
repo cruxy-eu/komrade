@@ -8,7 +8,7 @@
 //! | [`JournalState`] | The state: [`JournalState::handle`] takes a [`JournalInput`] and returns [`JournalEvent`]s. |
 //! | [`JournalView`], [`Selected`], [`OpenView`], [`Kept`] | What the place shows, as plain values. |
 //! | [`JournalCommand`], [`COMMANDS`] | What I do there, with its names and its keys. |
-//! | [`Filter`] | Which entries are listed. |
+//! | [`Filter`], [`Menu`] | Which entries are listed, and the choices of a column. |
 //! | [`lines`] | The entries under the days on which they happened. |
 //! | [`words`] | What the window says of an entry. |
 
@@ -22,7 +22,7 @@ pub mod ui;
 pub mod words;
 
 pub use commands::{COMMANDS, FIELD_KEYS};
-pub use filter::{Filter, Shown};
+pub use filter::{Choice, Column, Filter, Menu, Shown, Topic, Within};
 pub use lines::{Line, lines};
 pub use state::{
     JournalCommand, JournalEvent, JournalInput, JournalMessage, JournalState, JournalView, Kept,

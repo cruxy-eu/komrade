@@ -307,13 +307,17 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
 - **The place lists the facts of the tail**, by day and the newest on top: when, who, what and where.
   `A` lists the traffic too, and then the facts alone again.
 - **I filter in HQ, and the daemon sends what it always does.**
-  `/` goes to the words, and an entry has each of them, in any order, in what its line says.
-  `esc` ends it once I am at no entry.
+  `/` goes to the words, and an entry has each of them, in any order, in what its line says or in its topic.
+  Who, What and Where each drop their choices: who did something in the tail, the topics, and the projects.
+  All of it holds together, and `esc` ends it once I am at no entry.
   The filter stays as it is while I am in another place, and is gone with the window.
+- **A topic is some kinds that I look for together**: agents, sessions, messages, workspaces, branches, pull requests, reviews and the daemon, and with the traffic also messages that were handed over and calls to forges.
+- **An entry of a branch or a pull request has a repository and no project**, because it names no workspace.
+  Where has the repositories next to the projects for that.
 - **An entry opens next to the list**, with what it holds.
   `G` `W` goes to its workspace, where it names one.
 - **Nothing moves while I read.**
-  While I am at an entry or further down, what comes waits, and a button says how many came that the filter lets in, and goes to them.
+  While I am at an entry, further down or in a menu, what comes waits, and a button says how many came that the filter lets in, and goes to them.
 - **The journal is followed only while its place is in front.**
   Once I leave it, HQ lets go of the entries.
 - **What is older than the tail is not listed**, and the last line says so.
