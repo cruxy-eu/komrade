@@ -3,11 +3,12 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, Div, FontWeight, Stateful, div, prelude::*, px};
-use komrade_hq_shell::{Focus, bound_to};
+use komrade_hq_shell::{Clock, Focus, bound_to};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::HEAD_HEIGHT;
 use komrade_hq_theme::search_field::{FieldKey, search_field};
 
+use super::meter::meters;
 use super::{JournalPane, MARGIN, Run};
 use crate::commands::FIELD_KEYS;
 use crate::filter::Shown;
@@ -24,6 +25,7 @@ pub(super) fn head(
     before: Option<AnyElement>,
     says: Option<Div>,
     view: &JournalView,
+    clock: Clock,
     theme: &Theme,
     run: &Run,
 ) -> Div {
@@ -39,7 +41,7 @@ pub(super) fn head(
         }
     });
     let shown = [Shown::Facts, Shown::Everything];
-    let shown = shown.map(|it| tab(it, view.filter.shown, theme, run));
+    let shown = shown.map(|it| tab(it, view.filter.of_the_journal(), theme, run));
     div()
         .h(px(HEAD_HEIGHT))
         .flex_none()
@@ -62,11 +64,11 @@ pub(super) fn head(
                 .w(px(WORDS_WIDTH))
                 .min_w(px(LEAST_WORDS)),
         )
-        .child(div().flex_1())
+        .child(meters(view, clock, theme, run))
         .children(says)
 }
 
-fn tab(of: Shown, shown: Shown, theme: &Theme, run: &Run) -> Stateful<Div> {
+fn tab(of: Shown, shown: Option<Shown>, theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     let name = words::shown(of);
     let text = theme.text;
@@ -80,7 +82,7 @@ fn tab(of: Shown, shown: Shown, theme: &Theme, run: &Run) -> Stateful<Div> {
         .px(px(10.))
         .rounded(px(7.))
         .cursor_pointer()
-        .map(|it| match of == shown {
+        .map(|it| match shown == Some(of) {
             true => it.bg(theme.select).text_color(theme.text),
             false => it
                 .text_color(theme.muted)

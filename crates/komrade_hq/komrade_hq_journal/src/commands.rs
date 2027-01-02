@@ -97,6 +97,13 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
     .with_symbol(Symbol::Filter)
     .with_keys("A", &["a"]),
     Named::new(
+        "What a forge was asked",
+        Group::Journal,
+        Kind::Moves,
+        JournalCommand::ShowNextForge,
+        JournalState::knows_a_forge,
+    ),
+    Named::new(
         "Filter the journal by words",
         Group::Journal,
         Kind::Moves,
@@ -110,7 +117,7 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         Group::Journal,
         Kind::Moves,
         JournalCommand::OpenMenu(Column::Who),
-        JournalState::is_in_front,
+        JournalState::has_menus,
     )
     .with_symbol(Symbol::Filter),
     Named::new(
@@ -118,7 +125,7 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         Group::Journal,
         Kind::Moves,
         JournalCommand::OpenMenu(Column::What),
-        JournalState::is_in_front,
+        JournalState::has_menus,
     )
     .with_symbol(Symbol::Filter),
     Named::new(
@@ -126,7 +133,7 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         Group::Journal,
         Kind::Moves,
         JournalCommand::OpenMenu(Column::Where),
-        JournalState::is_in_front,
+        JournalState::has_menus,
     )
     .with_symbol(Symbol::Filter),
     Named::new(
@@ -134,9 +141,24 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         Group::Journal,
         Kind::Moves,
         JournalCommand::Widen,
-        |journal: &JournalState| journal.is_narrowed() && !journal.is_at_an_entry(),
+        |journal: &JournalState| {
+            journal.is_in_front() && journal.is_narrowed() && !journal.is_at_an_entry()
+        },
     )
     .with_symbol(Symbol::Filter)
+    .with_keys("esc", &["escape"]),
+    Named::new(
+        "Back to the journal",
+        Group::Journal,
+        Kind::Moves,
+        JournalCommand::BackToTheJournal,
+        |journal: &JournalState| {
+            journal.is_in_front()
+                && journal.lists_a_forge()
+                && !journal.is_narrowed()
+                && !journal.is_at_an_entry()
+        },
+    )
     .with_keys("esc", &["escape"]),
 ];
 

@@ -13,6 +13,7 @@ use komrade_kernel::{Address, WorkspaceAddress};
 
 use crate::conversation::Begins;
 use crate::filter::{Choice, Column, Filter, Shown, Topic, Within};
+use crate::forge;
 use crate::lines::Line;
 use crate::state::{Kept, Older, OpenView};
 use crate::ways::Way;
@@ -475,8 +476,11 @@ pub fn fields(open: &OpenView, clock: Clock) -> Vec<Field> {
         Kind::DaemonStarted {
             last_entry_at: Some(at),
         } => fields.push(words("Nothing from", to_the_second(*at))),
-        Kind::ForgeAsked { .. }
-        | Kind::ChangeAppeared
+        Kind::ForgeAsked { .. } => {
+            let of_the_question = forge::fields(entry, clock).into_iter();
+            fields.extend(of_the_question.map(|(label, says)| words(label, says)));
+        }
+        Kind::ChangeAppeared
         | Kind::ChangeLeft
         | Kind::WorkspacePlaced
         | Kind::WorkspaceAdopted
@@ -614,10 +618,14 @@ pub fn no_entry(
 ) -> (&'static str, &'static str) {
     match connection {
         Connection::Live => {
-            let line = match (filter.is_narrowed(), older) {
-                (true, _) => "No entry has all of this.",
-                (false, Older::None) => "Nothing happened yet, Komrade.",
-                (false, Older::NotListed) => "No fact is among the last entries.",
+            let line = match (filter.is_narrowed(), filter.forge(), older) {
+                (true, _, _) => "No entry has all of this.",
+                (false, Some(_), Older::None) => "This forge was asked nothing yet.",
+                (false, Some(_), Older::NotListed) => {
+                    "No question to this forge is among the last entries."
+                }
+                (false, None, Older::None) => "Nothing happened yet, Komrade.",
+                (false, None, Older::NotListed) => "No fact is among the last entries.",
             };
             let under = match older {
                 Older::None => "",

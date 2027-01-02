@@ -8,7 +8,8 @@ use komrade_hq_journal::{
 };
 use komrade_hq_shell::{ChangeRef, Clock, Focus, Timestamp, Zone};
 use komrade_journal_api::{
-    Actor, Class, Entry, JournalChange, Keeping, Kind, MessageKind, RepliesTo, Subject, Tail,
+    Actor, AskOutcome, AskedBecause, Class, Entry, ForgeQuestion, JournalChange, Keeping, Kind,
+    MessageKind, RepliesTo, Subject, Tail,
 };
 use komrade_kernel::{BranchName, MessageId};
 
@@ -647,8 +648,8 @@ fn what_keeps_a_line_of_the_conversation_out_of_the_list_gives_way_when_i_open_i
     opens(&mut journal, 2);
     let filter = &journal.view().filter;
     assert_eq!(
-        (filter.words.as_str(), filter.shown),
-        ("", Shown::Everything)
+        (filter.words.as_str(), filter.of_the_journal()),
+        ("", Some(Shown::Everything))
     );
     assert_eq!(listed(journal.view()), [3, 2, 1]);
 }
@@ -742,7 +743,10 @@ fn a_shows_everything_and_then_the_facts_again() {
     let mut journal = over(1..=4);
     does(&mut journal, JournalCommand::Next);
     press(&mut journal, "a");
-    assert_eq!(journal.view().filter.shown, Shown::Everything);
+    assert_eq!(
+        journal.view().filter.of_the_journal(),
+        Some(Shown::Everything)
+    );
     assert_eq!(listed(journal.view()), [4, 3, 2, 1]);
     assert_eq!(selected(journal.view()), None, "it begins at the newest");
 
@@ -918,4 +922,137 @@ fn the_filter_is_as_i_left_it_when_i_come_back() {
     journal.handle(JournalInput::InSight(Sight::InFront));
     journal.handle(snapshot(1, tail(1..=4)));
     assert_eq!(listed(journal.view()), [2]);
+}
+
+fn asks(number: u64, forge: &str, question: ForgeQuestion) -> Entry {
+    let host = forge.parse().unwrap();
+    Entry {
+        subject: Some(Subject::Forge { host }),
+        class: Class::Traffic,
+        kind: Kind::ForgeAsked {
+            question,
+            because: AskedBecause::SomebodyWaits,
+            took_ms: 412,
+            outcome: AskOutcome::NotSignedIn,
+        },
+        ..entry(number)
+    }
+}
+
+/// A fact, and then what two forges were asked.
+fn over_two_forges() -> JournalState {
+    let entries = [
+        entry(2),
+        asks(3, "github.com", ForgeQuestion::PullRequests),
+        asks(4, "git.acme.dev", ForgeQuestion::PullRequests),
+        asks(5, "github.com", ForgeQuestion::Titles { repositories: 2 }),
+    ];
+    let mut journal = over([]);
+    let entries = entries.into_iter().collect();
+    journal.handle(snapshot(
+        1,
+        Tail {
+            entries,
+            ..tail([])
+        },
+    ));
+    journal
+}
+
+#[test]
+fn a_meter_lists_what_its_forge_was_asked_and_then_the_journal_again() {
+    let mut journal = over_two_forges();
+    let github = || JournalCommand::PressMeter("github.com".parse().unwrap());
+    assert_eq!(listed(journal.view()), [2]);
+    does(&mut journal, github());
+    assert_eq!(listed(journal.view()), [5, 3]);
+    assert_eq!(journal.view().filter.of_the_journal(), None);
+    assert_eq!(journal.view().lately(now()).map(|it| it.calls), Some(2));
+
+    let words = JournalCommand::FilterByWords("waits titles".to_owned());
+    does(&mut journal, words);
+    assert_eq!(listed(journal.view()), [5], "by what its line says here");
+
+    does(&mut journal, github());
+    assert_eq!(listed(journal.view()), [2], "the words went with the page");
+    assert_eq!(journal.view().lately(now()), None);
+
+    does(&mut journal, github());
+    does(&mut journal, JournalCommand::Show(Shown::Everything));
+    assert_eq!(listed(journal.view()), [5, 4, 3, 2]);
+}
+
+#[test]
+fn what_ends_a_filter_or_leads_back_is_offered_in_the_journal_alone() {
+    let words = JournalCommand::FilterByWords("titles".to_owned());
+    for (filtered_by, ends_it) in [
+        (words, JournalCommand::Widen),
+        (
+            JournalCommand::ShowNextForge,
+            JournalCommand::BackToTheJournal,
+        ),
+    ] {
+        let mut journal = over_two_forges();
+        does(&mut journal, filtered_by);
+        let is_offered = |journal: &JournalState| {
+            let mut offers = journal.commands().into_iter();
+            offers.any(|it| it.command == ends_it)
+        };
+        assert!(is_offered(&journal), "{ends_it:?}");
+
+        journal.handle(JournalInput::InSight(Sight::Away));
+
+        assert!(!is_offered(&journal), "{ends_it:?}");
+    }
+}
+
+#[test]
+fn the_list_of_a_forge_has_no_menus_and_what_i_chose_in_them_ends_there() {
+    let mut journal = over_two_forges();
+    let offers_a_menu = |journal: &JournalState| {
+        let mut offers = journal.commands().into_iter();
+        offers.any(|it| matches!(it.command, JournalCommand::OpenMenu(_)))
+    };
+    assert!(offers_a_menu(&journal));
+    does(&mut journal, JournalCommand::Show(Shown::Everything));
+    chooses(&mut journal, Column::What, &Choice::What(Topic::Sessions));
+
+    does(&mut journal, JournalCommand::ShowNextForge);
+
+    assert_eq!(journal.view().filter.what, None);
+    assert_eq!(listed(journal.view()), [4]);
+    assert!(!offers_a_menu(&journal));
+}
+
+#[test]
+fn the_next_forge_follows_by_name_and_the_journal_after_the_last() {
+    let mut journal = over_two_forges();
+    let mut next = || {
+        does(&mut journal, JournalCommand::ShowNextForge);
+        listed(journal.view())
+    };
+    assert_eq!([next(), next(), next()], [vec![4], vec![5, 3], vec![2]]);
+}
+
+#[test]
+fn escape_leaves_the_entry_then_the_words_and_then_the_forge() {
+    let mut journal = over_two_forges();
+    let press = JournalCommand::PressMeter("github.com".parse().unwrap());
+    does(&mut journal, press);
+    does(
+        &mut journal,
+        JournalCommand::FilterByWords("titles".to_owned()),
+    );
+    does(&mut journal, JournalCommand::Next);
+    let mut commands = Vec::new();
+    while let Some(command) = journal.command_for("escape", Focus::Tab) {
+        does(&mut journal, command.clone());
+        commands.push(command);
+    }
+    let expected = [
+        JournalCommand::Leave,
+        JournalCommand::Widen,
+        JournalCommand::BackToTheJournal,
+    ];
+    assert_eq!(commands, expected);
 }

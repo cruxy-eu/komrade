@@ -1,8 +1,9 @@
 //! Which entries are listed: the facts or everything, with the words in them and what I chose of a column.
 
 use komrade_journal_api::{Class, Entry, Kind, Subject};
-use komrade_kernel::{ProjectName, Repository};
+use komrade_kernel::{ForgeHost, ProjectName, Repository};
 
+use crate::forge;
 use crate::words::{self, Who};
 
 /// Which of the two sorts of entries are listed.
@@ -14,10 +15,27 @@ pub enum Shown {
     Everything,
 }
 
+/// What the place lists, before anything narrows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listed {
+    Journal(Shown),
+    /// What this forge was asked, and what the way back leads to.
+    Forge {
+        host: ForgeHost,
+        before: Shown,
+    },
+}
+
+impl Default for Listed {
+    fn default() -> Self {
+        Self::Journal(Shown::default())
+    }
+}
+
 /// What the entries have to be to be listed. Nothing that is missing here leaves one out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
-    pub shown: Shown,
+    pub listed: Listed,
     /// An entry has each of them, in any order.
     pub words: String,
     pub who: Option<Who>,
@@ -156,8 +174,12 @@ impl Shown {
 
 impl Filter {
     pub(crate) fn lets_in(&self, entry: &Entry) -> bool {
+        let is_shown = match &self.listed {
+            Listed::Forge { host, .. } => forge::asked_of(entry) == Some(host),
+            Listed::Journal(shown) => shown.has(entry),
+        };
         let is_who = |who: &Who| words::who(entry.actor.as_ref()) == *who;
-        self.shown.has(entry)
+        is_shown
             && self.who.as_ref().is_none_or(is_who)
             && self
                 .what
@@ -173,16 +195,21 @@ impl Filter {
         if self.words.trim().is_empty() {
             return true;
         }
-        let topic = Topic::of(&entry.kind).map_or("", words::topic);
-        let line = format!("{} {topic}", words::line(entry)).to_lowercase();
+        // The line of a question says something else among those of its forge.
+        let of_a_question = self.forge().and_then(|_| forge::line(entry));
+        let line = of_a_question.unwrap_or_else(|| {
+            let topic = Topic::of(&entry.kind).map_or("", words::topic);
+            format!("{} {topic}", words::line(entry))
+        });
+        let line = line.to_lowercase();
         let words = self.words.to_lowercase();
         words.split_whitespace().all(|word| line.contains(word))
     }
 
-    /// Whether it leaves out more than what is [shown](Shown) does.
+    /// Whether it leaves out more than what is [listed](Listed) does.
     pub fn is_narrowed(&self) -> bool {
         let Self {
-            shown: _,
+            listed: _,
             words,
             who,
             what,
@@ -191,16 +218,53 @@ impl Filter {
         !words.trim().is_empty() || who.is_some() || what.is_some() || place.is_some()
     }
 
+    /// The facts or everything, when it is that which is listed, and not what a forge was asked.
+    pub fn of_the_journal(&self) -> Option<Shown> {
+        match self.listed {
+            Listed::Forge { .. } => None,
+            Listed::Journal(shown) => Some(shown),
+        }
+    }
+
+    /// The forge whose questions are listed.
+    pub fn forge(&self) -> Option<&ForgeHost> {
+        match &self.listed {
+            Listed::Forge { host, .. } => Some(host),
+            Listed::Journal(_) => None,
+        }
+    }
+
+    /// What is listed of the journal, now or once I am back there.
+    pub(crate) fn shown(&self) -> Shown {
+        match self.listed {
+            Listed::Journal(shown) | Listed::Forge { before: shown, .. } => shown,
+        }
+    }
+
+    /// Goes to what `forge` was asked, or back from there. What narrowed it was meant for what was listed before.
+    pub(crate) fn goes_to(&mut self, forge: Option<ForgeHost>) {
+        if self.forge() != forge.as_ref() {
+            let before = self.shown();
+            *self = Self {
+                listed: match forge {
+                    Some(host) => Listed::Forge { host, before },
+                    None => Listed::Journal(before),
+                },
+                ..Self::default()
+            };
+        }
+    }
+
     /// Without what narrows it.
     pub(crate) fn widened(&self) -> Self {
         Self {
-            shown: self.shown,
+            listed: self.listed.clone(),
             ..Self::default()
         }
     }
 
     pub(crate) fn shows(&mut self, shown: Shown) {
-        self.shown = shown;
+        self.listed = Listed::Journal(shown);
         self.what.take_if(|topic| !topic.is_in(shown));
     }
 
@@ -233,12 +297,12 @@ impl Filter {
         column: Column,
         entries: impl Iterator<Item = &'a Entry>,
     ) -> Menu {
-        let entries = entries.filter(|it| self.shown.has(it));
+        let entries = entries.filter(|it| self.shown().has(it));
         let chosen = self.chosen(column);
         let mut choices: Vec<Choice> = match column {
             Column::What => Topic::ALL
                 .into_iter()
-                .filter(|it| it.is_in(self.shown))
+                .filter(|it| it.is_in(self.shown()))
                 .map(Choice::What)
                 .collect(),
             Column::Who => each(
