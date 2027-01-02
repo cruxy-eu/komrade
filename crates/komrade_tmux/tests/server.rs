@@ -993,7 +993,7 @@ fn a_line_runs_in_the_session_until_it_ends_and_my_shell_that_follows_is_nothing
 
         shell.press(&["C-d"]);
         shell.takes_my_keys();
-        until("my shell waits", || {
+        until(&format!("{what} waits"), || {
             session.running().unwrap() == Running::Nothing
         });
     }

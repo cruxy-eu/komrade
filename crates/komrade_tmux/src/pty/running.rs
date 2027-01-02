@@ -58,6 +58,9 @@ impl Process {
         if HELPERS.iter().any(|helper| program.starts_with(helper)) {
             return Self::Helper;
         }
+        if makes_completions_of_fish(program, words.clone()) {
+            return Self::Helper;
+        }
         if !SHELLS.contains(&program) {
             return Self::Program;
         }
@@ -76,10 +79,25 @@ impl Process {
 /// What a shell has beside it for its own prompt. Nothing is lost with one of them.
 const HELPERS: [&str; 1] = ["gitstatusd"];
 
+/// Whether this is fish reading the manuals for its completions, which it does by itself at its first start, in the
+/// background and with no parent. It takes seconds or minutes, and fish makes them again when I ask.
+///
+/// A script of mine is run by the same programs, so it goes by what it is told: every version since 4.0 says both.
+fn makes_completions_of_fish<'a>(
+    program: &str,
+    mut words: impl Iterator<Item = &'a str> + Clone,
+) -> bool {
+    let runs_it = program == "sh" || program.to_ascii_lowercase().starts_with("python");
+    runs_it
+        && words.clone().any(|word| word == "--manpath")
+        && words.any(|word| word.ends_with("/fish/generated_completions"))
+}
+
 /// What runs among `processes`: lines of a process, its parent and its command line. None when `first` is not among them.
 ///
 /// Each one that is not known to be nothing counts, whoever its parent is: a job in the background stays in the terminal
-/// when the shell that started it is gone, ends with the session too, and nothing shows it.
+/// when the shell that started it is gone. It may end with the session, as under fish, or go on where nobody sees it, as
+/// under bash.
 fn next_to(processes: &str, first: u32) -> Option<Running> {
     let read = |line: &str| -> Option<(u32, u32, Process)> {
         let (pid, rest) = line.trim().split_once(char::is_whitespace)?;
@@ -162,6 +180,32 @@ mod tests {
             ("40 1 sh -c read\n", Running::AProgram),
         ] {
             assert_eq!(next_to(processes, 40), Some(expected), "{processes}");
+        }
+    }
+
+    #[test]
+    fn fish_that_makes_its_completions_runs_nothing_of_mine() {
+        let made = "/home/me/.cache/fish/generated_completions";
+        let options = format!("--manpath --cleanup-in {made}");
+        // As fish 4.0, 4.2 and the ones after it say it, and as `ps` of macOS says a line break.
+        for command_line in [
+            format!("python3 -B /usr/share/fish/tools/create_manpage_completions.py {options}"),
+            format!("/bin/sh -c \\012 c=$(cat)\\012 -- python3 -B - {options}"),
+            format!("/opt/Python.app/Contents/MacOS/Python -B - --manpath --directory={made}"),
+        ] {
+            let processes = format!("40 1 -fish\n41 1 {command_line}\n");
+            let expected = Some(Running::Nothing);
+            assert_eq!(next_to(&processes, 40), expected, "{processes}");
+        }
+        for command_line in [
+            "python3 -B - --manpath".to_owned(),
+            format!("python3 clean.py {made}"),
+            format!("rsync {options}"),
+            "/bin/sh -c make".to_owned(),
+        ] {
+            let processes = format!("40 1 -fish\n41 1 {command_line}\n");
+            let expected = Some(Running::AProgram);
+            assert_eq!(next_to(&processes, 40), expected, "{processes}");
         }
     }
 
