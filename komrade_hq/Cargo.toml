@@ -30,6 +30,7 @@ komrade_hq_change.workspace = true
 komrade_hq_inbox.workspace = true
 komrade_hq_journal.workspace = true
 komrade_hq_mail.workspace = true
+komrade_hq_prose.workspace = true
 komrade_hq_questions.workspace = true
 komrade_hq_shell.workspace = true
 komrade_hq_start.workspace = true

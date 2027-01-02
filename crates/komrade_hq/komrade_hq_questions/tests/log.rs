@@ -29,6 +29,7 @@ fn over(name: &str, how: api::How) -> api::Over {
             refs: Vec::new(),
             standing: api::Standing::StandsStill,
             facts: api::Facts::default(),
+            code: vec![],
             asked: api::Asked::Choice { parts: Vec::new() },
             asked_at: at(0),
         },

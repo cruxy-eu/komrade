@@ -63,6 +63,7 @@ fn over(parts: usize) -> Over {
                 parts: vec![part; parts],
             },
             facts: api::Facts::default(),
+            code: vec![],
             asked_at: at(-100),
         },
         sent: Some(Sent {
