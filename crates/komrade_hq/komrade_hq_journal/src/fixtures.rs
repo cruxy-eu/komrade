@@ -1,12 +1,13 @@
 //! A journal to show without a daemon. Every name in it is made up. Its workspaces are those of the fixtures of the inbox.
 
+use std::cmp::Reverse;
 use std::num::NonZeroU64;
 
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::Timestamp;
 use komrade_journal_api::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Keeping, Kind,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Class, Entry, ForgeQuestion, Head, Keeping, Kind,
     MessageKind, Points, PullRequestBecame, Subject, Tail, Verdict, WaitsFor,
 };
 use komrade_kernel::{BranchName, CommitId, ItemNumber};
@@ -45,17 +46,25 @@ pub fn tail_at(now: Timestamp) -> Tail {
 
 /// What happened until `now`, the newest first.
 pub fn entries_at(now: Timestamp) -> Vec<Entry> {
-    let happened = happened(now);
-    let numbers = FIRST..;
-    let entries = happened.into_iter().zip(numbers);
-    let mut entries: Vec<Entry> = entries
-        .map(|((minutes_ago, actor, subject, kind), number)| Entry {
-            number: NonZeroU64::new(number).expect("a number"),
-            at: now - TimeDelta::minutes(minutes_ago),
-            actor,
-            subject,
-            kind,
-        })
+    let of = |class: Class| move |it: Happened| (class, it);
+    let facts = facts(now).into_iter().map(of(Class::Fact));
+    let traffic = traffic(now).into_iter().map(of(Class::Traffic));
+    let mut happened: Vec<(Class, Happened)> = facts.chain(traffic).collect();
+    // In one minute the fact is first: a message is sent before it is handed over.
+    happened.sort_by_key(|(_, (minutes_ago, ..))| Reverse(*minutes_ago));
+    let mut entries: Vec<Entry> = happened
+        .into_iter()
+        .zip(FIRST..)
+        .map(
+            |((class, (minutes_ago, actor, subject, kind)), number)| Entry {
+                number: NonZeroU64::new(number).expect("a number"),
+                at: now - TimeDelta::minutes(minutes_ago),
+                actor,
+                subject,
+                class,
+                kind,
+            },
+        )
         .collect();
     entries.reverse();
     entries
@@ -63,7 +72,7 @@ pub fn entries_at(now: Timestamp) -> Vec<Entry> {
 
 type Happened = (i64, Option<Actor>, Option<Subject>, Kind);
 
-fn happened(now: Timestamp) -> Vec<Happened> {
+fn facts(now: Timestamp) -> Vec<Happened> {
     let ago = |minutes: i64| now - TimeDelta::minutes(minutes);
     let became = |minutes: i64, workspace: &str, to: AgentStatus| {
         let kind = Kind::SessionStatusChanged {
@@ -79,34 +88,6 @@ fn happened(now: Timestamp) -> Vec<Happened> {
             of: MessageKind::Note,
         };
         (minutes, from, message(number), kind)
-    };
-    let handed = |minutes: i64, to: &str, number: u64| {
-        let to = to.parse().expect("an address");
-        let kind = Kind::MessageHandedOver { to };
-        (minutes, Some(Actor::Daemon), message(number), kind)
-    };
-    let asked = |minutes: i64, question: ForgeQuestion, remaining: u32| {
-        let points = Points {
-            cost: 1,
-            remaining,
-            limit: 5000,
-            resets_at: ago(minutes - HOUR),
-        };
-        let kind = Kind::ForgeAsked {
-            question,
-            because: AskedBecause::ToldToAsk,
-            took_ms: 412,
-            outcome: AskOutcome::Answered {
-                points: Some(points),
-            },
-        };
-        let host = "github.com".parse().expect("a host");
-        (
-            minutes,
-            Some(Actor::Daemon),
-            Some(Subject::Forge { host }),
-            kind,
-        )
     };
     let of_412 = |became: PullRequestBecame| Kind::PullRequestChanged {
         pull_request: ItemNumber::new(412).expect("a number"),
@@ -136,7 +117,6 @@ fn happened(now: Timestamp) -> Vec<Happened> {
                 last_entry_at: Some(ago(DAY + 2 * HOUR)),
             },
         ),
-        asked(299, ForgeQuestion::PullRequests, 4998),
         (290, me(), workspace(FAIL_FETCH), Kind::WorkspacePlaced),
         (290, me(), session(FAIL_FETCH), Kind::SessionStarted),
         (240, None, change("feat/fail-fetch"), Kind::ChangeAppeared),
@@ -148,9 +128,7 @@ fn happened(now: Timestamp) -> Vec<Happened> {
         ),
         became(170, FAIL_FETCH, blocked),
         mailed(95, claude(FAIL_FETCH), "claude@platform/backup-resume", 813),
-        handed(95, "claude@platform/backup-resume", 813),
         mailed(88, claude(BACKUP), "claude@platform/0.19/fail-fetch", 814),
-        handed(88, "claude@platform/0.19/fail-fetch", 814),
         (
             60,
             None,
@@ -161,7 +139,6 @@ fn happened(now: Timestamp) -> Vec<Happened> {
                 to: commit("4f2a91c"),
             },
         ),
-        asked(59, ForgeQuestion::Merges { branches: 24 }, 4981),
         (
             41,
             None,
@@ -184,6 +161,44 @@ fn happened(now: Timestamp) -> Vec<Happened> {
         mailed(29, me(), "claude@platform/0.19/fail-fetch", 815),
         became(12, BACKUP, asks),
         became(3, FAIL_FETCH, AgentStatus::Done),
+    ]
+}
+
+/// What komrade did by itself meanwhile.
+fn traffic(now: Timestamp) -> Vec<Happened> {
+    let handed = |minutes: i64, to: &str, number: u64| {
+        let to = to.parse().expect("an address");
+        let kind = Kind::MessageHandedOver { to };
+        (minutes, Some(Actor::Daemon), message(number), kind)
+    };
+    let asked = |minutes: i64, question: ForgeQuestion, remaining: u32| {
+        let points = Points {
+            cost: 1,
+            remaining,
+            limit: 5000,
+            resets_at: now - TimeDelta::minutes(minutes - HOUR),
+        };
+        let kind = Kind::ForgeAsked {
+            question,
+            because: AskedBecause::ToldToAsk,
+            took_ms: 412,
+            outcome: AskOutcome::Answered {
+                points: Some(points),
+            },
+        };
+        let host = "github.com".parse().expect("a host");
+        (
+            minutes,
+            Some(Actor::Daemon),
+            Some(Subject::Forge { host }),
+            kind,
+        )
+    };
+    vec![
+        asked(299, ForgeQuestion::PullRequests, 4998),
+        handed(95, "claude@platform/backup-resume", 813),
+        handed(88, "claude@platform/0.19/fail-fetch", 814),
+        asked(59, ForgeQuestion::Merges { branches: 24 }, 4981),
         asked(2, ForgeQuestion::PullRequests, 4944),
     ]
 }

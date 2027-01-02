@@ -32,7 +32,7 @@ pub mod following;
 use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_journal_api::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, EntriesAfter, Entry, ForgeQuestion, Head,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Class, EntriesAfter, Entry, ForgeQuestion, Head,
     Journal, JournalChange, Keeping, Kind, MessageKind, Points, PullRequestBecame, ReadAfter,
     ReadAfterError, Subject, Tail, Timestamp, UnreadableEntry, Verdict, WaitsFor, words,
 };

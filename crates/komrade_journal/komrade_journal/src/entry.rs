@@ -157,6 +157,40 @@ pub enum Kind {
     },
 }
 
+/// What tells a reader the two sorts of kinds apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Something that someone did, or that became of something.
+    Fact,
+    /// Komrade's own chatter.
+    Traffic,
+}
+
+impl Kind {
+    pub fn class(&self) -> Class {
+        match self {
+            Self::ForgeAsked { .. } | Self::MessageHandedOver { .. } => Class::Traffic,
+            Self::ChangeAppeared
+            | Self::ChangeMoved { .. }
+            | Self::ChangeLeft
+            | Self::VerdictGiven { .. }
+            | Self::PullRequestChanged { .. }
+            | Self::WorkspacePlaced
+            | Self::WorkspaceAdopted
+            | Self::WorkspaceArchived
+            | Self::WorkspaceRemoved
+            | Self::WorkspaceWithdrawn
+            | Self::SessionStarted
+            | Self::SessionEnded
+            | Self::MainSessionNamed
+            | Self::SessionStatusChanged { .. }
+            | Self::MessageSent { .. }
+            | Self::DaemonStarted { .. }
+            | Self::EventsMissed { .. } => Class::Fact,
+        }
+    }
+}
+
 /// What the agent of a session does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentStatus {

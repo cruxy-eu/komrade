@@ -4590,9 +4590,9 @@ fn escape_closes_the_entry_then_leaves_it_and_then_the_journal() {
     assert_eq!(hq.view().keys_in, Area::Main);
     press(&mut hq, "j");
     press(&mut hq, "enter");
-    assert!(hq.view().journal.open.is_some());
+    assert!(hq.view().journal.open().is_some());
     press(&mut hq, "escape");
-    assert!(hq.view().journal.open.is_none());
+    assert!(hq.view().journal.open().is_none());
     assert!(hq.view().journal.selected.is_some());
     press(&mut hq, "escape");
     assert!(hq.view().journal.selected.is_none());

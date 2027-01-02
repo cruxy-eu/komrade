@@ -20,6 +20,7 @@ An entry is one fact, in komrade's words.
 | Machine | The machine whose daemon kept it. With the number, it identifies the entry. | `minipc` |
 | When | The moment its daemon heard of it, by the clock of that machine. A merge and what an agent became may be heard of later, so their kinds say when they happened. | `2026-12-11T13:58:02Z` |
 | Actor | Who did it. See [actor](#actor). | `claude@komrade/fix-inbox` |
+| Class | Whether it is a [fact or traffic](#facts-and-traffic), which its kind says. | `fact` |
 | Kind | What happened, from a closed set, with the fields of that kind. See [kinds](#kinds). | `message-sent` |
 | Subject | What it happened to, when it has one: a workspace, a session, a change, a task, a machine, a forge. | `komrade/fix-inbox` |
 | Conversation | What the entries of one exchange share, when there is one: the safehouse of a message, the dispatch of a worker. | the safehouse `kafka-4` |
@@ -62,6 +63,8 @@ Every kind is of one of two classes, by which a reader tells them apart.
 - **A fact is something someone did**: an operation, a review, a session that started, a message, a pairing.
 - **Traffic is komrade's own chatter**: a call to a forge, a delivery of a source, a message handed to another machine.
 
+The daemon sends the class with each entry, so a reader also knows it of a kind that it does not know.
+It follows from the kind and is not kept.
 Both are kept for as long: see [retention](#retention).
 
 ## Kinds
@@ -98,7 +101,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 
 - **The fields of a kind stand next to those that every entry has**, so none has the name of one of them.
 - **A kind that a reader does not know reads as unknown.**
-  An older HQ shows such an entry by its number, its time, its actor and its subject, and skips its fields.
+  An older HQ shows such an entry by its number, its time, its class, its actor and its subject, and skips its fields.
 - **What is left of a budget can go up from one entry to the next.**
   GitHub counts one login in several windows at once, each with its own reset, and an entry says what is left in the one that its question was counted in.
 - **Not every status is an entry.**

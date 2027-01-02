@@ -7,7 +7,7 @@
 //! | [`Journal`] | The feature, as the types that travel for it. |
 //! | [`Tail`], [`JournalChange`] | The live state, and what one part of it is now. |
 //! | [`Keeping`] | Whether what happens now is kept. |
-//! | [`Entry`] | What happened: its number, its moment, [who](Actor) did it, [to what](Subject), and its [`Kind`]. |
+//! | [`Entry`] | What happened: its number, its moment, [who](Actor) did it, [to what](Subject), its [`Class`] and its [`Kind`]. |
 //! | [`words`] | An entry as one line, for whoever shows it. |
 //!
 //! A later version says more than this one knows. Each choice that may get another case has an `Unknown`, so the rest of
@@ -20,8 +20,8 @@ mod tail;
 pub mod words;
 
 pub use entry::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind,
-    Points, PullRequestBecame, Subject, Verdict, WaitsFor,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Class, Entry, ForgeQuestion, Head, Kind,
+    MessageKind, Points, PullRequestBecame, Subject, Verdict, WaitsFor,
 };
 pub use operation::{EntriesAfter, JournalOperation, ReadAfter, ReadAfterError, UnreadableEntry};
 pub use tail::{JournalChange, Keeping, Tail};
