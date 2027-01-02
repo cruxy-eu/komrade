@@ -246,7 +246,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 
 | Command | Does |
 |---|---|
-| `komrade ask '<question>' [--body <text> \| --body-file <f>] [--option '<answer>: <what it leads to>']... [--recommend '<answer>: <why>' \| --no-recommendation '<why>'] [--holds-up '<what>'] [--without-an-answer '<what happens then>'] [--can-undo \| --final] [--ticket <key>]` | Asks me something, prints the ID of the question, waits, and prints my answer. |
+| `komrade ask '<question>' [--body <text> \| --body-file <f>] [--option '<answer>: <what it leads to>']... [--recommend '<answer>: <why>' \| --no-recommendation '<why>'] [--holds-up '<what>'] [--without-an-answer '<what happens then>'] [--can-undo \| --final] [--ticket <key>] [--code <path>:<from>-<to>]... [--at <commit>]` | Asks me something, prints the ID of the question, waits, and prints my answer. |
 | `komrade ask --wait-for <question>` | Waits again for the answer to a question that the session asked, by its ID or the beginning of it. It asks nothing. |
 | `komrade questions [-o text\|json]` | Prints [the list](domains/questions.md): what agents ask me, who stands still in a terminal, and what ended in the last ten minutes. When it is not known of every agent, it says so, and never that nobody waits. |
 | `komrade questions <question> [-o text\|json]` | Prints one question alone, open or over, by its whole ID. |
@@ -260,6 +260,12 @@ All are built.
   It has no time limit.
 - **It says what is missing**, and asks nothing, when a question has answers to choose from and does not say what they lead to, or what its agent would do.
   An answer whose end nobody knows says so in its place, as `drop it: nobody here knows who uses it`.
+- **`--code` names [the code that the question is about](domains/questions.md#the-code-it-is-about)**, up to four times: `src/sync.rs:88-120`, or `src/sync.rs:88` for one line.
+  The path is from where the command runs, and the command reads the lines itself.
+  With `--at` they are those of that commit, by any name that git knows for it.
+  Without it they are those of now: of the last commit when the file is as in it, and from the disk when not, which the question says.
+- **Nothing is asked when the code cannot be read**, and the text says why: no such file or commit, a line past the end, no text, or more than a question takes.
+  Refused too are a file that git ignores, because it may hold a secret and the question is kept for good, and one outside the repository that it was typed in, also through a link.
 - **Without a daemon nothing is asked**: it says so, and its exit code is 1.
   A daemon that goes away later is waited for, and is asked again, under the same ID, when it does not know the question.
 - **When it is stopped, the answer comes as mail.**
@@ -275,6 +281,7 @@ All are built.
   One that came too late, because the question ended with something else, is a failure, and says how it ended.
 - **While what is decided is not [kept](domains/questions.md#what-is-kept), `komrade answer` and the list of `komrade questions` say so**, with why.
 - **What an agent wrote stands behind `>`**, so none of it looks like a line of komrade.
+- **`komrade questions` names the file, the lines and the commit** of the code of a question, and `-o json` has its lines, which of a question that is over come only with that question alone.
 - **A permission stands with what it is for** below it, on one line that ends where the terminal does.
   `-o json` has all of it.
 

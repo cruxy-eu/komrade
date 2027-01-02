@@ -3,12 +3,14 @@
 //! - [`GitBackend`] is opened in a repository of mine, and [`GitoxideBackend`] fills it.
 //! - [`GitClone`] is a bare clone that komrade keeps for itself. It starts no `git` command.
 //! - The module [`command`] runs the `git` program.
+//! - [`read_file`] reads one file of a checkout of mine, and says which commit has it so.
 //! - [`HeadWatch`] and [`IndexWatch`] say when git wrote something. Neither polls, and neither watches a working tree.
 
 mod around;
 mod branches;
 mod clone;
 pub mod command;
+mod file_read;
 mod gitoxide;
 mod gitoxide_clone;
 mod head_watch;
@@ -35,6 +37,7 @@ pub use clone::{
     Access, CloneCondition, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile,
     OwnAccess,
 };
+pub use file_read::{FileRead, FileReadError, ReadAs, ReadFrom, read_file};
 pub use gitoxide::GitoxideBackend;
 pub use gitoxide_clone::GitoxideClone;
 pub use head_watch::{HeadWatch, HeadWatchError, HeadsChange};
