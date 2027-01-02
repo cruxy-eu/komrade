@@ -207,7 +207,7 @@ fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
     let inbox = listing_all();
 
     let view = inbox.view();
-    assert_eq!(view.empty, Some(Empty::NoProject));
+    assert_eq!(view.empty, Some(Empty::NoRows));
     assert_eq!(selected(view), None);
 }
 
@@ -229,6 +229,100 @@ fn a_first_project_says_what_comes_next_until_a_worktree_in_it_is_adopted() {
     let mut no_row = holding(project(vec![]));
     command(&mut no_row, InboxCommand::Show { filter });
     assert_eq!(no_row.view().empty, Some(Empty::NoRows));
+}
+
+/// A row that is there for its pull request alone.
+fn only_a_pull_request(number: u64) -> Row {
+    Row {
+        attachments: vec![Attachment::PullRequest(pull_request(
+            number, "orders", "sam",
+        ))],
+        changed_at: Some(morning() - chrono::TimeDelta::days(3)),
+        ..row("orders")
+    }
+}
+
+/// An inbox with these groups, whose rows are as of now, from a daemon that looked so far.
+fn known(groups: Vec<Group>, looked: Looked) -> InboxState {
+    told(InboxState::new(), groups, looked)
+}
+
+fn told(mut inbox: InboxState, groups: Vec<Group>, looked: Looked) -> InboxState {
+    inbox.handle(InboxInput::Review(snapshot(groups)), morning());
+    let current = SourceStatus::Current { at: morning() };
+    let workspaces = Source {
+        kind: SourceKind::Rows { looked },
+        ..source("workspaces", current)
+    };
+    inbox.handle(
+        sources_changed(SECOND_REVISION, vec![workspaces]),
+        morning(),
+    );
+    inbox
+}
+
+#[test]
+fn without_a_project_the_list_says_so_also_over_the_pull_requests_of_a_repository() {
+    let asked_of_me = || {
+        let rows = vec![only_a_pull_request(7)];
+        vec![group(WIDGETS_GROUP, "acme/widgets", rows)]
+    };
+    for groups in [vec![], asked_of_me()] {
+        let listed_then = groups.len();
+        let mut inbox = known(groups, Looked::Everywhere);
+        for filter in [Filter::All, Filter::Inbox] {
+            command(&mut inbox, InboxCommand::Show { filter });
+            assert_eq!(inbox.view().empty, Some(Empty::NoProject), "{filter:?}");
+        }
+        let filter = Filter::All;
+        command(&mut inbox, InboxCommand::Show { filter });
+        assert_eq!(inbox.view().groups.len(), listed_then);
+    }
+
+    let mut short = InboxState::new();
+    let changed_in = ChangedIn::LastDay;
+    command(&mut short, InboxCommand::ChangeIn { changed_in });
+    let mut too_old = told(short, asked_of_me(), Looked::WhereItCould);
+    assert_eq!(too_old.view().groups, []);
+    assert_eq!(too_old.view().empty, Some(Empty::NoProject));
+
+    command(&mut too_old, InboxCommand::OpenSearch);
+    let query = "nowhere".to_owned();
+    command(&mut too_old, InboxCommand::Search { query });
+    assert_eq!(too_old.view().empty, Some(Empty::NoneKept));
+}
+
+#[test]
+fn that_there_is_no_project_is_said_only_once_the_daemon_knows_it() {
+    let mut looks = known(vec![], Looked::NotEverywhere);
+    for filter in [Filter::All, Filter::Inbox] {
+        command(&mut looks, InboxCommand::Show { filter });
+        assert_eq!(looks.view().empty, Some(Empty::LookingForProjects));
+    }
+    let rows = vec![only_a_pull_request(7)];
+    let asked_of_me = vec![group(WIDGETS_GROUP, "acme/widgets", rows)];
+    assert_eq!(known(asked_of_me, Looked::NotEverywhere).view().empty, None);
+
+    let mut says_nothing = holding(vec![]);
+    let waiting = vec![source("workspaces", SourceStatus::Waiting)];
+    says_nothing.handle(sources_changed(SECOND_REVISION, waiting), morning());
+    assert_eq!(says_nothing.view().empty, Some(Empty::NoRows));
+}
+
+#[test]
+fn a_pull_request_without_a_workspace_does_not_hide_that_nothing_is_adopted() {
+    let of = |rows| {
+        let pull_requests = group(WIDGETS_GROUP, "acme/widgets", vec![only_a_pull_request(7)]);
+        known(
+            vec![group(PROJECT_GROUP, "platform", rows), pull_requests],
+            Looked::Everywhere,
+        )
+    };
+    let left = || not_adopted("notes", "notes", READ);
+    let none_adopted = of(vec![left(), only_a_pull_request(8)]);
+    assert_eq!(none_adopted.view().empty, Some(Empty::NoneAdopted));
+    let adopted = of(vec![left(), row("one")]);
+    assert_eq!(adopted.view().empty, None);
 }
 
 #[test]
@@ -957,7 +1051,7 @@ fn the_selection_goes_to_the_last_row_when_the_last_one_left_and_to_nothing_when
     );
     let view = inbox.view();
     assert_eq!(selected(view), None);
-    assert_eq!(view.empty, Some(Empty::NoProject));
+    assert_eq!(view.empty, Some(Empty::NoRows));
 }
 
 const OUTSIDE_GROUP: &str = "directory:/work";

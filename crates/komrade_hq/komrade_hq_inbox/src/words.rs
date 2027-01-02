@@ -704,7 +704,9 @@ pub fn empty(empty: Empty, search: Option<&SearchView>) -> String {
     let is_searching = search.is_some_and(|search| !search.query.trim().is_empty());
     let said = match empty {
         _ if is_searching => "Nothing has these words.",
-        Empty::NoProject | Empty::NoRows => NO_WORKSPACE,
+        Empty::NoProject => return format!("{NO_PROJECT}. {}", what_a_project_is()),
+        Empty::LookingForProjects => LOOKING_FOR_PROJECTS,
+        Empty::NoRows => "No workspace is known.",
         Empty::NoneAdopted => return none_adopted(),
         Empty::NothingHere => "No workspace is here.",
         Empty::NoneKept => "Display options leave everything out.",
@@ -713,7 +715,16 @@ pub fn empty(empty: Empty, search: Option<&SearchView>) -> String {
     said.to_owned()
 }
 
-const NO_WORKSPACE: &str = "No workspace is known.";
+pub const NO_PROJECT: &str = "No project yet";
+pub const LOOKING_FOR_PROJECTS: &str = "Still looking for projects.";
+
+/// What stands with [`NO_PROJECT`].
+pub fn what_a_project_is() -> String {
+    format!(
+        "A project is a directory whose worktrees are listed here. {} has the commands that declare one, to copy.",
+        caps_of(&InboxCommand::StartWork)
+    )
+}
 
 fn none_adopted() -> String {
     format!(
@@ -723,44 +734,15 @@ fn none_adopted() -> String {
     )
 }
 
-/// What stands in the place of a list that has no project, while it names `sources`, and the line below that.
-pub fn no_project(sources: &[Source]) -> (&'static str, String) {
-    match of_rows(sources) {
-        OfRows::Current => (
-            "No project yet",
-            format!(
-                "A project is a directory whose worktrees are listed here. {} has the commands that declare one, to copy.",
-                caps_of(&InboxCommand::StartWork)
-            ),
-        ),
-        OfRows::None | OfRows::NotCurrent => ("No workspace is known", why_no_row(sources)),
-    }
-}
-
 /// What stands below that no workspace is known, while the list names `sources`. A forge is never why: it knows of none.
 pub fn why_no_row(sources: &[Source]) -> String {
-    match of_rows(sources) {
-        OfRows::None => String::new(),
-        OfRows::Current => format!("Press {} to start one.", caps_of(&InboxCommand::StartWork)),
-        OfRows::NotCurrent => "The sources below say why.".to_owned(),
-    }
-}
-
-/// What is known of the sources that state rows, which a forge does not.
-enum OfRows {
-    None,
-    Current,
-    NotCurrent,
-}
-
-fn of_rows(sources: &[Source]) -> OfRows {
     let mut of_rows = sources.iter().filter(|it| !it.is_forge()).peekable();
     if of_rows.peek().is_none() {
-        return OfRows::None;
+        return String::new();
     }
     match of_rows.all(is_current) {
-        true => OfRows::Current,
-        false => OfRows::NotCurrent,
+        true => format!("Press {} to start one.", caps_of(&InboxCommand::StartWork)),
+        false => "The sources below say why.".to_owned(),
     }
 }
 
@@ -844,26 +826,11 @@ mod tests {
     }
 
     #[test]
-    fn without_a_project_the_list_says_how_i_declare_one_once_it_is_known_that_there_is_none() {
-        let current = sessions(SourceStatus::Current {
-            at: at("2026-01-02T09:00:00Z"),
-        });
-
-        assert_eq!(no_project(&[]), ("No workspace is known", String::new()));
+    fn a_first_start_says_what_comes_next() {
         assert_eq!(
-            no_project(&[sessions(SourceStatus::Waiting)]),
-            (
-                "No workspace is known",
-                "The sources below say why.".to_owned()
-            )
-        );
-        assert_eq!(
-            no_project(&[current]),
-            (
-                "No project yet",
-                "A project is a directory whose worktrees are listed here. N has the commands that declare one, to copy."
-                    .to_owned()
-            )
+            empty(Empty::NoProject, None),
+            "No project yet. A project is a directory whose worktrees are listed here. N has the commands that declare \
+             one, to copy."
         );
         assert_eq!(
             empty(Empty::NoneAdopted, None),

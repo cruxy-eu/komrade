@@ -100,7 +100,6 @@ A heading is a project, or a [folder](workspaces.md#folders) of one, as one path
   It opens [the dialog that starts a workspace](#starting-a-workspace-and-a-session) with that project and that folder filled in, and its tooltip says so: "New workspace in platform/0.19".
 - **A project with no workspace has its heading too**, so that I can start one there.
   It is left out under `Inbox` and while I search.
-  Today such a project has one only when it has worktrees that are not adopted: the inbox does not name the others yet.
 - **A heading can be selected**, so that `N` makes a workspace there.
   It is marked as the selected card is, but quieter, and the main area keeps showing the workspace that is open.
 - **It collapses and expands**: with a click on its arrow, with `⏎` or space, and with `←` and `→`.
@@ -282,8 +281,10 @@ An item is a row of a group, a workspace of a project, with everything under it,
   See [the sources of the inbox](changes.md#the-sources-of-the-inbox).
   The line stays in sight while the list scrolls.
 - *Assumed*: **on a first start the list says what comes next.**
-  Without a project it says "No project yet", and that `N` has the commands that declare one.
-  With a project in which no worktree is adopted, it says over the headings that `U` lists those that are not adopted, and that `N` starts a workspace.
+  Without a project it says "No project yet", and that `N` has the commands that declare one: in the place of the list, or over the pull requests of repositories when there are some, and in the Inbox too.
+  It says so only once the daemon knows it.
+  Until the daemon looked everywhere it says "Still looking for projects.", and when the daemon does not answer, its sources say why.
+  With projects of which none has a workspace, and worktrees in them that are not adopted, it says over the headings that `U` lists those, and that `N` starts a workspace.
   Nothing is adopted for me.
 - **Free sessions are listed apart, under the projects**, each by its name, with its agent and its status when it has one, next to the tmux sessions that komrade did not start.
   A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
