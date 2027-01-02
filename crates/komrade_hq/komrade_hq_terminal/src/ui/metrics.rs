@@ -1,12 +1,14 @@
 //! How large a cell is, and which cell is where.
 
 use gpui::{
-    Bounds, Font, FontFeatures, Pixels, Point, SharedString, Window, font, point, px, size,
+    Bounds, Font, FontFallbacks, FontFeatures, Pixels, Point, SharedString, Window, font, point,
+    px, size,
 };
 use komrade_hq_shell::Zoom;
 
 use crate::mouse::{Half, Pointed};
 use crate::size::Size;
+use crate::symbols;
 use crate::view::Place;
 
 /// The size of the text, and how high a row is, in the mockup.
@@ -17,6 +19,8 @@ const ROW: f32 = 20.;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Metrics {
     pub family: SharedString,
+    /// Where the symbols are from that `family` lacks.
+    pub symbols: Option<SharedString>,
     pub factor: f32,
     pub text: Pixels,
     pub column: Pixels,
@@ -29,7 +33,12 @@ pub(super) struct Metrics {
 
 impl Metrics {
     /// Those of `family` at `zoom`, or none when the font has no width.
-    pub fn of(family: &SharedString, zoom: Zoom, window: &Window) -> Option<Self> {
+    pub fn of(
+        family: &SharedString,
+        symbols: Option<&SharedString>,
+        zoom: Zoom,
+        window: &Window,
+    ) -> Option<Self> {
         let factor = zoom.factor();
         let (text, row) = (px(TEXT * factor), px(ROW * factor));
         let system = window.text_system();
@@ -37,6 +46,7 @@ impl Metrics {
         let column = system.em_advance(id, text).ok()?;
         (column > px(0.)).then(|| Self {
             family: family.clone(),
+            symbols: symbols.cloned(),
             factor,
             text,
             column,
@@ -44,6 +54,16 @@ impl Metrics {
             baseline: (row + system.ascent(id, text) - system.descent(id, text).abs()) / 2.,
             scale: window.scale_factor(),
         })
+    }
+
+    /// The font of `character`. Only a symbol is looked for in another one than the system would take.
+    pub fn font_of(&self, character: char) -> Font {
+        let symbols = self.symbols.as_ref();
+        let symbols = symbols.filter(|_| symbols::is_one(character));
+        Font {
+            fallbacks: symbols.map(|it| FontFallbacks::from_fonts(vec![it.to_string()])),
+            ..plain(&self.family)
+        }
     }
 
     /// How many cells there is room for in `width` by `height`.
@@ -113,6 +133,7 @@ mod tests {
     fn metrics() -> Metrics {
         Metrics {
             family: "Menlo".into(),
+            symbols: Some("Hack Nerd Font Mono".into()),
             factor: 1.,
             text: px(13.),
             column: px(7.8),
@@ -120,6 +141,19 @@ mod tests {
             baseline: px(14.),
             scale: 2.,
         }
+    }
+
+    #[test]
+    fn a_symbol_falls_back_to_the_font_of_the_symbols_and_a_letter_does_not() {
+        let fallbacks = |character| {
+            let font = metrics().font_of(character);
+            assert_eq!(font.family, "Menlo");
+            font.fallbacks.map(|it| it.fallback_list().to_vec())
+        };
+        let symbols = vec!["Hack Nerd Font Mono".to_owned()];
+        assert_eq!(fallbacks('\u{f115}'), Some(symbols));
+        assert_eq!(fallbacks('a'), None);
+        assert_eq!(fallbacks('語'), None);
     }
 
     #[test]

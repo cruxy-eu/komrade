@@ -550,6 +550,10 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 - **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window, and so does the room around it.
   The size is a [setting](#settings), kept in `hq.toml`.
 - **The lines of boxes join** from cell to cell and from row to row, light, heavy, double and dashed ones: HQ draws them, and no font does.
+- **The symbols of a Nerd Font are drawn from one that is installed**, when the font of the terminal lacks them, as those in the prompts of a shell.
+  One of symbols alone comes first, then one whose symbols are as wide as a letter, then any other.
+  A symbol stays in its cells, and is drawn smaller when it is wider than those.
+  Letters stay in the font of the terminal, and without a Nerd Font a symbol is a box.
 - **No two characters are drawn as one**, so `->` stays two characters, and the cursor is on one of them.
 - **Why a terminal is not live is said in a line over its last rows**, which has "Show again" when it ended.
   The terminal keeps its size meanwhile, and what was on it stays in sight.

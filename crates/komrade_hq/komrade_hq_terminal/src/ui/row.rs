@@ -10,8 +10,9 @@ use gpui::{
 
 use super::drawn as colour;
 use super::lines::{self, Along, Arms, Diagonal, Drawn, Part, Rail, Side, Weight};
-use super::metrics::{Metrics, plain};
+use super::metrics::Metrics;
 use crate::colour::Rgb;
+use crate::symbols::{self, Fitted, Ink};
 use crate::view::{Cell, Row, Style, Underline, UnderlineShape, Width};
 
 /// A row, with what is painted of it.
@@ -33,6 +34,14 @@ struct Text {
     /// How far it is from there, to stand on the line of the others and in the middle of its cells.
     off: Point<Pixels>,
     line: ShapedLine,
+}
+
+impl Text {
+    /// One that is wider than its `room` runs on into the next cell, as it does in other terminals.
+    fn in_the_middle_of(mut self, room: Pixels) -> Self {
+        self.off.x = ((room - self.line.width()) / 2.).max(px(0.));
+        self
+    }
 }
 
 impl PaintedRow {
@@ -135,22 +144,55 @@ fn texts(cells: &[Cell], metrics: &Metrics, window: &Window) -> Vec<Text> {
             together.push(column, cell, metrics);
             continue;
         }
-        texts.extend(std::mem::take(&mut together).shaped(metrics, window));
+        texts.extend(std::mem::take(&mut together).shaped(metrics.text, metrics, window));
         if cell.width == Width::RestOfWide || lines::drawn(cell.character).is_some() {
             continue;
         }
-        let mut alone = Together::default();
-        alone.push(column, cell, metrics);
-        texts.extend(alone.shaped(metrics, window).map(|mut text| {
-            let columns = if cell.width == Width::Wide { 2 } else { 1 };
-            let room = metrics.x(columns) - text.line.width();
-            // A character that is wider than its cells runs on into the next one, as it does in other terminals.
-            text.off.x = (room / 2.).max(px(0.));
-            text
-        }));
+        let room = metrics.x(if cell.width == Width::Wide { 2 } else { 1 });
+        let alone = |size| {
+            let mut alone = Together::default();
+            alone.push(column, cell, metrics);
+            alone.shaped(size, metrics, window)
+        };
+        if symbols::is_one(cell.character) {
+            texts.extend(symbol(cell.character, room, metrics, window, alone));
+            continue;
+        }
+        texts.extend(alone(metrics.text).map(|text| text.in_the_middle_of(room)));
     }
-    texts.extend(together.shaped(metrics, window));
+    texts.extend(together.shaped(metrics.text, metrics, window));
     texts
+}
+
+/// The symbol `character` in its `room`, and no wider than that. `alone` shapes it as text of a size.
+fn symbol(
+    character: char,
+    room: Pixels,
+    metrics: &Metrics,
+    window: &Window,
+    alone: impl Fn(Pixels) -> Option<Text>,
+) -> Option<Text> {
+    let text = alone(metrics.text)?;
+    // Most Nerd Fonts say that a symbol is as wide as a letter, and draw it wider.
+    let fitted = text.line.runs.first().and_then(|run| {
+        let system = window.text_system();
+        let drawn = system.typographic_bounds(run.font_id, metrics.text, character);
+        let drawn = drawn.ok()?;
+        let ink = Ink {
+            left: drawn.left().into(),
+            right: drawn.right().into(),
+            middle: drawn.center().y.into(),
+        };
+        symbols::fitted(ink, room.into())
+    });
+    match fitted {
+        Some(Fitted { size, right, up }) => {
+            let mut text = alone(metrics.text * size)?;
+            text.off += point(px(right), px(-up));
+            Some(text)
+        }
+        None => Some(text.in_the_middle_of(room)),
+    }
 }
 
 /// Characters that are shaped as one.
@@ -180,7 +222,7 @@ impl Together {
         match self.runs.last_mut() {
             Some(run) if self.last == looks => run.len += len,
             _ => {
-                let font = plain(&metrics.family);
+                let font = metrics.font_of(cell.character);
                 let font = if bold { font.bold() } else { font };
                 self.runs.push(TextRun {
                     len,
@@ -195,14 +237,15 @@ impl Together {
         }
     }
 
-    fn shaped(self, metrics: &Metrics, window: &Window) -> Option<Text> {
+    /// As text of `size`, on the line of the others.
+    fn shaped(self, size: Pixels, metrics: &Metrics, window: &Window) -> Option<Text> {
         if self.text.is_empty() {
             return None;
         }
         let text = SharedString::from(self.text);
         let line = window
             .text_system()
-            .shape_line(text, metrics.text, &self.runs, None);
+            .shape_line(text, size, &self.runs, None);
         // gpui puts a line in the middle of its row by its own font, which may be another one than that of its neighbours.
         let its_baseline = (metrics.row + line.ascent - line.descent) / 2.;
         Some(Text {
