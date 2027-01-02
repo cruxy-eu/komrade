@@ -3,22 +3,30 @@
 //! It draws what [`JournalView`] shows and decides nothing: a click runs a command of the journal, through the [`Run`]
 //! that the app hands in, and so does how far the list is scrolled.
 
+mod columns;
+mod head;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Div, FontWeight, Hsla, ScrollStrategy, SharedString, Stateful,
-    UniformListScrollHandle, Window, div, prelude::*, px, relative, uniform_list,
+    AnyElement, App, Div, Entity, Focusable, FontWeight, Hsla, ScrollHandle, ScrollStrategy,
+    SharedString, Stateful, UniformListScrollHandle, Window, div, prelude::*, px, relative,
+    uniform_list,
 };
-use komrade_hq_shell::{Clock, Connection, Timestamp};
-use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button, nothing, once};
+use gpui_component::input::{InputEvent, InputState};
+use komrade_hq_shell::{Clock, Connection, Focus, Timestamp};
+use komrade_hq_theme::bits::{icon_button, nothing, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_journal_api::Entry;
 
 use crate::lines::{Line, lines};
 use crate::state::{JournalCommand, JournalView, OpenView, ReadingAt};
 use crate::words::{self, Sign, Text, Who};
+
+use columns::names;
+use head::head;
 
 /// What a click of the view does: it runs a command of the journal.
 pub type Run = Rc<dyn Fn(JournalCommand, &mut Window, &mut App)>;
@@ -56,9 +64,12 @@ pub struct Around {
 /// What the list was last scrolled for: the entry that is selected, and how often it went to the newest.
 type ScrolledFor = (Option<u64>, u64);
 
-/// What the view of the journal holds between two frames: how far its list is scrolled.
-#[derive(Default)]
+/// What the view of the journal holds between two frames: the field of its words, and how far its lists are scrolled.
 pub struct JournalPane {
+    words: Entity<InputState>,
+    menu_lines: ScrollHandle,
+    /// The line of the menu that was last brought in sight.
+    menu_at: Cell<Option<usize>>,
     rows: UniformListScrollHandle,
     scrolled_for: Cell<ScrolledFor>,
     /// The selected entry is brought in sight as the list is drawn next, which knows its line.
@@ -80,8 +91,65 @@ enum Room {
 }
 
 impl JournalPane {
-    /// Remembers what has to come in sight, when `view` has another entry selected or went to the newest.
-    pub fn show(&self, view: &JournalView) {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        Self {
+            words: cx.new(|cx| InputState::new(window, cx).placeholder("Filter")),
+            menu_lines: ScrollHandle::new(),
+            menu_at: Cell::default(),
+            rows: UniformListScrollHandle::default(),
+            scrolled_for: Cell::default(),
+            brings: Rc::default(),
+        }
+    }
+
+    /// The field of the words. What happens to it is told to whoever subscribes, and [`JournalPane::command_of`] says what
+    /// that means.
+    pub fn field(&self) -> &Entity<InputState> {
+        &self.words
+    }
+
+    /// The command that something that happened to the field runs, while the journal shows `view` and the keys are at
+    /// `focus`.
+    pub fn command_of(
+        &self,
+        event: &InputEvent,
+        view: &JournalView,
+        focus: Focus,
+        cx: &App,
+    ) -> Option<JournalCommand> {
+        match (event, focus) {
+            (InputEvent::Change, _) => {
+                let words = self.words.read(cx).value().to_string();
+                (view.filter.words != words).then_some(JournalCommand::FilterByWords(words))
+            }
+            (InputEvent::Focus, Focus::Commands | Focus::Tab) => Some(JournalCommand::GoToWords),
+            (InputEvent::Blur, Focus::TextInPlace) => Some(JournalCommand::LeaveWords),
+            (InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. }, _) => None,
+        }
+    }
+
+    pub fn has_the_keys(&self, window: &Window, cx: &App) -> bool {
+        self.words.focus_handle(cx).is_focused(window)
+    }
+
+    pub fn take_the_keys(&self, window: &mut Window, cx: &mut App) {
+        self.words.update(cx, |words, cx| words.focus(window, cx));
+    }
+
+    /// Puts the words of `view` in their field, and remembers what has to come in sight, when it has another entry or line
+    /// selected or went to the newest.
+    pub fn show(&self, view: &JournalView, window: &mut Window, cx: &mut App) {
+        let words = &view.filter.words;
+        if self.words.read(cx).value().as_ref() != words {
+            self.words
+                .update(cx, |field, cx| field.set_value(words.clone(), window, cx));
+        }
+        let menu_at = view.menu.as_ref().map(|it| it.at);
+        if self.menu_at.replace(menu_at) != menu_at
+            && let Some(at) = menu_at
+        {
+            self.menu_lines.scroll_to_item(at);
+        }
         let entries = view.entries.as_ref();
         let selected = view.place().and_then(|at| entries?.get(at));
         let selected = selected.map(|it| it.number.get());
@@ -128,11 +196,22 @@ impl JournalPane {
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(names(room, theme))
+                .child(names(self, view, room, theme, run))
                 .child(self.entries(entries, view, room, around.clock, theme, run)),
             None => {
-                let (line, under) = words::no_entry(around.connection, view.older);
-                nothing(line, under, theme).size_full()
+                let (line, under) = words::no_entry(around.connection, view.older, &view.filter);
+                let says = nothing(line, under, theme);
+                let says = says.children(view.filter.is_narrowed().then(|| widen(theme, run)));
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(
+                        view.entries
+                            .is_some()
+                            .then(|| names(self, view, room, theme, run)),
+                    )
+                    .child(says)
             }
         };
         let came = (view.came > 0).then(|| came(view.came, theme, run));
@@ -140,7 +219,7 @@ impl JournalPane {
             .size_full()
             .flex()
             .flex_col()
-            .child(head(before, says, theme))
+            .child(head(self, before, says, view, theme, run))
             .children(faults)
             .child(
                 div()
@@ -222,27 +301,6 @@ impl JournalPane {
     }
 }
 
-fn head(before: Option<AnyElement>, says: Option<Div>, theme: &Theme) -> Div {
-    div()
-        .h(px(HEAD_HEIGHT))
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(14.))
-        .pl(px(if before.is_some() { 0. } else { MARGIN }))
-        .pr(px(MARGIN))
-        .children(before)
-        .child(div().font_weight(FontWeight::SEMIBOLD).child("Journal"))
-        .child(
-            div()
-                .text_size(theme.small_size)
-                .text_color(theme.muted)
-                .child("Facts"),
-        )
-        .child(div().flex_1())
-        .children(says)
-}
-
 /// What a line has in its columns.
 struct Cells {
     time: Div,
@@ -314,23 +372,6 @@ fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room) -> E {
         .child(fixed(who, who_width).truncate())
         .child(fixed(icon, ICON_WIDTH))
         .child(rest)
-}
-
-/// The line that says what each column has.
-fn names(room: Room, theme: &Theme) -> Div {
-    let named = |name: &'static str| div().child(name);
-    let columns = Cells {
-        time: named("Time"),
-        who: named("Who"),
-        icon: div(),
-        what: named("What"),
-        pull_request: div(),
-        place: Some(named("Where")),
-    };
-    cells(div(), columns, room)
-        .border_color(theme.line)
-        .text_size(theme.small_size)
-        .text_color(theme.faint)
 }
 
 fn day(day: &str, date: Option<&str>, theme: &Theme) -> Div {
@@ -460,7 +501,12 @@ fn pill(says: String, theme: &Theme) -> Div {
 }
 
 fn icon(sign: Sign, theme: &Theme) -> gpui::Svg {
-    let (icon, colour): (Icon, Hsla) = match sign {
+    let (icon, colour) = sign_as_drawn(sign, theme);
+    icon.in_colour(colour)
+}
+
+fn sign_as_drawn(sign: Sign, theme: &Theme) -> (Icon, Hsla) {
+    match sign {
         Sign::Done => (Icon::Tick, theme.green),
         Sign::Failed => (Icon::Cross, theme.red),
         Sign::Waits => (Icon::StandsStill, theme.blue),
@@ -475,8 +521,22 @@ fn icon(sign: Sign, theme: &Theme) -> gpui::Svg {
         Sign::Forge => (Icon::LeadsOut, theme.muted),
         Sign::Daemon => (Icon::Daemon, theme.muted),
         Sign::Unknown => (Icon::Question, theme.muted),
-    };
-    icon.in_colour(colour)
+    }
+}
+
+/// What lists everything again that the filter leaves out.
+fn widen(theme: &Theme, run: &Run) -> Stateful<Div> {
+    let run = Rc::clone(run);
+    div()
+        .id("widen-the-journal")
+        .debug_selector(|| "widen-the-journal".to_owned())
+        .mt(px(8.))
+        .cursor_pointer()
+        .text_color(theme.accent_text)
+        .on_click(once(move |window, cx| {
+            run(JournalCommand::Widen, window, cx);
+        }))
+        .child("End the filter")
 }
 
 /// What came while I read, over the top of the list.

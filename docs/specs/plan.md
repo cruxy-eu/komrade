@@ -947,7 +947,8 @@ Delivers:
 - `komrade_hq_journal`, in four parts:
   1. The place, with the [facts of the tail](domains/journal.md#what-is-built-of-it) as a list, live, and an entry that opens.
      Built.
-  2. The filter.
+  2. The [filter](domains/journal.md#what-is-built-of-it), in HQ alone.
+     Built.
   3. The budget of each forge, which the live state of the journal says then.
   4. The conversation: which message an entry replies to is kept, and drawn as a thread.
      Built: an entry of a message keeps and says which one it replies to, and `komrade journal` prints it.
