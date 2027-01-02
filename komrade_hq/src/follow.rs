@@ -30,7 +30,7 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_mail::replies::{Outcome, RepliesInput};
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_questions::{AnswerOutcome, LogSaid, LookedUp, QuestionsInput};
+use komrade_hq_questions::{AnswerOutcome, CodeSaid, LogSaid, LookedUp, QuestionsInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
@@ -502,6 +502,15 @@ async fn serve(
                     let said = log_said(questions.read_log(read.clone()).await);
                     let came = QuestionsInput::LogRead { read, said };
                     // A window that is gone needs no input.
+                    let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
+                });
+            }
+            Effect::ReadCode(question) => {
+                let (questions, arrived) = (questions.clone(), arrived.clone());
+                tokio::spawn(async move {
+                    let said = code_said(questions.read_question(question.clone()).await);
+                    let came = QuestionsInput::CodeRead { question, said };
+                    // As above.
                     let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
                 });
             }
@@ -1665,6 +1674,18 @@ fn looked_up(answer: Result<Result<OneQuestion, ReadQuestionError>, SendError>) 
         )
         | Err(_) => LookedUp::NotSaid,
     }
+}
+
+fn code_said(answer: Result<Result<OneQuestion, ReadQuestionError>, SendError>) -> CodeSaid {
+    let reason = match answer {
+        Ok(Ok(OneQuestion::Open { question })) => return CodeSaid::Code(question.question.code),
+        Ok(Ok(OneQuestion::Over { over })) => return CodeSaid::Code(over.question.code),
+        Ok(Ok(OneQuestion::Unreadable { reason })) => reason,
+        Ok(Ok(OneQuestion::Unknown)) => "this app does not know what the daemon says".to_owned(),
+        Ok(Err(error)) => error.to_string(),
+        Err(error) => error.to_string(),
+    };
+    CodeSaid::NotRead { reason }
 }
 
 fn log_said(answer: Result<Result<LogPage, ReadLogError>, SendError>) -> LogSaid {

@@ -349,6 +349,7 @@ mod tests {
     use komrade_journal_api::{Kind, UnreadableEntry};
 
     use super::*;
+    use komrade_journal_api::Class;
 
     const MOST: usize = 3;
 
@@ -358,6 +359,7 @@ mod tests {
             at: "2026-12-28T13:57:40Z".parse().unwrap(),
             actor: None,
             subject: None,
+            class: Class::Fact,
             kind: Kind::EventsMissed { events: number },
         }
     }

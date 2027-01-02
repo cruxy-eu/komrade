@@ -476,12 +476,6 @@ fn what_cannot_be_adopted_is_refused_and_says_why() {
             path: "/git/kp/___".into()
         }
     );
-    assert_eq!(
-        hub.outside()
-            .map(|found| found.worktree.path)
-            .collect::<Vec<_>>(),
-        [Path::new("/git/notes")]
-    );
 }
 
 #[test]

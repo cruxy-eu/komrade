@@ -139,9 +139,8 @@ fn names_of(occupants: &BTreeSet<Occupant>) -> String {
 pub(super) struct Removing {
     path: PathBuf,
     pub(super) what: WhatToRemove,
-    /// None when it is in none.
-    project: Option<ProjectName>,
-    /// The directory of that project, or of its configured project.
+    project: ProjectName,
+    /// The directory of that project.
     within: PathBuf,
     lose_work: BTreeSet<PathBuf>,
     /// What may end.
@@ -196,22 +195,15 @@ impl Workspaces {
         lose_work: BTreeSet<PathBuf>,
         end: BTreeSet<SessionId>,
     ) -> Result<Removing, RemoveCheckoutError> {
-        let (project, within, kind) = match self.project_at(&path) {
-            Some((name, project, _)) => {
-                let contents = project.contents();
-                contents.map_err(|not_ready| not_ready_to_remove(name, not_ready))?;
-                let mut found = self.found.worktrees.iter();
-                let within = project.stated.directory.clone().unwrap_or_default();
-                let kind = found.find(|it| it.path == path).map(|it| it.kind);
-                (Some(name.clone()), within, kind)
-            }
-            None => {
-                let Some(outside) = self.outside().find(|it| it.worktree.path == path) else {
-                    return Err(RemoveCheckoutError::NoProject { path });
-                };
-                (None, outside.within(), Some(outside.worktree.kind))
-            }
+        let Some((name, project, _)) = self.project_at(&path) else {
+            return Err(RemoveCheckoutError::NoProject { path });
         };
+        let contents = project.contents();
+        contents.map_err(|not_ready| not_ready_to_remove(name, not_ready))?;
+        let mut found = self.found.worktrees.iter();
+        let kind = found.find(|it| it.path == path).map(|it| it.kind);
+        let within = project.stated.directory.clone().unwrap_or_default();
+        let project = name.clone();
         self.every_project_is_loaded()?;
         if let Some(workspace) = self.owner_at(&path) {
             let workspace = workspace.clone();
@@ -624,9 +616,7 @@ impl Workspaces {
         };
         let is_gone = |path: &Path| path.starts_with(&removing.path);
         self.found.retain(|path| !is_gone(path));
-        self.outside.is_gone(&removing.path);
-        let project = removing.project.as_ref();
-        if let Some(project) = project.and_then(|name| self.projects.get_mut(name)) {
+        if let Some(project) = self.projects.get_mut(&removing.project) {
             project.is_cleared = true;
         }
         let mut outputs = vec![
@@ -644,7 +634,7 @@ impl Workspaces {
         ];
         if removing.what == WhatToRemove::Clone {
             // Its worktrees elsewhere cannot be read any more.
-            outputs.extend(self.search_all());
+            outputs.extend(self.look_again());
         }
         outputs
     }

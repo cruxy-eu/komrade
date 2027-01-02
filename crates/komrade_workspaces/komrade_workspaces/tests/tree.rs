@@ -8,10 +8,10 @@ use komrade_kernel::{AskedBy, ProjectName, Repository, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, AgentIs, Answer, BranchNaming, CloneInProject, Consent, Contents, End,
     EndWorkspaceError, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, Input,
-    KeptWorkspaces, MayEnd, Occupant, Output, OutsideWorktree, Premises, ProjectStatus,
-    ProjectUnavailable, RemoveWorktreeError, Request, RequestId, Tree, TreeKnown, TreeSearch,
-    Unfinished, UnreadableWorkspace, VacateError, WorkAt, WorkToLose, Workspace,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    KeptWorkspaces, MayEnd, Occupant, Output, Premises, ProjectStatus, ProjectUnavailable,
+    RemoveWorktreeError, Request, RequestId, Tree, TreeKnown, TreeSearch, Unfinished,
+    UnreadableWorkspace, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -224,13 +224,6 @@ fn everything_in_a_project_is_in_the_folder_that_its_directories_are() {
     assert_eq!(listed.workspace, authz());
     assert_eq!(listed.directory.as_deref(), Some(Path::new(AUTHZ)));
     assert_eq!(listed.worktrees, [worktree(AUTHZ, "other")]);
-    assert_eq!(
-        tree.outside,
-        [OutsideWorktree {
-            worktree: worktree("/git/notes", "main"),
-            configured_project: None,
-        }]
-    );
 }
 
 #[test]

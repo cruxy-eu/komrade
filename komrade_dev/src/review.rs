@@ -175,7 +175,7 @@ const WORKTREES: [Worktree; 8] = [
         closed: None,
     },
     Worktree {
-        path: "/dev/gadgets/scratch",
+        path: "/dev/null/gadgets/scratch",
         title: "scratch",
         repository: GADGETS,
         branch: "scratch",
@@ -186,7 +186,7 @@ const WORKTREES: [Worktree; 8] = [
         closed: Some((2, "Try another upload")),
     },
     Worktree {
-        path: "/dev/gadgets/icons",
+        path: "/dev/null/gadgets/icons",
         title: "icons",
         repository: GADGETS,
         branch: "feat/icons",
@@ -255,11 +255,11 @@ impl Worktree {
     }
 }
 
-/// The row of a seeded worktree, in the group of a configured project that is called after its repository.
+/// The row of a seeded worktree, in the group of the project that is called after its repository.
 fn worktree_row(worktree: &Worktree) -> StatedRow {
     let change = worktree.change();
     let repository = &change.repository;
-    let project = format!("{}/{}", repository.owner(), repository.name());
+    let project = repository.name().to_owned();
     let mut attachments = vec![Attachment::Worktree {
         path: PathBuf::from(worktree.path),
     }];
@@ -275,7 +275,7 @@ fn worktree_row(worktree: &Worktree) -> StatedRow {
     });
     StatedRow {
         group: Some(StatedGroup {
-            id: GroupId::new(&format!("configured-project:{project}")),
+            id: GroupId::new(&format!("project:{project}")),
             title: Some(project),
         }),
         parent: worktree.under.map(row_id),
@@ -805,11 +805,11 @@ mod tests {
             [
                 (None, vec!["This row has nothing attached"]),
                 (
-                    Some("acme/gadgets"),
+                    Some("gadgets"),
                     vec!["scratch", "icons", "Retry the upload"]
                 ),
                 (
-                    Some("acme/widgets"),
+                    Some("widgets"),
                     vec![
                         "main",
                         "auth",

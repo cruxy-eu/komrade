@@ -359,7 +359,7 @@ mod tests {
     use komrade_session_files::SessionFiles;
     use komrade_sessions_server::SessionsContext;
     use komrade_workspaces::{
-        BranchNaming, HubProject, Input, KeptWorkspaces, Layout, MemoryCheckouts, MemoryOutside,
+        BranchNaming, HubProject, Input, KeptWorkspaces, Layout, MemoryCheckouts,
         MemoryWorkspaceStores, WorkToLose as Work, Workspace, WorkspaceRepository, WorkspaceStore,
         WorkspaceStores, Workspaces,
     };
@@ -496,7 +496,6 @@ mod tests {
             OnDisk(stores),
             SessionsInWorkspaces(Arc::clone(&mounted)),
             ForgesInReview(None),
-            MemoryOutside::default(),
             "laptop".parse().unwrap(),
             StatedProjects {
                 projects: vec![kp_at(directory)],
@@ -522,7 +521,6 @@ mod tests {
             NoWorkspaces::default(),
             SessionsInWorkspaces(Arc::clone(&mounted)),
             ForgesInReview(None),
-            MemoryOutside::default(),
             "laptop".parse().unwrap(),
             StatedProjects::default(),
             RunId::from_random_bits(1),

@@ -15,6 +15,7 @@ mod radio;
 pub mod session;
 mod stamp;
 mod stop;
+mod typed_code;
 mod typed_question;
 mod whoami;
 pub mod workspace;

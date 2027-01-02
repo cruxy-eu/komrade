@@ -71,7 +71,15 @@ pub(crate) fn entry(entry: &core::Entry) -> api::Entry {
         at: *at,
         actor: happened.actor.as_ref().map(actor),
         subject: happened.subject.as_ref().map(subject),
+        class: class(happened.kind.class()),
         kind: kind(&happened.kind),
+    }
+}
+
+fn class(class: core::Class) -> api::Class {
+    match class {
+        core::Class::Fact => api::Class::Fact,
+        core::Class::Traffic => api::Class::Traffic,
     }
 }
 
@@ -158,11 +166,16 @@ fn kind(kind: &core::Kind) -> api::Kind {
             to: agent_status(*to),
             became_at: *became_at,
         },
-        core::Kind::MessageSent { to, of } => api::Kind::MessageSent {
+        core::Kind::MessageSent { to, of, replies_to } => api::Kind::MessageSent {
             to: to.clone(),
             of: match of {
                 core::MessageKind::Note => api::MessageKind::Note,
                 core::MessageKind::Escalation => api::MessageKind::Escalation,
+            },
+            replies_to: match replies_to {
+                core::RepliesTo::Message(id) => api::RepliesTo::Message { id: id.clone() },
+                core::RepliesTo::Nothing => api::RepliesTo::Nothing,
+                core::RepliesTo::NotKnown => api::RepliesTo::Unknown,
             },
         },
         core::Kind::MessageHandedOver { to } => api::Kind::MessageHandedOver { to: to.clone() },
@@ -415,18 +428,77 @@ mod tests {
         ] {
             assert_eq!(actor(&said), expected);
         }
-        for (said, expected) in [
-            (core::MessageKind::Note, api::MessageKind::Note),
-            (core::MessageKind::Escalation, api::MessageKind::Escalation),
+        let to = || "tom".parse().unwrap();
+        let id = || "msg-7f3a9c-812".parse().unwrap();
+        for (of, replies_to, said_of, said_replies_to) in [
+            (
+                core::MessageKind::Note,
+                core::RepliesTo::Message(id()),
+                api::MessageKind::Note,
+                api::RepliesTo::Message { id: id() },
+            ),
+            (
+                core::MessageKind::Escalation,
+                core::RepliesTo::Nothing,
+                api::MessageKind::Escalation,
+                api::RepliesTo::Nothing,
+            ),
+            (
+                core::MessageKind::Note,
+                core::RepliesTo::NotKnown,
+                api::MessageKind::Note,
+                api::RepliesTo::Unknown,
+            ),
         ] {
-            let to = || "tom".parse().unwrap();
-            assert_eq!(
-                kind(&core::Kind::MessageSent { to: to(), of: said }),
-                api::Kind::MessageSent {
+            let sent = core::Kind::MessageSent {
+                to: to(),
+                of,
+                replies_to,
+            };
+            let expected = api::Kind::MessageSent {
+                to: to(),
+                of: said_of,
+                replies_to: said_replies_to,
+            };
+            assert_eq!(kind(&sent), expected);
+        }
+    }
+
+    #[test]
+    fn an_entry_says_whether_it_is_a_fact_or_traffic() {
+        let asked = core::Kind::ForgeAsked {
+            question: core::ForgeQuestion::PullRequests,
+            because: core::AskedBecause::ToldToAsk,
+            took_ms: 230,
+            outcome: core::AskOutcome::NotSignedIn,
+        };
+        let to = || "tom".parse().unwrap();
+        for (kind, expected) in [
+            (asked, api::Class::Traffic),
+            (
+                core::Kind::MessageHandedOver { to: to() },
+                api::Class::Traffic,
+            ),
+            (
+                core::Kind::MessageSent {
                     to: to(),
-                    of: expected
-                }
-            );
+                    of: core::MessageKind::Note,
+                    replies_to: core::RepliesTo::Nothing,
+                },
+                api::Class::Fact,
+            ),
+            (core::Kind::SessionStarted, api::Class::Fact),
+        ] {
+            let kept = core::Entry {
+                number: core::EntryNumber::FIRST,
+                at: noon(),
+                happened: core::Happened {
+                    actor: None,
+                    subject: None,
+                    kind,
+                },
+            };
+            assert_eq!(entry(&kept).class, expected, "{kept:?}");
         }
     }
 

@@ -120,7 +120,7 @@ impl Proofs for NotKnownAtFirst {
 /// As many bytes as one message to an agent has here.
 const LONGEST_MESSAGE: usize = 64 * 1024;
 const WIDGETS: &str = "example.com/acme/widgets";
-const PROJECT: &str = "configured-project:acme/widgets";
+const PROJECT: &str = "repository:example.com/acme/widgets";
 const BRANCH: &str = "feature/one";
 const NUMBER: u64 = 1;
 const FIRST_RUN: u64 = 1;
@@ -2158,6 +2158,7 @@ impl AgentsAsk {
                 refs: Vec::new(),
                 standing: komrade_questions_api::Standing::StandsStill,
                 facts: komrade_questions_api::Facts::default(),
+                code: vec![],
                 asked: Asked::Choice { parts: Vec::new() },
                 asked_at: nine(),
             },
@@ -3065,6 +3066,7 @@ fn happened(number: u64) -> Entry {
         at: nine(),
         actor: None,
         subject: None,
+        class: komrade_journal_client::Class::Fact,
         kind: komrade_journal_client::Kind::EventsMissed { events: number },
     }
 }

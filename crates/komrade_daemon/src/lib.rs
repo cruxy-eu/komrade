@@ -14,7 +14,6 @@ mod agents_seen;
 mod agents_starting;
 mod askers;
 mod checkouts;
-mod configured_projects;
 mod control;
 mod convert;
 mod couriers;

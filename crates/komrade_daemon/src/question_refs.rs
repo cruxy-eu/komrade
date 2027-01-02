@@ -97,8 +97,7 @@ mod tests {
             "discovered": [],
             "folders": [folder],
         });
-        let tree: Tree =
-            serde_json::from_value(json!({ "projects": [project], "outside": [] })).unwrap();
+        let tree: Tree = serde_json::from_value(json!({ "projects": [project] })).unwrap();
         let branches = |address: &str| {
             let all = checked_out(&tree, &address.parse().unwrap());
             let all = all.into_iter().map(|it| it.branch.to_string());

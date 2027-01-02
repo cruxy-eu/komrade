@@ -484,6 +484,7 @@ fn moved(message: &Message) -> Moved {
         from: message.from.clone(),
         to: message.to.clone(),
         kind: message.kind,
+        replies_to: message.replied_to().map(|it| it.message.clone()),
         at: message.sent_at,
     }
 }
