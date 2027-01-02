@@ -77,7 +77,7 @@ pub use ending::{
 pub use signs::Sign;
 pub use state::{
     InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, LEFT_OUT, SelectedRow,
-    SessionsMessage,
+    SessionOfThen, SessionsMessage,
 };
 pub use tiles::Under;
 pub use view::{

@@ -457,6 +457,52 @@ fn a_reply_to_what_is_not_listed_any_more_is_the_first_and_the_conversation_says
 }
 
 #[test]
+fn a_conversation_began_before_unless_the_message_that_opened_its_safehouse_is_listed() {
+    let goes_on = reads(vec![sent(5, 1, RepliesTo::Nothing), sent(6, 1, to(5))], 6);
+    let expected = (vec![(5, 0), (6, 1)], Begins::Before);
+    assert_eq!(conversation(&goes_on), Some(expected));
+
+    let alone = reads(vec![sent(5, 1, to(1))], 5);
+    assert_eq!(conversation(&alone), Some((vec![(5, 0)], Begins::Before)));
+}
+
+#[test]
+fn a_line_that_the_tail_lets_go_of_stays_while_i_read_and_opens_nothing() {
+    let mut journal = JournalState::new();
+    journal.handle(JournalInput::InSight(Sight::InFront));
+    let state = Tail {
+        most: 2,
+        entries: vec![sent(1, 1, RepliesTo::Nothing), sent(2, 1, to(1))].into(),
+        ..tail([])
+    };
+    journal.handle(snapshot(1, state));
+    does(&mut journal, presses(2));
+    let entry = Box::new(sent(3, 1, to(2)));
+    journal.handle(changed(JournalChange::EntryAdded { entry }));
+
+    let as_it_opened = Some((vec![(1, 0), (2, 1)], Begins::Here));
+    assert_eq!(conversation(&journal), as_it_opened);
+    does(
+        &mut journal,
+        JournalCommand::OpenEntry(1.try_into().unwrap()),
+    );
+    assert_eq!(open(journal.view()), Some(2));
+    assert_eq!(conversation(&journal), as_it_opened);
+}
+
+#[test]
+fn what_the_filter_had_hidden_is_not_new_when_it_gives_way() {
+    let entries = vec![sent(1, 1, RepliesTo::Nothing), handed(2, 1), handed(3, 1)];
+    let mut journal = reads(entries, 1);
+    does(
+        &mut journal,
+        JournalCommand::OpenEntry(2.try_into().unwrap()),
+    );
+    assert_eq!(listed(journal.view()), [3, 2, 1]);
+    assert_eq!(journal.view().came, 0);
+}
+
+#[test]
 fn a_message_of_which_nothing_says_whether_it_is_a_reply_says_so() {
     let clock = Clock {
         now: now(),
@@ -622,7 +668,7 @@ fn a_line_of_the_conversation_that_came_while_i_read_can_be_opened() {
 }
 
 #[test]
-fn a_number_that_is_given_again_brings_nothing_new_into_the_conversation_that_i_read() {
+fn a_conversation_stays_after_another_run_of_the_daemon_and_opens_nothing_else_by_an_old_number() {
     let first = || vec![sent(1, 1, RepliesTo::Nothing), sent(2, 1, to(1))];
     let mut before = first();
     before.push(sent(3, 1, to(1)));
@@ -636,8 +682,18 @@ fn a_number_that_is_given_again_brings_nothing_new_into_the_conversation_that_i_
     journal.handle(snapshot(2, again));
     let entry = Box::new(sent(3, 1, to(2)));
     journal.handle(changed(JournalChange::EntryAdded { entry }));
-    let expected = (vec![(1, 0), (2, 1)], Begins::Here);
-    assert_eq!(conversation(&journal), Some(expected));
+    let as_it_opened = Some((vec![(1, 0), (2, 1), (3, 1)], Begins::Here));
+    assert_eq!(conversation(&journal), as_it_opened);
+
+    does(
+        &mut journal,
+        JournalCommand::OpenEntry(3.try_into().unwrap()),
+    );
+    assert_eq!(open(journal.view()), Some(2));
+    does(&mut journal, JournalCommand::GoToTheNewest);
+    does(&mut journal, presses(3));
+    let as_it_is_now = Some((vec![(1, 0), (2, 1), (3, 2)], Begins::Here));
+    assert_eq!(conversation(&journal), as_it_is_now);
 }
 
 /// The place in front, over the journal of the fixtures.

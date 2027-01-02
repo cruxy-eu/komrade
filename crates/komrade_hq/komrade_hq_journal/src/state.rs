@@ -197,27 +197,19 @@ pub enum Older {
 }
 
 /// The entry that I am at, by its number.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct At {
     number: NonZeroU64,
     panel: Panel,
-    /// The number of the newest entry as I came to it. Its conversation goes as far, so nothing moves in it as I read.
-    until: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 enum Panel {
     Closed,
-    Open,
-}
-
-impl Panel {
-    fn turned(self) -> Self {
-        match self {
-            Self::Closed => Self::Open,
-            Self::Open => Self::Closed,
-        }
-    }
+    Open {
+        /// As it was when the entry opened, so nothing moves in it while I read.
+        conversation: Option<Conversation>,
+    },
 }
 
 /// The state of the journal in one window.
@@ -226,7 +218,7 @@ pub struct JournalState {
     sight: Sight,
     /// What the daemon said last, of this run of it.
     said: Option<(RunId, Tail)>,
-    /// While I read, the number of the newest entry that is listed.
+    /// While I read, the number of the newest entry that may be listed.
     holds_at: Option<u64>,
     at: Option<At>,
     view: JournalView,
@@ -306,11 +298,7 @@ impl JournalState {
             // What the run before gave from here on was not kept.
             let from = tail.started;
             self.at.take_if(|at| at.number >= from);
-            let last = from.get() - 1;
-            self.holds_at = self.holds_at.map(|at| at.min(last));
-            if let Some(at) = &mut self.at {
-                at.until = at.until.min(last);
-            }
+            self.holds_at = self.holds_at.map(|at| at.min(from.get() - 1));
         }
     }
 
@@ -361,13 +349,13 @@ impl JournalState {
     /// Says where the entry is that I am at, and what is open of it. I am at none that is listed no more.
     fn points(&mut self) {
         let entries = self.view.entries.as_deref().map_or(&[][..], Vec::as_slice);
-        let selected = self.at.and_then(|at| {
+        let selected = self.at.as_ref().and_then(|at| {
             let place = entries.iter().position(|it| it.number == at.number)?;
-            let open = match at.panel {
+            let open = match &at.panel {
                 Panel::Closed => None,
-                Panel::Open => Some(OpenView {
+                Panel::Open { conversation } => Some(OpenView {
                     kept: self.kept(&entries[place]),
-                    conversation: self.conversation(&entries[place]),
+                    conversation: conversation.clone(),
                     ways: Way::of(&entries[place]),
                     entry: entries[place].clone(),
                 }),
@@ -380,11 +368,25 @@ impl JournalState {
         self.view.selected = selected;
     }
 
-    fn conversation(&self, entry: &Entry) -> Option<Conversation> {
+    /// The entry `number` as it opens now.
+    fn opened(&self, number: NonZeroU64) -> Panel {
+        let entries = || self.said.iter().flat_map(|(_, tail)| &tail.entries);
+        let entry = entries().find(|it| it.number == number);
+        Panel::Open {
+            conversation: entry.and_then(|it| Conversation::of(it, entries())),
+        }
+    }
+
+    /// The line `number` of the conversation that I read, for as long as the daemon has its entry.
+    fn line(&self, number: NonZeroU64) -> Option<&Entry> {
+        let conversation = self.view.open()?.conversation.as_ref()?;
+        let line = conversation
+            .lines
+            .iter()
+            .find(|it| it.entry.number == number)?;
         let (_, tail) = self.said.as_ref()?;
-        let until = self.at?.until;
-        let had_happened = |it: &&Entry| it.number.get() <= until;
-        Conversation::of(entry, tail.entries.iter().filter(had_happened))
+        // After another run of the daemon the number may be that of something else.
+        tail.entries.iter().find(|it| **it == line.entry)
     }
 
     fn kept(&self, entry: &Entry) -> Kept {
@@ -408,29 +410,39 @@ impl JournalState {
             JournalCommand::Next => self.goes_by(|at| at.saturating_add(1)),
             JournalCommand::Previous => self.goes_by(|at| at.saturating_sub(1)),
             JournalCommand::Press(number) => {
-                let before = self.at.filter(|at| at.number == number);
-                let panel = before.map_or(Panel::Open, |at| at.panel.turned());
-                self.comes_to(number, panel);
+                let before = self.at.as_ref().filter(|at| at.number == number);
+                let panel = match before.map(|at| &at.panel) {
+                    Some(Panel::Open { .. }) => Panel::Closed,
+                    Some(Panel::Closed) | None => self.opened(number),
+                };
+                self.at = Some(At { number, panel });
             }
             JournalCommand::OpenOrClose => {
-                if let Some(at) = &mut self.at {
-                    at.panel = at.panel.turned();
+                if let Some(At { number, panel }) = self.at.take() {
+                    let panel = match panel {
+                        Panel::Open { .. } => Panel::Closed,
+                        Panel::Closed => self.opened(number),
+                    };
+                    self.at = Some(At { number, panel });
                 }
             }
             JournalCommand::Leave => {
-                self.at = self.at.and_then(|at| match at.panel {
-                    Panel::Open => Some(At {
+                self.at = self.at.take().and_then(|at| match at.panel {
+                    Panel::Open { .. } => Some(At {
                         panel: Panel::Closed,
-                        ..at
+                        number: at.number,
                     }),
                     Panel::Closed => None,
                 });
             }
             JournalCommand::GoToTheNewest => self.goes_to_the_newest(),
             JournalCommand::OpenEntry(number) => {
-                self.lets_in(number);
-                self.comes_to(number, Panel::Open);
-                self.lists();
+                if let Some(entry) = self.line(number).cloned() {
+                    self.lets_in(&entry);
+                    let panel = self.opened(number);
+                    self.at = Some(At { number, panel });
+                    self.lists();
+                }
             }
             JournalCommand::GoTo(way) => return self.leads(way),
             JournalCommand::Scrolled(reading_at) => self.view.reading_at = reading_at,
@@ -484,12 +496,8 @@ impl JournalState {
         self.goes_to_the_newest();
     }
 
-    /// Lists the entry `number`: what of the filter leaves it out gives way, and it waits no longer.
-    fn lets_in(&mut self, number: NonZeroU64) {
-        let entries = self.said.iter().flat_map(|(_, tail)| &tail.entries);
-        let Some(entry) = entries.into_iter().find(|it| it.number == number) else {
-            return;
-        };
+    /// Lists `entry`: what of the filter leaves it out gives way, and it waits no longer.
+    fn lets_in(&mut self, entry: &Entry) {
         let filter = &mut self.view.filter;
         if !filter.lets_in(entry) {
             *filter = filter.widened();
@@ -497,7 +505,7 @@ impl JournalState {
         if !filter.lets_in(entry) {
             filter.shows(Shown::Everything);
         }
-        self.holds_at = self.holds_at.map(|at| at.max(number.get()));
+        self.holds_at = self.holds_at.map(|at| at.max(entry.number.get()));
     }
 
     fn goes_to_a_line(&mut self, to: impl Fn(usize) -> usize) {
@@ -520,19 +528,12 @@ impl JournalState {
         let entries = self.view.entries.as_deref().map_or(&[][..], Vec::as_slice);
         let last = entries.len().saturating_sub(1);
         let place = self.view.place().map_or(0, |at| to(at).min(last));
-        let panel = self.at.map_or(Panel::Closed, |at| at.panel);
-        match entries.get(place).map(|it| it.number) {
-            Some(number) => self.comes_to(number, panel),
-            None => self.at = None,
-        }
-    }
-
-    fn comes_to(&mut self, number: NonZeroU64, panel: Panel) {
-        let newest = self.said.as_ref().and_then(|(_, tail)| tail.entries.back());
-        self.at = Some(At {
-            number,
-            panel,
-            until: newest.map_or(0, |it| it.number.get()),
+        self.at = entries.get(place).map(|it| At {
+            number: it.number,
+            panel: match self.at.as_ref().map(|at| &at.panel) {
+                Some(Panel::Open { .. }) => self.opened(it.number),
+                Some(Panel::Closed) | None => Panel::Closed,
+            },
         });
     }
 
@@ -548,8 +549,8 @@ impl JournalState {
             return;
         }
         if self.holds_at.is_none() {
-            let entries = self.view.entries.as_ref();
-            let newest = entries.and_then(|it| it.first());
+            // Of everything, so what the filter hides now is not new once it gives way.
+            let newest = self.said.as_ref().and_then(|(_, tail)| tail.entries.back());
             self.holds_at = newest.map(|it| it.number.get());
         }
         self.points();

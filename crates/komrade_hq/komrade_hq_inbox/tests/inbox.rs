@@ -8,8 +8,8 @@ use komrade_hq_inbox::{
     DisplayOptions, Dot, Empty, EndOutcome, FIELD_KEYS, Filter, Folding, Hangs, HeadingId,
     HeadingView, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
     LEFT_OUT, LeftOut, LineView, QuestionCommand, QuestionView, RowIcon, SearchView, SelectedRow,
-    SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Toward, WorkspaceEnd,
-    fixtures, words,
+    SessionOfThen, SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Toward,
+    WorkspaceEnd, fixtures, words,
 };
 use komrade_hq_shell::{
     ChangeRef, Failure, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
@@ -5766,8 +5766,9 @@ fn whoever_sent_a_message_is_found_by_its_name_and_otherwise_i_am_at_its_workspa
     inbox.handle(InboxInput::Review(fixtures::snapshot_at(now)), now);
     inbox.handle(InboxInput::Sessions(fixtures::sessions_at(now)), now);
     let workspace = "platform/0.19/fail-fetch";
-    let go = |session: &str| InboxInput::GoToSender {
-        sender: format!("{session}@{workspace}").parse().unwrap(),
+    let go = |session: &str| InboxInput::GoToSessionOfThen {
+        workspace: workspace.parse().unwrap(),
+        session: SessionOfThen::Called(session.parse().unwrap()),
     };
     let to_the_workspace = InboxInput::GoToWorkspace {
         workspace: workspace.parse().unwrap(),

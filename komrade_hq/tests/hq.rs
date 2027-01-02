@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
-use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
+use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::factories::{FactoriesCommand, FactoriesEvent};
 use komrade_hq::fronts::{KEPT_AFTER, LeftInFront};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixtures, route};
@@ -4628,6 +4628,51 @@ fn an_entry_of_the_journal_leads_to_its_workspace() {
     assert_eq!(hq.view().front, Screen::Workspace);
     let open = hq.view().tabs.open.map(|it| it.name.clone());
     assert_eq!(open.as_deref(), Some("fail-fetch"));
+}
+
+#[test]
+fn a_session_of_the_journal_that_is_gone_leads_to_its_workspace_with_the_keys_in_the_list_and_says_so()
+ {
+    let mut hq = at_the_journal();
+    let entries = hq.view().journal.entries.clone().expect("the fixtures");
+    let started = entries
+        .iter()
+        .find(|it| matches!(it.kind, komrade_journal_client::Kind::SessionStarted));
+    let gone = komrade_journal_client::Entry {
+        number: entries[0].number.saturating_add(100),
+        subject: Some(komrade_journal_client::Subject::Session {
+            id: "deadbeef".into(),
+            address: Some("claude@platform/0.19/fail-fetch".parse().unwrap()),
+        }),
+        ..started.expect("one started").clone()
+    };
+    let press = Command::Journal(JournalCommand::Press(gone.number));
+    let entry = Box::new(gone);
+    let added = komrade_journal_client::JournalChange::EntryAdded { entry };
+    let change = StreamMessage::Change(Change {
+        revision: Revision::new(2),
+        change: added,
+    });
+    hq.handle(Input::Journal(change), morning());
+    hq.handle(Input::Command(press), morning());
+
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    let Pressed::Runs(goes) = hq.key("s", morning()) else {
+        panic!("it goes to the workspace");
+    };
+    hq.handle(Input::Command(goes), morning());
+
+    let view = hq.view();
+    assert_eq!(view.front, Screen::Workspace);
+    let open = view.tabs.open.map(|it| it.name.clone());
+    assert_eq!(open.as_deref(), Some("fail-fetch"));
+    assert_eq!(view.keys_in, Area::List);
+    let says: Vec<_> = view
+        .toasts
+        .iter()
+        .map(|it| it.toast.title.as_str())
+        .collect();
+    assert_eq!(says, ["The session is gone"]);
 }
 
 #[test]

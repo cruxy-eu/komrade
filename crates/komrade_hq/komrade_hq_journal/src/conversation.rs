@@ -24,7 +24,7 @@ pub struct Said {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Begins {
     Here,
-    /// One of them replies to a message that has no entry here any more.
+    /// The message that opened its safehouse has no entry here any more.
     Before,
 }
 
@@ -42,7 +42,25 @@ impl Conversation {
                     let (id, safehouse) = message_of(entry)?;
                     Some((id, safehouse?, replies_to))
                 }
-                _ => None,
+                Kind::SessionStarted
+                | Kind::SessionEnded
+                | Kind::SessionStatusChanged { .. }
+                | Kind::MainSessionNamed
+                | Kind::WorkspacePlaced
+                | Kind::WorkspaceAdopted
+                | Kind::WorkspaceArchived
+                | Kind::WorkspaceRemoved
+                | Kind::WorkspaceWithdrawn
+                | Kind::ChangeAppeared
+                | Kind::ChangeMoved { .. }
+                | Kind::ChangeLeft
+                | Kind::PullRequestChanged { .. }
+                | Kind::VerdictGiven { .. }
+                | Kind::MessageHandedOver { .. }
+                | Kind::ForgeAsked { .. }
+                | Kind::DaemonStarted { .. }
+                | Kind::EventsMissed { .. }
+                | Kind::Unknown => None,
             })
         };
         let (_, safehouse, _) = sent().find(|(id, ..)| *id == message)?;
@@ -50,7 +68,11 @@ impl Conversation {
         let replies: BTreeMap<&MessageId, &RepliesTo> =
             here.map(|(id, _, replies_to)| (id, replies_to)).collect();
 
-        let mut begins = Begins::Here;
+        let opens_it = |id: &&MessageId| SafehouseId::opened_by(id) == *safehouse;
+        let begins = match replies.keys().any(opens_it) {
+            true => Begins::Here,
+            false => Begins::Before,
+        };
         let mut first = Vec::new();
         let mut under: BTreeMap<&MessageId, Vec<&Entry>> = BTreeMap::new();
         for entry in entries {
@@ -62,13 +84,7 @@ impl Conversation {
             };
             let above = match (&entry.kind, replies_to) {
                 (Kind::MessageHandedOver { .. }, _) => Some(id),
-                (_, RepliesTo::Message { id }) => {
-                    let is_here = replies.contains_key(id);
-                    if !is_here {
-                        begins = Begins::Before;
-                    }
-                    is_here.then_some(id)
-                }
+                (_, RepliesTo::Message { id }) => replies.contains_key(id).then_some(id),
                 (_, RepliesTo::Nothing | RepliesTo::Unknown) => None,
             };
             match above {
@@ -77,7 +93,11 @@ impl Conversation {
             }
         }
         let lines = in_order(first, under);
-        (lines.len() > 1).then_some(Self { lines, begins })
+        let is_alone = match begins {
+            Begins::Here => lines.len() < 2,
+            Begins::Before => false,
+        };
+        (!is_alone).then_some(Self { lines, begins })
     }
 }
 

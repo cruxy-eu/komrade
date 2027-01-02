@@ -636,6 +636,6 @@ fn open(open: &OpenView, clock: Clock, theme: &Theme, run: &Run) -> Stateful<Div
                 ),
         )
         .children(fields)
-        .children(conversation)
         .children(ways)
+        .children(conversation)
 }

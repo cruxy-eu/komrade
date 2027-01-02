@@ -21,7 +21,8 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
-    InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
+    InboxMessage, InboxState, InboxView, QuestionView, SessionOfThen, SessionsMessage, Toward,
+    WorkspaceEnd,
 };
 use komrade_hq_journal::{
     JournalCommand, JournalEvent, JournalInput, JournalMessage, JournalState, JournalView, Sight,
@@ -794,13 +795,17 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }
         Event::Journal(JournalEvent::SessionAsked { workspace, session }) => {
-            vec![Routed::Inbox(InboxInput::GoToSession {
+            let session = SessionOfThen::Known(session);
+            vec![Routed::Inbox(InboxInput::GoToSessionOfThen {
                 workspace,
                 session,
             })]
         }
         Event::Journal(JournalEvent::SenderAsked(sender)) => {
-            vec![Routed::Inbox(InboxInput::GoToSender { sender })]
+            vec![Routed::Inbox(InboxInput::GoToSessionOfThen {
+                workspace: sender.workspace,
+                session: SessionOfThen::Called(sender.session),
+            })]
         }
         Event::Journal(JournalEvent::ChangesAsked(change)) => {
             let goes = InboxCommand::GoToChange { change };
