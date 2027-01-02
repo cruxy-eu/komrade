@@ -905,7 +905,9 @@ impl HqWindow {
         if view.focus == Focus::Menu {
             return;
         }
-        let command = self.mail.command_of(event, view.mail, view.focus, cx);
+        let command = self
+            .mail
+            .command_of(event, view.mail, view.focus, window, cx);
         if let Some(command) = command {
             self.command(Command::Mail(command), window, cx);
         }
@@ -923,7 +925,9 @@ impl HqWindow {
         if view.focus == Focus::Menu {
             return;
         }
-        let command = self.journal.command_of(event, view.journal, view.focus, cx);
+        let command = self
+            .journal
+            .command_of(event, view.journal, view.focus, window, cx);
         if let Some(command) = command {
             self.command(Command::Journal(command), window, cx);
         }
@@ -2522,6 +2526,25 @@ mod tests {
         click(&mut cx, everything.center(), 1);
         cx.simulate_keystrokes("escape");
         assert!(count(&mut cx) > all);
+    }
+
+    #[gpui::test]
+    fn a_field_of_a_place_keeps_the_keys_while_another_window_is_in_front(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        for screen in [Screen::Journal, Screen::WalkieTalkie] {
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    hq.command(Command::Shell(ShellCommand::Show(screen)), window, cx);
+                });
+            });
+            cx.simulate_keystrokes("/");
+            cx.simulate_input("a");
+            cx.deactivate_window();
+            cx.run_until_parked();
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+            cx.update(|_, cx| assert_eq!(hq.read(cx).hq.focus(), Focus::TextInPlace, "{screen:?}"));
+        }
     }
 
     #[gpui::test]
