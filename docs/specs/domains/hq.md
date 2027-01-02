@@ -559,6 +559,7 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
   The line between two panes covers no cell.
   *Assumed*: the mouse has that line two points beside it too, so a press on the very edge of a cell there drags the line.
 - **The lines of boxes join** from cell to cell and from row to row, light, heavy, double and dashed ones: HQ draws them, and no font does.
+- **The separators of a prompt fill their cell**, the arrows, the round ends and the slanted ones (U+E0B0 to U+E0BF, U+E0D6 and U+E0D7): HQ draws them too, so there is no step above or below one, no seam to the colour next to it, and no need of a Nerd Font.
 - **The symbols of a Nerd Font are drawn from one that is installed**, when the font of the terminal lacks them, as those in the prompts of a shell.
   One of symbols alone comes first, then one whose symbols are as wide as a letter, then any other.
   A symbol stays in its cells, and is drawn smaller when it is wider than those.
@@ -747,9 +748,18 @@ One that my mailbox does not know yet is one that I did not read.
   When the daemon is back with an archive of before, the safehouse is read from its start.
   One that the daemon does not serve is asked for again when my mailbox is back, because another daemon may serve it.
 
+- **A safehouse that I have no part in opens there too**, from an entry of the [journal](journal.md#what-is-built-of-it), and only to read.
+  It is in the list until I go to another one.
+  Nothing in it is marked as read.
+  *Assumed*: there is no field and no "Reply", because a message of mine would give me a part in it.
+  While my mailbox is not known, neither is whether I have a part in a safehouse: what I began there stays, and nothing new begins.
+  While the daemon is asked for a safehouse, the one from before stays open, and nothing in it is marked as read.
+  Once I go on there, with another safehouse, a reply, the search or a filter, the one that I asked for does not open any more.
+  One that the daemon does not have or cannot read is not opened, and a toast says why.
+
 ### Answering in a safehouse
 
-Under the messages is one field with its button, and it is always there.
+Under the messages is one field with its button, and it is always there, but for [a safehouse that I only read](#reading-a-safehouse).
 
 - **The field is for one message**: the one I am at, or else the newest message to me.
   A line over it says what it replies to before I send: "Reply to spike: Which base?".
@@ -766,7 +776,7 @@ Under the messages is one field with its button, and it is always there.
 | `⇧⏎` | Is a line break in the field. |
 | `esc` | Leaves the reply. What I wrote stays. |
 
-- **A click on "Reply" begins one to any message that I did not write**, also in mail between two agents.
+- **A click on "Reply" begins one to any message that I did not write**, and *Assumed*: also in mail between two agents in the tab of their workspace, but not in the place.
   It shows while I point at the message.
 - **`⏎` sends only while I am at the reply.**
   When I come back to one that I left, it reads the safehouse, as everywhere in the list.
@@ -1316,6 +1326,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
 - **A line is never wrapped**, and nothing offers to wrap it.
   A line longer than the code is cut where the code ends, and the code scrolls sideways, with the trackpad or a wheel with shift, while the numbers stay where they are; in two columns both sides scroll together.
   It scrolls up to the end of the longest line: of the file, or of the change when it shows every file, both counted when the files arrive, so nothing is measured while I scroll.
+  A tab goes to its next stop, every 4 letters, and it is copied as the tab that it is.
   A file alone opens at the start of its lines.
 - **The code zooms**: `⌘+` and `⌘−` go through 70% to 200% of the size of the mockup, and `⌘0` goes back to it.
   The size is a [setting](#settings), kept in `hq.toml`; it zooms the code and its numbers, and nothing else of the window.

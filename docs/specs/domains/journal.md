@@ -330,7 +330,8 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
   `A` lists the traffic too, and then the facts alone again.
 - **I filter in HQ, and the daemon sends what it always does.**
   `/` goes to the words, and an entry has each of them, in any order, in what its line says or in its topic.
-  Who, What and Where each drop their choices: who did something in the tail, the topics, and the projects.
+  Who, What and Where each drop their choices: who did something in the tail, the topics that it has, and the projects.
+  Next to an open entry Where goes when the window is too small for it, but never with a choice in it: it then has a line of its own under the other columns.
   All of it holds together, and `esc` ends it once I am at no entry.
   The filter stays as it is while I am in another place, and is gone with the window.
 - **A topic is some kinds that I look for together**: agents, sessions, messages, workspaces, branches, pull requests, reviews and the daemon, and with the traffic also messages that were handed over and calls to forges.
@@ -351,11 +352,13 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
   The list of a forge has its own columns, and is filtered by words alone.
 - **An entry opens next to the list**, with what it holds.
 - **An open entry leads to what it is about**, with a button for each way that it has.
-  `G` `S` goes to its session, `G` `C` to its changes, and `G` `W` to its workspace.
+  `G` `M` goes to its safehouse, `G` `S` to its session, `G` `C` to its changes, and `G` `W` to its workspace.
   A session that ended has no way to it.
   The session of a message is the one that sent it.
   It is found by its name of then, so another session that took the name opens.
   When the workspace has no such session any more, HQ goes to the workspace, and a toast says that the session is gone.
+- **The safehouse of a message has its words**, because the journal has none.
+  It opens in the Walkie Talkie, also [one that I have no part in](hq.md#reading-a-safehouse).
 - **An open message has its conversation under it**: every message of its safehouse in the tail, and when each was handed over, whether the filter lets them in or not.
   A reply stands under the message that it replies to, and what is under the same one is in the order in which it happened.
   A message that is alone has none, unless its conversation began before.
@@ -371,6 +374,7 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
 - **The journal is followed only while its place is in front.**
   Once I leave it, HQ lets go of the entries.
 - **What is older than the tail is not listed**, and the last line says so.
+  With a filter it says that only the last entries are searched, because the filter did not leave those out.
 - **With one machine there is no column for machines.**
   It comes with the [journal of the fleet](#the-fleet).
 

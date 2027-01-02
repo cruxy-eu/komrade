@@ -8,9 +8,11 @@ use common::{
     API, DOCS, Mail, ended, id, listed, mine, newest, of_workspace, opened, safehouse, workspace,
 };
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
-use komrade_hq_mail::{Empty, Filter, MailCommand, MailEvent, MailInput, NoAnswer, Older, Shown};
+use komrade_hq_mail::{
+    Empty, Filter, MailCommand, MailEvent, MailInput, NoAnswer, Older, ReplyTo, Shown, Writing,
+};
 use komrade_hq_shell::Within;
-use komrade_walkie_talkie_api::{ListSafehouses, MessagesOf, MyMailChange};
+use komrade_walkie_talkie_api::{ListSafehouses, ListedSafehouse, MessagesOf, MyMailChange, Scope};
 
 const ALL: MailCommand = MailCommand::Show {
     filter: Filter::All,
@@ -349,4 +351,127 @@ fn a_change_of_before_the_snapshot_changes_nothing() {
     mail.changes(MyMailChange::SafehouseLeft { id: id(5) });
 
     assert_eq!(mail.rows(), [id(5), id(3)], "the selected one stays");
+}
+
+/// The safehouse 9, which two agents have without me.
+fn of_two_agents() -> ListedSafehouse {
+    ListedSafehouse {
+        with: vec![API.parse().unwrap(), DOCS.parse().unwrap()],
+        ..safehouse(9, API, 0)
+    }
+}
+
+fn goes_to(number: u64) -> MailInput {
+    MailInput::GoTo {
+        safehouse: id(number),
+    }
+}
+
+fn found(number: u64, safehouses: &[ListedSafehouse]) -> MailInput {
+    MailInput::Found {
+        safehouse: id(number),
+        answer: Ok(listed(safehouses)),
+    }
+}
+
+#[test]
+fn a_safehouse_that_i_have_no_part_in_opens_to_read_alone() {
+    let mut mail = four();
+    let asked = mail.takes(goes_to(9));
+    let list = ListSafehouses {
+        of: Some(MessagesOf::Scope(Scope::Safehouse { id: id(9) })),
+        only: BTreeSet::new(),
+        most: 1,
+    };
+    let safehouse = id(9);
+    assert_eq!(asked, [MailEvent::SafehouseAsked { safehouse, list }]);
+
+    mail.shows(Shown::Place);
+    let mut events = mail.takes(found(9, &[of_two_agents()]));
+    assert_eq!(mail.selected(), Some(id(9)));
+    assert_eq!(mail.open().writing, Writing::ReadOnly);
+    assert!(mail.follows.contains(&Scope::Safehouse { id: id(9) }));
+    events.extend(mail.does(MailCommand::Reply(ReplyTo::TheNext)));
+    let marks =
+        |it: &MailEvent| matches!(it, MailEvent::MarkAsked { .. } | MailEvent::FieldEntered);
+    assert!(!events.iter().any(marks), "{events:?}");
+
+    mail.does(MailCommand::Choose { safehouse: id(1) });
+    assert_eq!(mail.rows(), [id(3), id(1)], "it is not among my mail");
+}
+
+#[test]
+fn a_safehouse_of_mine_opens_at_once_and_i_can_write_in_it() {
+    let mut mail = four();
+    assert_eq!(mail.takes(goes_to(2)), []);
+    mail.shows(Shown::Place);
+    assert_eq!(mail.selected(), Some(id(2)));
+    assert_eq!(mail.open().writing, Writing::Open);
+}
+
+#[test]
+fn without_my_mailbox_no_safehouse_says_that_i_have_no_part_in_it() {
+    let mut mail = four();
+    mail.takes(MailInput::NotServed);
+    mail.shows(Shown::Place);
+    mail.takes(goes_to(2));
+    mail.takes(found(2, &[safehouse(2, DOCS, 0)]));
+    assert_eq!(mail.selected(), Some(id(2)));
+    assert_eq!(mail.open().writing, Writing::NotKnown);
+}
+
+#[test]
+fn a_safehouse_that_comes_after_i_went_on_does_not_take_me_back() {
+    let does = |command: MailCommand| vec![MailInput::Command(command)];
+    let message = "msg-7f3a9c-3".parse().unwrap();
+    let went_on = [
+        does(MailCommand::Next),
+        does(MailCommand::Previous),
+        does(MailCommand::OpenSelected),
+        does(MailCommand::Choose { safehouse: id(1) }),
+        does(MailCommand::Reply(ReplyTo::TheNext)),
+        does(MailCommand::Reply(ReplyTo::This(message))),
+        does(MailCommand::OpenSearch),
+        does(search("subject")),
+        does(ALL),
+        vec![
+            MailInput::InSight(None),
+            MailInput::InSight(Some(Shown::Place)),
+        ],
+    ];
+    let mut taken_back = Vec::new();
+    for went_on in went_on {
+        let mut mail = four();
+        mail.shows(Shown::Place);
+        mail.takes(goes_to(9));
+        for input in went_on.clone() {
+            mail.takes(input);
+        }
+        let before = mail.selected();
+        mail.takes(found(9, &[of_two_agents()]));
+        if mail.selected() != before {
+            taken_back.push(went_on);
+        }
+    }
+    assert_eq!(taken_back, Vec::<Vec<MailInput>>::new());
+}
+
+#[test]
+fn a_safehouse_that_cannot_be_opened_is_said_with_why() {
+    let answers = [
+        (Ok(listed(&[])), "The daemon does not have it."),
+        (Err(not_now()), "it is busy"),
+    ];
+    for (answer, why) in answers {
+        let mut mail = four();
+        mail.shows(Shown::Place);
+        mail.takes(goes_to(9));
+        let safehouse = id(9);
+        let events = mail.takes(MailInput::Found { safehouse, answer });
+        let [MailEvent::Say(toast)] = events.as_slice() else {
+            panic!("it says so: {events:?}")
+        };
+        assert_eq!(toast.reason, why);
+        assert_eq!(mail.selected(), Some(id(3)), "I stay where I am");
+    }
 }

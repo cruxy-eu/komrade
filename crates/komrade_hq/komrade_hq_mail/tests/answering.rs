@@ -5,7 +5,7 @@ mod common;
 use common::{Mail, mine, newest};
 use komrade_hq_mail::replies::{Outcome, RepliesInput, ReplyCommand, Standing};
 use komrade_hq_mail::{
-    MailCommand, MailEvent, MailInput, ReplyAt, ReplyTo, ReplyView, Shown, fixtures,
+    MailCommand, MailEvent, MailInput, ReplyAt, ReplyTo, ReplyView, Shown, Writing, fixtures,
 };
 use komrade_hq_shell::Focus;
 use komrade_kernel::{MessageId, WorkspaceAddress};
@@ -466,4 +466,65 @@ fn no_key_replies_when_no_safehouse_is_open() {
     let mut mail = Mail::with(mine(&[]));
     mail.shows(Shown::Place);
     assert_eq!(mail.state.command_for("m", Focus::Tab), None);
+}
+
+#[test]
+fn what_i_write_stays_while_it_is_not_known_whether_i_have_a_part_in_the_safehouse() {
+    let mut mail = at(813);
+    press(&mut mail, "m");
+    write(&mut mail, "Per partition");
+
+    mail.takes(MailInput::NotServed);
+
+    assert_eq!(mail.open().writing, Writing::NotKnown);
+    assert_eq!(field_is_for(&mail), Some(message(TO_ME)));
+    assert_eq!(reply(&mail).draft.words.as_str(), "Per partition");
+    assert_eq!(press(&mut mail, "escape"), [MailEvent::FieldLeft]);
+    assert_eq!(reply(&mail).draft.words.as_str(), "Per partition");
+    let message = ReplyTo::This(message(TO_ME));
+    assert_eq!(
+        mail.does(MailCommand::Reply(message)),
+        [MailEvent::FieldEntered]
+    );
+}
+
+fn goes_to(opened_by: u64) -> MailInput {
+    MailInput::GoTo {
+        safehouse: common::id(opened_by),
+    }
+}
+
+#[test]
+fn a_safehouse_that_comes_late_leaves_me_in_what_i_write() {
+    let mut mail = at(813);
+    mail.takes(goes_to(817));
+    press(&mut mail, "m");
+    write(&mut mail, "Per");
+
+    let safehouse = common::id(817);
+    let answer = Ok(fixtures::found_at(&safehouse, fixtures::as_of()));
+    let events = mail.takes(MailInput::Found { safehouse, answer });
+
+    assert_eq!(events, []);
+    assert_eq!(mail.selected(), Some(common::id(813)));
+    assert_eq!(reply(&mail).is_at, ReplyAt::Field);
+}
+
+#[test]
+fn nothing_is_read_in_the_safehouse_from_before_while_another_one_is_on_its_way() {
+    let mut mail = opens(813, my_mail());
+    mail.takes(goes_to(817));
+    let messages = messages_of(813);
+    mail.said(in_safehouse(813), common::opened(messages.newest));
+    let marks = |it: &MailEvent| matches!(it, MailEvent::MarkAsked { .. });
+    let events = mail.takes(MailInput::Messages {
+        question: mail.last_asked(),
+        safehouse: common::id(813),
+        answer: Ok(messages),
+    });
+    assert!(!events.iter().any(marks), "{events:?}");
+
+    let safehouse = common::id(813);
+    let events = mail.does(MailCommand::Choose { safehouse });
+    assert!(events.iter().any(marks), "{events:?}");
 }

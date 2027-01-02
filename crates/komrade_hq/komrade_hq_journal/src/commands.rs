@@ -52,6 +52,15 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         JournalState::lists_something,
     ),
     Named::new(
+        "Go to the safehouse of the entry",
+        Group::Journal,
+        Kind::Often,
+        JournalCommand::GoTo(Way::Safehouse),
+        |journal: &JournalState| journal.leads(Way::Safehouse).is_some(),
+    )
+    .with_symbol(Symbol::WalkieTalkie)
+    .with_keys("G M", &["g m"]),
+    Named::new(
         "Go to the session of the entry",
         Group::Journal,
         Kind::Often,

@@ -34,7 +34,7 @@ pub(crate) fn family_among(installed: &[String]) -> Option<&str> {
     ranked.min().map(|(_, family)| family)
 }
 
-/// How far a symbol reaches out of its cells on purpose, as a part of those: the arrows of a prompt do so to leave no gap
+/// How far a symbol reaches out of its cells on purpose, as a part of those: the flames of a prompt do so to leave no gap
 /// to their neighbours.
 const OVERLAP: f32 = 0.1;
 

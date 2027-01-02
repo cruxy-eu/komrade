@@ -2628,7 +2628,7 @@ mod tests {
         let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
         let reply = entries.iter().find(|it| {
             let replies = komrade_journal_client::RepliesTo::Message {
-                id: "msg-7f3a9c-813".parse().expect("a message"),
+                id: "msg-7f3a9c-817".parse().expect("a message"),
             };
             matches!(&it.kind, komrade_journal_client::Kind::MessageSent { replies_to, .. } if *replies_to == replies)
         });
@@ -2660,6 +2660,36 @@ mod tests {
         click(&mut cx, way.center(), 1);
         let front = cx.update(|_, cx| hq.read(cx).hq.view().front);
         assert_eq!(front, Screen::Workspace);
+    }
+
+    #[gpui::test]
+    fn a_message_of_the_journal_opens_its_safehouse_to_read_with_no_field(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
+        let sent = entries.iter().find(|it| {
+            let id = "msg-7f3a9c-817".parse().expect("a message");
+            matches!(&it.subject, Some(komrade_journal_client::Subject::Message { id: of, .. }) if *of == id)
+        });
+        let press =
+            komrade_hq_journal::JournalCommand::Press(sent.expect("the fixtures have one").number);
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| hq.command(Command::Journal(press), window, cx))
+        });
+        cx.run_until_parked();
+        let way = cx.debug_bounds("go-to-the-safehouse").expect("it is drawn");
+        click(&mut cx, way.center(), 1);
+
+        let writing = cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            assert_eq!(view.front, Screen::WalkieTalkie);
+            view.mail.open.as_ref().map(|it| it.writing)
+        });
+        assert_eq!(writing, Some(komrade_hq_mail::Writing::ReadOnly));
+        assert!(
+            cx.debug_bounds("field:none").is_some(),
+            "it says that I only read"
+        );
     }
 
     #[gpui::test]
@@ -2774,6 +2804,33 @@ mod tests {
         click(&mut cx, everything.center(), 1);
         cx.simulate_keystrokes("escape");
         assert!(count(&mut cx) > all);
+    }
+
+    #[gpui::test]
+    fn a_choice_of_where_is_seen_and_ended_next_to_an_open_entry(cx: &mut TestAppContext) {
+        use komrade_hq_journal::Column;
+
+        let (hq, mut cx) = at_the_journal(cx);
+        let chosen =
+            |cx: &mut VisualTestContext| journal(&hq, cx).filter.chosen(Column::Where).is_some();
+        for width in [1000., 1440.] {
+            cx.simulate_resize(size(px(width), px(600.)));
+            cx.run_until_parked();
+            let column = cx.debug_bounds("column:Where").expect("it is drawn");
+            click(&mut cx, column.center(), 1);
+            let line = cx.debug_bounds("drop-down-line:1").expect("it is open");
+            click(&mut cx, line.center(), 1);
+            assert!(chosen(&mut cx));
+
+            cx.simulate_keystrokes("j enter");
+            let open = cx.debug_bounds("open-entry").expect("it is open");
+            let column = cx.debug_bounds("column:Where").expect("it is drawn");
+            assert!(column.right() <= open.left(), "{column:?} at {width}");
+            click(&mut cx, column.center(), 1);
+            let any = cx.debug_bounds("drop-down-line:0").expect("it is open");
+            click(&mut cx, any.center(), 1);
+            assert!(!chosen(&mut cx), "at {width}");
+        }
     }
 
     #[gpui::test]

@@ -109,6 +109,23 @@ impl Metrics {
         }
     }
 
+    /// The cell of `column` in a row that starts at `origin`, with each side at a whole pixel: its right side is the left one
+    /// of the next cell. A width that is rounded by itself would end a pixel before or after that.
+    pub fn cell_on_pixels(&self, origin: Point<Pixels>, column: usize) -> Bounds<Pixels> {
+        let from = origin + point(self.x(column), px(0.));
+        let to = origin + point(self.x(column + 1), self.row);
+        Bounds::from_corners(
+            from.map(|it| self.on_a_pixel(it)),
+            to.map(|it| self.on_a_pixel(it)),
+        )
+    }
+
+    /// The pixel that gpui has a side at `position` of a coloured rectangle start with: half of one goes towards zero.
+    fn on_a_pixel(&self, position: Pixels) -> Pixels {
+        let pixels = f32::from(position) * self.scale;
+        px((pixels.abs() - 0.5).ceil().copysign(pixels) / self.scale)
+    }
+
     /// `length` as a whole number of pixels, so that a line is as sharp as the ones next to it.
     pub fn snapped(&self, length: Pixels) -> Pixels {
         px((f32::from(length) * self.scale).round() / self.scale)
@@ -154,6 +171,32 @@ mod tests {
         assert_eq!(fallbacks('\u{f115}'), Some(symbols));
         assert_eq!(fallbacks('a'), None);
         assert_eq!(fallbacks('語'), None);
+    }
+
+    #[test]
+    fn a_cell_on_whole_pixels_ends_where_the_next_one_starts() {
+        let origin = point(px(300.3), px(41.));
+        for column in [px(7.8), px(7.05), px(11.74)] {
+            let metrics = Metrics {
+                column,
+                ..metrics()
+            };
+            for at in 0..200 {
+                let cell = metrics.cell_on_pixels(origin, at);
+                let next = metrics.cell_on_pixels(origin, at + 1);
+                assert_eq!(cell.right(), next.left(), "{at} of {column:?}");
+                let sides = [cell.left(), cell.right(), cell.top(), cell.bottom()];
+                assert!(sides.iter().all(|it| (f32::from(*it) * 2.).fract() == 0.));
+                let moved = f32::from(cell.left() - (origin.x + metrics.x(at)));
+                assert!(moved.abs() <= 0.251, "{at} of {column:?} moved by {moved}");
+            }
+        }
+    }
+
+    #[test]
+    fn half_a_pixel_goes_towards_zero_as_it_does_behind_the_cells() {
+        let on = |position| f32::from(metrics().on_a_pixel(px(position)));
+        assert_eq!([on(0.), on(0.25), on(0.26), on(7.75)], [0., 0., 0.5, 7.5]);
     }
 
     #[test]

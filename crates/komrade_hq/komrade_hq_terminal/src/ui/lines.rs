@@ -1,6 +1,7 @@
 //! The characters that are drawn and not written: the lines of a box, and blocks.
 //!
-//! A font makes them as high as its own line, and a row here is higher: a box would have gaps between its rows.
+//! A font makes them as high as its own line, and a row here is higher: a box would have gaps between its rows. So are the
+//! separators of a prompt, whose arrows would leave a step above and below them.
 
 /// How heavy an arm of a line is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,37 @@ pub(super) struct Part {
     pub bottom: u8,
 }
 
+/// A point of a cell, as parts of its width and its height from its left and its top.
+pub(super) type At = (f32, f32);
+
+/// One step along the edge of a separator.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Step {
+    Line(At),
+    /// A bend that leaves towards the first point of `by` and arrives from the second one.
+    Bend {
+        by: [At; 2],
+        to: At,
+    },
+}
+
+/// What is drawn of a separator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Inked {
+    /// All that its steps go around, and the line from the last one back to the start.
+    Within,
+    /// Its steps, as a light line.
+    Along,
+}
+
+/// What stands between two parts of a prompt. It reaches every side of its cell, whatever the size of that.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Separator {
+    pub inked: Inked,
+    pub start: At,
+    pub steps: &'static [Step],
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Drawn {
     Arms(Arms),
@@ -79,6 +111,7 @@ pub(super) enum Drawn {
     Blocks(Vec<Part>),
     /// The whole cell, this much of it.
     Shade(f32),
+    Separator(Separator),
 }
 
 /// The arms of `─` to `╋`, four characters for each: up, right, down and left, where 1 is light and 2 is heavy. A
@@ -173,8 +206,103 @@ pub(super) fn drawn(character: char) -> Option<Drawn> {
         0x2594 => eighths(0, 0, 8, 1),
         0x2595 => eighths(7, 0, 8, 8),
         0x2596..=0x259f => Some(Drawn::Blocks(quarters(QUARTERS[from(0x2596)]))),
-        _ => None,
+        _ => separator(character).map(Drawn::Separator),
     }
+}
+
+const TOP_LEFT: At = (0., 0.);
+const TOP_RIGHT: At = (1., 0.);
+const BOTTOM_LEFT: At = (0., 1.);
+const BOTTOM_RIGHT: At = (1., 1.);
+
+/// How far the handle of a bend is from its end for a quarter of a circle, as a part of the radius.
+const ROUND: f32 = 0.552_284_8;
+
+const TO_THE_RIGHT: &[Step] = &[Step::Line((1., 0.5)), Step::Line(BOTTOM_LEFT)];
+const TO_THE_LEFT: &[Step] = &[Step::Line((0., 0.5)), Step::Line(BOTTOM_RIGHT)];
+const ROUND_TO_THE_RIGHT: &[Step] = &[
+    Step::Bend {
+        by: [(ROUND, 0.), (1., 0.5 - ROUND / 2.)],
+        to: (1., 0.5),
+    },
+    Step::Bend {
+        by: [(1., 0.5 + ROUND / 2.), (ROUND, 1.)],
+        to: BOTTOM_LEFT,
+    },
+];
+const ROUND_TO_THE_LEFT: &[Step] = &[
+    Step::Bend {
+        by: [(1. - ROUND, 0.), (0., 0.5 - ROUND / 2.)],
+        to: (0., 0.5),
+    },
+    Step::Bend {
+        by: [(0., 0.5 + ROUND / 2.), (1. - ROUND, 1.)],
+        to: BOTTOM_RIGHT,
+    },
+];
+
+/// The separator that a Nerd Font has at `character`, where its set of them comes from Powerline.
+fn separator(character: char) -> Option<Separator> {
+    use Inked::{Along, Within};
+    let (inked, start, steps): (_, _, &'static [Step]) = match character {
+        '\u{e0b0}' => (Within, TOP_LEFT, TO_THE_RIGHT),
+        '\u{e0b1}' => (Along, TOP_LEFT, TO_THE_RIGHT),
+        '\u{e0b2}' => (Within, TOP_RIGHT, TO_THE_LEFT),
+        '\u{e0b3}' => (Along, TOP_RIGHT, TO_THE_LEFT),
+        '\u{e0b4}' => (Within, TOP_LEFT, ROUND_TO_THE_RIGHT),
+        '\u{e0b5}' => (Along, TOP_LEFT, ROUND_TO_THE_RIGHT),
+        '\u{e0b6}' => (Within, TOP_RIGHT, ROUND_TO_THE_LEFT),
+        '\u{e0b7}' => (Along, TOP_RIGHT, ROUND_TO_THE_LEFT),
+        '\u{e0b8}' => (
+            Within,
+            TOP_LEFT,
+            &[Step::Line(BOTTOM_RIGHT), Step::Line(BOTTOM_LEFT)],
+        ),
+        '\u{e0b9}' | '\u{e0bf}' => (Along, TOP_LEFT, &[Step::Line(BOTTOM_RIGHT)]),
+        '\u{e0ba}' => (
+            Within,
+            TOP_RIGHT,
+            &[Step::Line(BOTTOM_RIGHT), Step::Line(BOTTOM_LEFT)],
+        ),
+        '\u{e0bb}' | '\u{e0bd}' => (Along, TOP_RIGHT, &[Step::Line(BOTTOM_LEFT)]),
+        '\u{e0bc}' => (
+            Within,
+            TOP_LEFT,
+            &[Step::Line(TOP_RIGHT), Step::Line(BOTTOM_LEFT)],
+        ),
+        '\u{e0be}' => (
+            Within,
+            TOP_LEFT,
+            &[Step::Line(TOP_RIGHT), Step::Line(BOTTOM_RIGHT)],
+        ),
+        // All of the cell but the arrow to the left, and all of it but the one to the right.
+        '\u{e0d6}' => (
+            Within,
+            TOP_RIGHT,
+            &[
+                Step::Line((0., 0.5)),
+                Step::Line(BOTTOM_RIGHT),
+                Step::Line(BOTTOM_LEFT),
+                Step::Line(TOP_LEFT),
+            ],
+        ),
+        '\u{e0d7}' => (
+            Within,
+            TOP_LEFT,
+            &[
+                Step::Line((1., 0.5)),
+                Step::Line(BOTTOM_LEFT),
+                Step::Line(BOTTOM_RIGHT),
+                Step::Line(TOP_RIGHT),
+            ],
+        ),
+        _ => return None,
+    };
+    Some(Separator {
+        inked,
+        start,
+        steps,
+    })
 }
 
 fn arms(written: &str) -> Option<Arms> {
@@ -381,9 +509,122 @@ mod tests {
         assert_eq!(blocks('▟'), [(4, 0, 8, 4), (0, 4, 4, 8), (4, 4, 8, 8)]);
     }
 
+    fn separator_of(character: char) -> Separator {
+        match drawn(character) {
+            Some(Drawn::Separator(separator)) => separator,
+            other => panic!("{character:?} is {other:?}"),
+        }
+    }
+
+    /// The edge of a separator, its bends as many short lines.
+    fn edge(separator: Separator) -> Vec<At> {
+        let mut edge = vec![separator.start];
+        for step in separator.steps {
+            let from = edge[edge.len() - 1];
+            match *step {
+                Step::Line(to) => edge.push(to),
+                Step::Bend {
+                    by: [out, into],
+                    to,
+                } => edge.extend((1..=32).map(|at| {
+                    let t = at as f32 / 32.;
+                    let on = |a: f32, b: f32, c: f32, d: f32| {
+                        let u = 1. - t;
+                        a * u * u * u + 3. * b * u * u * t + 3. * c * u * t * t + d * t * t * t
+                    };
+                    (
+                        on(from.0, out.0, into.0, to.0),
+                        on(from.1, out.1, into.1, to.1),
+                    )
+                })),
+            }
+        }
+        edge
+    }
+
+    /// What is filled of the cell of `character`, looked at in five places of eight rows.
+    fn filled(character: char) -> [String; 8] {
+        let separator = separator_of(character);
+        assert_eq!(separator.inked, Inked::Within, "{character:?}");
+        let edge = edge(separator);
+        let is_within = |(x, y): At| {
+            let sides = edge.iter().zip(edge.iter().cycle().skip(1));
+            let crossed = sides.filter(|(from, to)| {
+                (from.1 > y) != (to.1 > y)
+                    && x < from.0 + (y - from.1) / (to.1 - from.1) * (to.0 - from.0)
+            });
+            crossed.count() % 2 == 1
+        };
+        std::array::from_fn(|row| {
+            let places = (0..5)
+                .map(|column| is_within(((column as f32 + 0.5) / 5., (row as f32 + 0.5) / 8.)));
+            places.map(|it| if it { '#' } else { '.' }).collect()
+        })
+    }
+
+    #[test]
+    fn a_separator_of_a_prompt_reaches_every_side_of_its_cell() {
+        for character in ('\u{e0b0}'..='\u{e0bf}').chain(['\u{e0d6}', '\u{e0d7}']) {
+            let edge = edge(separator_of(character));
+            let least = edge
+                .iter()
+                .fold((1_f32, 1_f32), |a, b| (a.0.min(b.0), a.1.min(b.1)));
+            let most = edge
+                .iter()
+                .fold((0_f32, 0_f32), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+            assert_eq!((least, most), (TOP_LEFT, BOTTOM_RIGHT), "{character:?}");
+        }
+    }
+
+    #[test]
+    fn a_separator_fills_the_side_that_it_is_named_after() {
+        let [arrow, arrow_back, round, round_back] =
+            ['\u{e0b0}', '\u{e0b2}', '\u{e0b4}', '\u{e0b6}'];
+        let to_the_right = [
+            "#....", "##...", "###..", "####.", "####.", "###..", "##...", "#....",
+        ];
+        assert_eq!(filled(arrow), to_the_right);
+        let back = |rows: [String; 8]| rows.map(|row| row.chars().rev().collect::<String>());
+        assert_eq!(back(filled(arrow_back)), to_the_right);
+        let bulge = [
+            "##...", "####.", "#####", "#####", "#####", "#####", "####.", "##...",
+        ];
+        assert_eq!(filled(round), bulge);
+        assert_eq!(back(filled(round_back)), bulge);
+
+        // Two rows of each: how much of the first and the last one, and at which side.
+        for (character, first, last) in [
+            ('\u{e0b8}', ".....", "#####"),
+            ('\u{e0ba}', ".....", "#####"),
+            ('\u{e0bc}', "#####", "....."),
+            ('\u{e0be}', "#####", "....."),
+        ] {
+            let rows = filled(character);
+            assert_eq!(
+                (rows[0].as_str(), rows[7].as_str()),
+                (first, last),
+                "{character:?}"
+            );
+        }
+        assert!(filled('\u{e0b8}')[4].starts_with('#'), "the lower left");
+        assert!(filled('\u{e0ba}')[4].ends_with('#'), "the lower right");
+        assert!(filled('\u{e0bc}')[4].starts_with('#'), "the upper left");
+        assert!(filled('\u{e0be}')[4].ends_with('#'), "the upper right");
+    }
+
+    #[test]
+    fn what_is_left_of_an_arrow_is_all_the_rest_of_its_cell() {
+        for (arrow, rest) in [('\u{e0b2}', '\u{e0d6}'), ('\u{e0b0}', '\u{e0d7}')] {
+            for (arrow, rest) in filled(arrow).iter().zip(filled(rest)) {
+                let other = |it| if it == '#' { '.' } else { '#' };
+                assert_eq!(arrow.chars().map(other).collect::<String>(), rest);
+            }
+        }
+    }
+
     #[test]
     fn the_font_writes_the_rest() {
-        for character in ['a', '⎯', '■', '●', ' '] {
+        for character in ['a', '⎯', '■', '●', ' ', '\u{e0a0}', '\u{e0c0}', '\u{f115}'] {
             assert_eq!(drawn(character), None, "{character}");
         }
     }

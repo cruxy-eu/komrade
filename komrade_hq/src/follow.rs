@@ -46,7 +46,7 @@ use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
 };
 use komrade_walkie_talkie_client::{
-    MailText, MarkError, MessageReference, MessagesError, Reply, Scope, Send,
+    ListError, MailText, MarkError, MessageReference, MessagesError, Reply, Scope, Send,
     SendError as ReplyError, SendKind, WalkieTalkieClient,
 };
 use komrade_workspaces_client::{
@@ -427,6 +427,21 @@ async fn serve(
                             answer,
                         },
                     )));
+                });
+            }
+            Effect::AskSafehouse { safehouse, list } => {
+                let (mail, arrived) = (mail.clone(), arrived.clone());
+                tokio::spawn(async move {
+                    let answer = match mail.safehouses(&list).await {
+                        Ok(answer) => answer.map_err(|error| not_found(&error)),
+                        Err(unsent) => Err(unsent_to_the_mail(&unsent)),
+                    };
+                    // A window that is gone needs no input.
+                    let _ =
+                        arrived.unbounded_send(Arrived::now(Input::Messages(MailInput::Found {
+                            safehouse,
+                            answer,
+                        })));
                 });
             }
             Effect::MarkMail {
@@ -1767,6 +1782,21 @@ fn not_listed(error: &MessagesError) -> NoAnswer {
         | MessagesError::AmbiguousAddress { .. }
         | MessagesError::WorkspaceGone { .. }
         | MessagesError::NoSuchSafehouse { .. } => NoAnswer::Refused { reason },
+    }
+}
+
+fn not_found(error: &ListError) -> NoAnswer {
+    let reason = error.to_string();
+    match error {
+        ListError::AddressesNotKnown { .. } | ListError::NotRead { .. } => {
+            NoAnswer::NotNow { reason }
+        }
+        ListError::NoAddress
+        | ListError::UnknownAddress { .. }
+        | ListError::AmbiguousAddress { .. }
+        | ListError::WorkspaceGone { .. }
+        | ListError::NotYours { .. }
+        | ListError::ScopeNotYours => NoAnswer::Refused { reason },
     }
 }
 

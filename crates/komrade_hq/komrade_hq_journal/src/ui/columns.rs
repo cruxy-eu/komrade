@@ -6,7 +6,7 @@ use gpui::{Div, Stateful, div, prelude::*, px};
 use komrade_hq_theme::drop_down::{DropDown, DropDownDid, DropDownLine};
 use komrade_hq_theme::{Icon, Theme};
 
-use super::{Cells, JournalPane, Room, Run, cells, sign_as_drawn};
+use super::{Cells, JournalPane, Room, Run, Without, cells, sign_as_drawn};
 use crate::filter::{Choice, Column, Menu};
 use crate::state::{JournalCommand, JournalView};
 use crate::words;
@@ -33,7 +33,14 @@ pub(super) fn names(
         pull_request: div(),
         place: Some(column(Column::Where)),
     };
-    cells(div(), columns, room)
+    let chosen = view.filter.chosen(Column::Where);
+    let menu = view.menu.as_ref().map(|it| it.column);
+    let without = match (chosen, menu) {
+        // The list is filtered by it, or its menu drops from it.
+        (Some(_), _) | (None, Some(Column::Where)) => Without::Nothing,
+        (None, Some(Column::Who | Column::What) | None) => Without::Where,
+    };
+    cells(div(), columns, room, without)
         .border_color(theme.line)
         .text_size(theme.small_size)
         .text_color(theme.faint)
@@ -87,7 +94,7 @@ fn drop_down(
         },
         says: match choice {
             Some(choice) => words::choice(choice).into(),
-            None => words::ANY.into(),
+            None => words::any(menu.column).into(),
         },
         is_at: at == menu.at,
         is_chosen: *choice == chosen,

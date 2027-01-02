@@ -536,8 +536,14 @@ pub fn column(column: Column) -> &'static str {
     }
 }
 
-/// The line of a menu that leaves nothing out.
-pub const ANY: &str = "Everything";
+/// The line of the menu of `column` that leaves nothing out.
+pub fn any(column: Column) -> &'static str {
+    match column {
+        Column::Who => "Anyone",
+        Column::What => "Anything",
+        Column::Where => "Anywhere",
+    }
+}
 
 pub fn choice(choice: &Choice) -> String {
     match choice {
@@ -582,6 +588,7 @@ pub fn sign_of(topic: Topic) -> Sign {
 /// What the button of a way says.
 pub fn leads(way: Way) -> &'static str {
     match way {
+        Way::Safehouse => "Its safehouse",
         Way::Session => "Its session",
         Way::Changes => "Its changes",
         Way::Workspace => "Its workspace",
@@ -601,11 +608,13 @@ pub fn came(count: usize) -> String {
     format!("{count} new")
 }
 
-/// What the last line of the list says of the entries that it does not have.
-pub fn older(older: Older) -> Option<&'static str> {
-    match older {
-        Older::None => None,
-        Older::NotListed => Some("Older entries are not listed here."),
+/// What the last line of the list says of the entries that the daemon did not send.
+pub fn older(older: Older, filter: &Filter) -> Option<&'static str> {
+    match (older, filter.is_narrowed()) {
+        (Older::None, _) => None,
+        (Older::NotListed, false) => Some("Older entries are not listed here."),
+        // The filter did not leave them out.
+        (Older::NotListed, true) => Some("Only the last entries are searched, and no older ones."),
     }
 }
 
@@ -626,11 +635,7 @@ pub fn no_entry(
                 (false, None, Older::None) => "Nothing happened yet, Komrade.",
                 (false, None, Older::NotListed) => "No fact is among the last entries.",
             };
-            let under = match older {
-                Older::None => "",
-                Older::NotListed => "Older entries are not listed here.",
-            };
-            (line, under)
+            (line, self::older(older, filter).unwrap_or_default())
         }
         Connection::Connecting => ("Reading the journal…", ""),
         Connection::NoDaemon => (
@@ -809,8 +814,8 @@ mod tests {
             "When: Today, 12:27:30",
             "Who: claude@platform/0.19/fail-fetch",
             "Where: platform/0.19/fail-fetch",
-            "Message: msg-7f3a9c-813",
-            "Safehouse: sh-7f3a9c-813",
+            "Message: msg-7f3a9c-817",
+            "Safehouse: sh-7f3a9c-817",
             "To: claude@platform/backup-resume",
             "Entry: entry-7f3a9c-4771",
         ];
@@ -850,7 +855,7 @@ mod tests {
         assert_eq!(why(Older::None), ("No entry has all of this.", ""));
         let expected = (
             "No entry has all of this.",
-            "Older entries are not listed here.",
+            "Only the last entries are searched, and no older ones.",
         );
         assert_eq!(why(Older::NotListed), expected);
     }

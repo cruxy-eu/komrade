@@ -649,6 +649,23 @@ fn the_code_scrolls_sideways_up_to_the_end_of_its_longest_line_and_a_file_alone_
 }
 
 #[test]
+fn a_line_with_tabs_is_scrolled_to_its_end_as_it_is_drawn() {
+    let long = format!("+\tab\t{}", "x".repeat(92));
+    let patch = format!(
+        "diff --git a/long.go b/long.go\n--- a/long.go\n+++ b/long.go\n@@ -1,1 +1,2 @@\n one\n{long}\n"
+    );
+    let mut change = showing(ChangeOptions::default(), with_patch(&patch));
+    change.handle(ChangeInput::CodeResized {
+        columns: CODE_COLUMNS,
+    });
+    command(&mut change, ChangeCommand::Sideways { by: 1_000 });
+
+    // The first tab is four letters wide, and the second one two.
+    let room = CODE_COLUMNS - 2 - 5;
+    assert_eq!(files(&change).sideways, 4 + 2 + 2 + 92 - room);
+}
+
+#[test]
 fn a_change_whose_lines_fit_does_not_scroll_sideways() {
     let mut change = showing(ChangeOptions::default(), small());
     change.handle(ChangeInput::CodeResized {
