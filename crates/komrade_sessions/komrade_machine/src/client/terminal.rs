@@ -4,8 +4,9 @@ use std::path::PathBuf;
 
 use komrade_session::{
     Answer, AttachTerminalError, EndShellsError as ShellsLeft, OpenShellError as ShellRefusal,
-    OpenTerminalError as Refusal, Opened, OpenedShell, ReadTerminalError, Request, SeatName,
-    SessionId, Sessions, Show, Sizing, TerminalName, TerminalSize, Terminals,
+    OpenTerminalError as Refusal, Opened, OpenedShell, ReadTerminalError, Request, Running,
+    RunningError, SeatName, SessionId, Sessions, Show, Sizing, TerminalName, TerminalSize,
+    Terminals,
 };
 
 use crate::attached::AttachedPty;
@@ -240,6 +241,14 @@ pub(in crate::client) async fn read_terminal<C: Context>(
     name: &TerminalName,
 ) -> Result<String, ReadTerminalError> {
     PtyTerminals::new(ctx.pty()).read(name).await
+}
+
+/// Nothing is decided to say what runs in a terminal, so no record is read for it.
+pub(in crate::client) async fn running_in<C: Context>(
+    ctx: &C,
+    name: &TerminalName,
+) -> Result<Running, RunningError> {
+    PtyTerminals::new(ctx.pty()).running(name).await
 }
 
 /// Nothing is decided to attach to a terminal, so no record is read for it.

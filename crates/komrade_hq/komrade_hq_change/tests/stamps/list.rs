@@ -5,7 +5,7 @@ use komrade_hq_change::{
     Agents, Fold, ListAt, ListCommand, ListRow, Mailed, OpensOn, Picked, RowPlace, RowStands,
     Since, StampList, StampRow, TreeRow, Wrote, words,
 };
-use komrade_hq_shell::SessionName;
+use komrade_hq_shell::{SessionName, StartedBy};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Changed, ContentChange, FileAtHead, FileText, ResolvedBy, Sending, SendingEnded, WrittenLines,
@@ -19,6 +19,7 @@ pub(super) fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
     let sessions = sessions.iter().map(|(id, name)| SessionName {
         id: SessionId::from(*id),
         name: (*name).to_owned(),
+        started_by: StartedBy::Komrade,
     });
     ChangeInput::Agents(Agents {
         row: RowId::new(ROW),

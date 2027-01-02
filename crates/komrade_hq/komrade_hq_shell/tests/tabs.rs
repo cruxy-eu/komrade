@@ -2,7 +2,7 @@
 
 use komrade_hq_shell::{
     Area, Focus, OpenWorkspace, RowId, Screen, SelectedBy, SessionName, Shell, ShellCommand,
-    ShellEffect, ShellInput, Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
+    ShellEffect, ShellInput, StartedBy, Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 
@@ -18,6 +18,7 @@ fn workspace(row: &str, sessions: &[&str]) -> OpenWorkspace {
     let named = |id: &&str| SessionName {
         id: SessionId::from(*id),
         name: format!("the {id}"),
+        started_by: StartedBy::NotKnown,
     };
     OpenWorkspace {
         row: RowId::new(row),

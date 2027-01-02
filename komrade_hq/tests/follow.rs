@@ -1164,6 +1164,16 @@ impl SessionsContext for Opening {
         })
     }
 
+    async fn what_runs(
+        &self,
+        id: komrade_kernel::SessionId,
+    ) -> Result<komrade_sessions_client::Running, komrade_sessions_client::WhatRunsError> {
+        match id.as_str() {
+            ANOTHER => Ok(komrade_sessions_client::Running::Nothing),
+            _ => Ok(komrade_sessions_client::Running::AProgram),
+        }
+    }
+
     async fn read_terminal(
         &self,
         _: komrade_sessions_client::TerminalName,
@@ -1357,10 +1367,8 @@ async fn a_shell_starts_in_front_and_a_session_that_does_not_end_comes_back_with
 
     let end = |app: &mut App| {
         run(app, ShellCommand::AskToEnd);
-        for key in ["down", "enter"] {
-            let command = app.hq.command_for(key).expect("the key runs a command");
-            app.take(Input::Command(command), nine());
-        }
+        let command = app.hq.command_for("enter").expect("the key runs a command");
+        app.take(Input::Command(command), nine());
     };
     end(&mut app);
     assert!(is_in_front("a1b2c3d4")(&app.hq.view()));
@@ -1492,10 +1500,22 @@ async fn a_session_in_front_is_drawn_takes_what_i_type_and_is_let_go_of_with_its
     let size = resize(&mut app, 100, 40);
     assert_eq!(next(&mut did).await, Did::Resized(size));
 
+    let is_komrades = |view: &View| {
+        let open = view.tabs.open.expect("its workspace is open");
+        open.sessions[0].started_by == komrade_hq_shell::StartedBy::Komrade
+    };
+    app.until(is_komrades).await;
     let close = app.hq.command_for("cmd-w").expect("⌘W runs a command");
     app.take(Input::Command(close), nine());
-    assert_eq!(next(&mut did).await, Did::LetGo);
+    // A program runs in it, so it is asked about.
+    app.until(|view| view.session_menu.is_some()).await;
+    let end = app.hq.command_for("enter").expect("the key runs a command");
+    app.take(Input::Command(end), nine());
     assert_eq!(app.hq.view().tabs.front(), None);
+    let done = [next(&mut did).await, next(&mut did).await];
+    assert!(done.contains(&Did::LetGo), "{done:?}");
+    let asked = Did::AskedToEnd(SessionId::from("a1b2c3d4"));
+    assert!(done.contains(&asked), "{done:?}");
     server.stop().await;
 }
 

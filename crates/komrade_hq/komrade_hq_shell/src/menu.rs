@@ -4,7 +4,7 @@
 use komrade_kernel::SessionId;
 
 use crate::panes::Way;
-use crate::tabs::SessionName;
+use crate::tabs::{SessionName, StartedBy};
 
 /// Where the menu is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,8 +29,8 @@ pub enum MenuLine {
     End,
 }
 
-/// The answer that loses nothing is the one I am at.
-const ANSWERS: [MenuLine; 2] = [MenuLine::KeepRunning, MenuLine::End];
+/// I chose to end it already, so that is the answer I am at, and escape keeps it.
+const ANSWERS: [MenuLine; 2] = [MenuLine::End, MenuLine::KeepRunning];
 
 /// Something I did in the menu while it is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +103,12 @@ impl SessionMenu {
     pub(crate) fn of(session: SessionName, opened: MenuAt, ways: Vec<Way>) -> Self {
         let moves = ways.into_iter().map(MenuLine::MoveTheTab);
         let lines = [MenuLine::OpenInMyTerminal].into_iter().chain(moves);
-        let lines = lines.chain([MenuLine::CloseTheTab, MenuLine::AskToEnd]);
+        // The tab of one that komrade started closes as it ends.
+        let closes = match session.started_by {
+            StartedBy::Komrade => None,
+            StartedBy::NotKnown => Some(MenuLine::CloseTheTab),
+        };
+        let lines = lines.chain(closes).chain([MenuLine::AskToEnd]);
         Self {
             session,
             lines: lines.collect(),

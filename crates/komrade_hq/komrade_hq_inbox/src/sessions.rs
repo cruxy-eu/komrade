@@ -1,7 +1,8 @@
 //! What is known of the sessions of the machine: what the daemon last said of each.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use komrade_hq_shell::StartedBy;
 use komrade_kernel::SessionId;
 use komrade_sessions_api::Session;
 
@@ -19,11 +20,33 @@ pub(crate) enum AgentsAre {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Sessions {
     said: BTreeMap<SessionId, Session>,
+    /// Those that I am ending, or ended, which no card has a line for. No other session has the ID of one.
+    ending: BTreeSet<SessionId>,
 }
 
 impl Sessions {
     pub(crate) fn get(&self, id: &SessionId) -> Option<&Session> {
         self.said.get(id)
+    }
+
+    /// The daemon lists the sessions that komrade started, and no other tmux session among them.
+    pub(crate) fn started_by(&self, id: &SessionId) -> StartedBy {
+        match self.get(id) {
+            Some(_) => StartedBy::Komrade,
+            None => StartedBy::NotKnown,
+        }
+    }
+
+    pub(crate) fn ends(&mut self, id: SessionId) {
+        self.ending.insert(id);
+    }
+
+    pub(crate) fn did_not_end(&mut self, id: &SessionId) {
+        self.ending.remove(id);
+    }
+
+    pub(crate) fn is_ending(&self, id: &SessionId) -> bool {
+        self.ending.contains(id)
     }
 
     pub(crate) fn every_id(&self) -> impl Iterator<Item = &SessionId> {

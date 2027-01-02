@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName, RenameError, SpawnError};
 use komrade_session::{
     AttachTerminalError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
-    RenameTerminalError, Runs, SessionId, Sizing, StartTerminal, StartTerminalError, StartedBy,
-    TerminalName, TerminalSize, TerminalWindow, Terminals,
+    RenameTerminalError, Running, RunningError, Runs, SessionId, Sizing, StartTerminal,
+    StartTerminalError, StartedBy, TerminalName, TerminalSize, TerminalWindow, Terminals,
 };
 
 use crate::attached::{AttachedPty, pty_size, pty_sizing};
@@ -100,6 +100,29 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
                 _ => not_read(error.to_string()),
             })?;
         pty.screen().map_err(|error| not_read(error.to_string()))
+    }
+
+    async fn running(&self, name: &TerminalName) -> Result<Running, RunningError> {
+        let not_known = |reason: String| RunningError::NotKnown {
+            name: name.clone(),
+            reason,
+        };
+        let backend = self
+            .backend
+            .ok_or_else(|| not_known(NO_RUNTIME.to_owned()))?;
+        let pty = backend
+            .connect(&pty_name(name))
+            .map_err(|error| match *error {
+                ConnectError::NotFound => RunningError::NotThere { name: name.clone() },
+                _ => not_known(error.to_string()),
+            })?;
+        let running = pty.running();
+        Ok(
+            match running.map_err(|error| not_known(error.to_string()))? {
+                komrade_pty::Running::Nothing => Running::Nothing,
+                komrade_pty::Running::AProgram => Running::AProgram,
+            },
+        )
     }
 
     async fn start(&self, start: &StartTerminal) -> Result<(), StartTerminalError> {

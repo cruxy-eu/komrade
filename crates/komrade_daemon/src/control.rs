@@ -1385,6 +1385,13 @@ pub(crate) mod tests {
             })
         }
 
+        async fn what_runs(
+            &self,
+            _: komrade_kernel::SessionId,
+        ) -> Result<komrade_sessions_api::Running, komrade_sessions_api::WhatRunsError> {
+            Err(komrade_sessions_api::WhatRunsError::UnknownSession)
+        }
+
         async fn read_terminal(
             &self,
             _: komrade_sessions_api::TerminalName,

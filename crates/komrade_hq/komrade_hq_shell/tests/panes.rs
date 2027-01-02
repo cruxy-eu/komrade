@@ -3,7 +3,7 @@
 use komrade_hq_shell::{
     Direction, DragCommand, Focus, LandsAt, MenuAt, OpenWorkspace, PaneId, PanePlace, Pointer,
     Room, RowId, Screen, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput,
-    StartAnswer, Tab, TabCommand, TabPlace, TabsEvent, Timestamp, WorkspaceKind,
+    StartAnswer, StartedBy, Tab, TabCommand, TabPlace, TabsEvent, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 
@@ -25,6 +25,7 @@ fn workspace(sessions: &[&str]) -> OpenWorkspace {
     let named = |id: &&str| SessionName {
         id: SessionId::from(*id),
         name: (*id).to_owned(),
+        started_by: StartedBy::NotKnown,
     };
     OpenWorkspace {
         row: RowId::new("one"),

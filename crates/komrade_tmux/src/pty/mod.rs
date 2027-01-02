@@ -1,6 +1,7 @@
 mod backend;
 mod clients;
 mod first_line;
+mod running;
 mod seat;
 mod session;
 mod sessions;

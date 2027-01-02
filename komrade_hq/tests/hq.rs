@@ -26,11 +26,11 @@ use komrade_hq_questions::{
     QuestionsCommand, QuestionsInput,
 };
 use komrade_hq_shell::{
-    Area, ChangeRef, Connection, CopyButton, Failure, FilePath, Focus, LayoutRequest,
+    Area, ChangeRef, Connection, CopyButton, EndsWithIt, Failure, FilePath, Focus, LayoutRequest,
     NEXT_KEY_WITHIN, Named, NewSession, Page, PaletteCommand, PaletteView, Panel,
     REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal, RowId, Screen, SelectedBy, SessionName,
-    SessionStart, ShellCommand, ShellInput, StartAnswer, Tab, TabCommand, TabsEvent, Timestamp,
-    ToastButton, ToastCommand, UnreadCounts, Within, WorkspaceLayout, Zoom,
+    SessionStart, ShellCommand, ShellInput, StartAnswer, StartedBy, Tab, TabCommand, TabsEvent,
+    Timestamp, ToastButton, ToastCommand, UnreadCounts, Within, WorkspaceLayout, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -1233,16 +1233,18 @@ fn named(name: &str) -> SessionName {
     SessionName {
         id: first_session(),
         name: name.to_owned(),
+        started_by: StartedBy::NotKnown,
     }
 }
 
 #[test]
 fn the_plus_has_what_can_be_opened_with_how_it_stands_and_a_search_finds_it() {
     let mut hq = over_the_fixtures();
+    press(&mut hq, "t");
+    // Nobody said yet that komrade started it, so it only loses its tab.
+    press(&mut hq, "cmd-w");
     let sessions = Input::Sessions(fixtures::sessions_at(morning()));
     hq.handle(sessions, morning());
-    press(&mut hq, "t");
-    press(&mut hq, "cmd-w");
 
     press(&mut hq, "cmd-t");
     let lines = palette(&hq).lines.iter();
@@ -1273,6 +1275,71 @@ fn the_plus_has_what_can_be_opened_with_how_it_stands_and_a_search_finds_it() {
 }
 
 #[test]
+fn closing_the_tab_of_a_session_that_the_daemon_lists_asks_what_ends_with_it() {
+    let mut hq = over_the_fixtures();
+    let sessions = Input::Sessions(fixtures::sessions_at(morning()));
+    hq.handle(sessions, morning());
+    press(&mut hq, "t");
+    let offers = |hq: &mut Hq, title: &str| {
+        press(hq, "cmd-k");
+        typed(hq, title);
+        let has = palette(hq).lines.iter().any(|it| it.title == title);
+        press(hq, "escape");
+        has
+    };
+    assert!(!offers(&mut hq, "Close the tab"));
+    assert!(offers(&mut hq, "End the session…"));
+
+    let effects = press(&mut hq, "cmd-w");
+    let [Effect::AskWhatEnds { session }] = effects.as_slice() else {
+        panic!("it only asks: {effects:?}");
+    };
+    assert_eq!(session.id, first_session());
+    assert!(hq.view().tabs.front().is_some());
+    let in_its_card = |hq: &Hq| {
+        let view = hq.view();
+        let tiles = view.inbox.groups.iter().flat_map(|group| group.tiles());
+        let mut lines = tiles.flat_map(|tile| tile.sessions.iter().map(move |it| (tile, it)));
+        let line = lines.find(|(_, it)| it.id == first_session());
+        line.map(|(tile, _)| tile.id.clone())
+    };
+    let row = in_its_card(&hq).expect("its card has a line for it");
+    let ends = EndsWithIt::Nothing;
+    let session = session.clone();
+    let closes = Input::Closes {
+        session: session.clone(),
+        ends,
+    };
+    let effects = hq.handle(closes, morning());
+    assert_eq!(in_its_card(&hq), None, "it goes at once");
+    // I pressed the line just before it went.
+    let front = hq.view().tabs.front().cloned();
+    let late = InboxCommand::GoToSession {
+        row,
+        session: first_session(),
+    };
+    hq.handle(Input::Command(Command::Inbox(late)), morning());
+    assert_eq!(hq.view().tabs.front(), front.as_ref(), "it has ended");
+    assert!(
+        effects
+            .iter()
+            .any(|it| matches!(it, Effect::EndSession { .. })),
+        "{effects:?}"
+    );
+
+    let changes = ShellCommand::Tabs(TabCommand::GoTo(Tab::Changes));
+    hq.handle(Input::Command(Command::Shell(changes)), morning());
+    assert!(offers(&mut hq, "Close the tab"));
+    press(&mut hq, "cmd-w");
+    assert_eq!(hq.view().tabs.front(), None);
+
+    let reason = "no server".to_owned();
+    let answer = Err(Failure::NotDone { reason });
+    hq.handle(Input::EndAnswered { session, answer }, morning());
+    assert!(in_its_card(&hq).is_some(), "it did not end");
+}
+
+#[test]
 fn a_session_that_i_end_is_asked_about_and_let_go_of() {
     let mut hq = over_the_fixtures();
     has_room(&mut hq);
@@ -1282,7 +1349,6 @@ fn a_session_that_i_end_is_asked_about_and_let_go_of() {
     let ask = Command::Shell(ShellCommand::AskToEnd);
     assert_eq!(hq.handle(Input::Command(ask), morning()), []);
     assert_eq!(hq.command_for("j"), None, "the menu has the keys");
-    assert_eq!(press(&mut hq, "down"), []);
     let effects = press(&mut hq, "enter");
     assert!(effects.contains(&Effect::Detach { attach }), "{effects:?}");
     let end = effects

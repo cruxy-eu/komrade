@@ -17,11 +17,11 @@ use komrade_review_api::{
 };
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
-    RenameSession, RenameSessionError, ReportAgent, Reported, Screen, Session, SessionId,
+    RenameSession, RenameSessionError, ReportAgent, Reported, Running, Screen, Session, SessionId,
     SessionList, SessionListChange, SessionRole, SessionToken, Sessions, SessionsOperation,
     SetMainSession, StartSession, StartSessionError, StartSessionInWorktree, StartSessionWithAgent,
     StartTerminal, StartedTerminal, TakeAgentStart, TakeAgentStartError, TakeSessionToken,
-    TerminalOf, TerminalOutcome, TerminalState, Timestamp, WhoAmI, WorkToLose,
+    TerminalOf, TerminalOutcome, TerminalState, Timestamp, WhatRuns, WhoAmI, WorkToLose,
 };
 use komrade_start_api::{
     Start, StartOperation, StartWithSessionError, StartWorkspaceWithSession, StartedWithSession,
@@ -317,6 +317,10 @@ impl FeatureServer for FakeSessions {
                 self.0.ask(format!("read `{}`", read.terminal.as_str()));
                 let text = "one\ntwo\nthree\n\n".to_owned();
                 Reply::of::<ReadTerminal>(Ok(Screen { text }))
+            }
+            SessionsOperation::WhatRuns(what) => {
+                self.0.ask(format!("what runs in `{}`", what.id));
+                Reply::of::<WhatRuns>(Ok(Running::Nothing))
             }
             SessionsOperation::EndSession(end) => {
                 self.0.ask(format!("end `{}`", end.id));

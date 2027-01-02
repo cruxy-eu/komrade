@@ -337,7 +337,7 @@ pub(crate) fn no_tab(view: &TabsView<'_>, theme: &Theme, run: &OnShell) -> Div {
         Some(open) => {
             let under = match view.without_a_tab.is_empty() {
                 true => "It has no session yet.",
-                false => "Its sessions run on.",
+                false => "A click on a session at the left opens it.",
             };
             (format!("No tab is open in {}", open.name), Some(under))
         }

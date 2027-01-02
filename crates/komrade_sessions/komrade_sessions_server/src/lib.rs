@@ -56,12 +56,13 @@ use komrade_sessions_api::{
     AgentStartTaken, BlockedOn, Caller, EndSession, EndSessionError, EndSessionWithWorktree,
     OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
     ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, ReportAgent,
-    ReportAgentError, Reported, Screen, Session, SessionList, SessionListChange, SessionToken,
-    Sessions, SessionsOperation, SetMainSession, SetMainSessionError, StartSession,
+    ReportAgentError, Reported, Running, Screen, Session, SessionList, SessionListChange,
+    SessionToken, Sessions, SessionsOperation, SetMainSession, SetMainSessionError, StartSession,
     StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell, StartShellError,
     StartTerminal, StartTerminalError, StartedShell, StartedTerminal, TakeAgentStart,
     TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal, TerminalEnd,
-    TerminalName, TerminalView, Timestamp, WantsToRun, WhoAmI, WorkspaceAddress,
+    TerminalName, TerminalView, Timestamp, WantsToRun, WhatRuns, WhatRunsError, WhoAmI,
+    WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -374,6 +375,16 @@ pub trait SessionsContext: Send + Sync + 'static {
         &self,
         terminal: TerminalName,
     ) -> impl Future<Output = Result<Screen, ReadTerminalError>> + Send;
+
+    /// Says what runs in the session `id` now.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`WhatRunsError`] that kept it from being known.
+    fn what_runs(
+        &self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<Running, WhatRunsError>> + Send;
 
     /// Takes what happened to the agent of a session. A context whose sessions run nowhere hears of none.
     ///
@@ -920,6 +931,9 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             // It changes nothing, and whoever previews a terminal asks it again and again.
             SessionsOperation::ReadTerminal(ReadTerminal { terminal }) => {
                 return Reply::of::<ReadTerminal>(context.read_terminal(terminal).await);
+            }
+            SessionsOperation::WhatRuns(WhatRuns { id }) => {
+                return Reply::of::<WhatRuns>(context.what_runs(id).await);
             }
             // It changes nothing that is listed: the agent says itself that it started.
             SessionsOperation::TakeAgentStart(take) => {

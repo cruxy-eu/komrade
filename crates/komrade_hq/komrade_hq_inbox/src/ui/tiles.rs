@@ -12,7 +12,7 @@ use gpui::{
     Stateful, Svg, div, point, prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
-use komrade_hq_shell::{Area, RowId, Timestamp};
+use komrade_hq_shell::{Area, MenuAt, RowId, Timestamp};
 use komrade_hq_theme::bits::{kbd, letter_mark, turning};
 use komrade_hq_theme::{Icon, Theme};
 
@@ -1070,6 +1070,13 @@ fn session_line(
         row: tile.id.clone(),
         session: session.id.clone(),
     };
+    let opens = Rc::clone(&run);
+    let (row, id) = (tile.id.clone(), session.id.clone());
+    let menu_at = move |at| InboxCommand::OpenSessionMenu {
+        row: row.clone(),
+        session: id.clone(),
+        at,
+    };
     let lit = theme.line_2;
     let says = session.stands.and_then(|it| Some((it.says?, it.tone)));
     let since = session.stands.and_then(|it| it.since);
@@ -1136,6 +1143,16 @@ fn session_line(
             // The tile takes a click as one on itself.
             cx.stop_propagation();
             run(goes.clone(), window, cx);
+        })
+        .on_mouse_down(MouseButton::Right, move |press, window, cx| {
+            // The keys stay where they are until the state moves them.
+            window.prevent_default();
+            cx.stop_propagation();
+            let at = MenuAt::Pointer {
+                x: f32::from(press.position.x) as i32,
+                y: f32::from(press.position.y) as i32,
+            };
+            opens(menu_at(at), window, cx);
         })
 }
 

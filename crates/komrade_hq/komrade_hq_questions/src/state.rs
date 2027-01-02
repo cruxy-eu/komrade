@@ -6,7 +6,7 @@ use chrono::TimeDelta;
 use komrade_control_api::{RunId, StreamMessage};
 use komrade_hq_prose::WebPage;
 use komrade_hq_shell::{
-    AnswerStands, AnswerStep, Connection, Names, SessionName, Sight, Timestamp,
+    AnswerStands, AnswerStep, Connection, Names, SessionName, Sight, StartedBy, Timestamp,
 };
 use komrade_kernel::QuestionId;
 use komrade_kernel::{Address, SessionAddress, SessionId, WorkspaceAddress};
@@ -1681,6 +1681,7 @@ impl QuestionsState {
             Place::Home { .. } | Place::Free => QuestionsEvent::TerminalAsked(SessionName {
                 id,
                 name: session.name.clone(),
+                started_by: StartedBy::Komrade,
             }),
         })
     }

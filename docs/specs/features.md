@@ -73,7 +73,7 @@ Design: [sessions](domains/sessions.md), [agents, hooks and status](architecture
 - The sessions of the workspace I open are tabs in HQ, and its changes are a tab next to them.
 - I drag a tab to put two next to each other.
 - I type in them as in any terminal, and one key gives the keys back to the app.
-- Closing a tab leaves its session running.
+- Closing a tab ends its session, and asks first when something runs in it. One that komrade did not start goes on.
 - A session on another machine is the same tab.
 - Quitting HQ ends nothing.
 

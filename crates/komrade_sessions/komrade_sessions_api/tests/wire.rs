@@ -9,14 +9,14 @@ use komrade_sessions_api::{
     ClientName, CommandLine, Conversation, EndSession, EndSessionError, EndSessionWithWorktree,
     FirstMessage, Lasts, Lobby, ModelName, NestedRepository, OpenTerminal, OpenTerminalError,
     Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
-    RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session,
-    SessionList, SessionListChange, SessionTerminal, SessionTerminalName, SessionToken,
+    RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported, Running, Screen,
+    Session, SessionList, SessionListChange, SessionTerminal, SessionTerminalName, SessionToken,
     SessionsOperation, SetMainSession, SetMainSessionError, Sizing, Speaker, StartSession,
     StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell, StartShellError,
     StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell, StartedTerminal,
     TakeAgentStart, TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal,
     TerminalEnd, TerminalName, TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError,
-    TerminalState, TerminalView, WantsToRun, WhoAmI, Window, WorkToLose,
+    TerminalState, TerminalView, WantsToRun, WhatRuns, WhatRunsError, WhoAmI, Window, WorkToLose,
 };
 use serde_json::json;
 
@@ -37,6 +37,7 @@ fn name(operation: &SessionsOperation) -> &'static str {
         SessionsOperation::StartShell(_) => StartShell::NAME,
         SessionsOperation::OpenTerminal(_) => OpenTerminal::NAME,
         SessionsOperation::ReadTerminal(_) => ReadTerminal::NAME,
+        SessionsOperation::WhatRuns(_) => WhatRuns::NAME,
         SessionsOperation::ReportAgent(_) => ReportAgent::NAME,
         SessionsOperation::TakeAgentStart(_) => TakeAgentStart::NAME,
         SessionsOperation::TakeSessionToken(_) => TakeSessionToken::NAME,
@@ -142,6 +143,10 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
             serde_json::to_string(&OperationRequest::new(&ReadTerminal {
                 terminal: terminal("notes"),
             })),
+        ),
+        (
+            WhatRuns::NAME,
+            serde_json::to_string(&OperationRequest::new(&WhatRuns { id: id() })),
         ),
         (
             ReportAgent::NAME,
@@ -796,6 +801,20 @@ fn every_error_about_a_terminal_and_of_pruning_is_named_by_its_error_key() {
         ReadTerminalError::NotRead { reason: reason() },
         json!({ "error": "not-read", "reason": "no server" }),
     );
+    is_written_as(
+        WhatRunsError::UnknownSession,
+        json!({ "error": "unknown-session" }),
+    );
+    is_written_as(
+        WhatRunsError::NotKnown { reason: reason() },
+        json!({ "error": "not-known", "reason": "no server" }),
+    );
+}
+
+#[test]
+fn what_runs_in_a_session_is_a_word() {
+    is_written_as(Running::Nothing, json!({ "running": "nothing" }));
+    is_written_as(Running::AProgram, json!({ "running": "a-program" }));
 }
 
 fn list() -> SessionList {

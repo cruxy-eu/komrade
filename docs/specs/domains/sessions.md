@@ -290,8 +290,8 @@ HQ follows it as it follows a change, and a [tab](hq.md#the-tabs-of-a-workspace)
 - **A session on another machine is the same stream**, which my daemon follows on that machine over the mesh.
 - **Following a terminal ends nothing when it stops.**
   The session runs on in tmux.
-- *Assumed*: **closing its tab in HQ is only that**: HQ stops following, and the session runs on without a tab.
-  Ending a session is `end-session`, a command of its own.
+- **Closing its tab in HQ ends a session that komrade started**, [as HQ says](hq.md#the-tabs-of-a-workspace): HQ asks `what-runs`, and then for `end-session`.
+  Of any other it only stops following.
 - **`open-terminal` still shows a session in my own terminal**, from the picker, from the CLI and as "Open in my terminal" in HQ.
 - **A session that starts with a command of mine runs it first**, and is my shell after that.
 - *Assumed*: **an agent that starts for an issue or a pull request gets its text as its first message**, unless I switch that off.
@@ -343,6 +343,7 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 | Starting an agent in a session | `start-agent` | Not yet. |
 | Naming the main session of a workspace | `set-main-session`. It is refused to a session: an agent could draw the mail of a workspace to itself with it. | Yes. |
 | What a hook reports | `report-agent`, from `komrade hook` and `komrade agent`, with the session's token | Yes. |
+| Whether a program runs in a session, so that whoever ends it can ask first | `what-runs` | Yes. |
 | What is on the screen of a session, or of a tmux session that komrade did not start | `read-terminal` | Yes. |
 | The sessions of the machine, each with its place, its name, whether it is live, its branch, its prompt, when it started, its agent and its status, and whether it is the main one | Its live state, followed. | Yes. Of its agent it says the CLI, the status and since when. |
 | The tmux sessions of the machine that komrade did not start, each with its place, its directory, its windows and whether a client shows it | The same live state. | Yes. |

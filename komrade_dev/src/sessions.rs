@@ -10,11 +10,11 @@ use komrade_kernel::{AskedBy, SessionAddress, SessionId, WorkspaceAddress};
 use komrade_session::{TokenKey, proven_by};
 use komrade_sessions_api::{
     Caller, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
-    PruneSessionsError, Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen,
-    Session, SessionToken, SetMainSessionError, StartSession, StartSessionError, StartShellError,
-    StartTerminalError, StartedBy, StartedShell, StartedTerminal, TakeSessionTokenError, Terminal,
-    TerminalEnd, TerminalName, TerminalOf, TerminalOutcome, TerminalState, TerminalView, Timestamp,
-    Window,
+    PruneSessionsError, Pruned, ReadTerminalError, RenameSession, RenameSessionError, Running,
+    Screen, Session, SessionToken, SetMainSessionError, StartSession, StartSessionError,
+    StartShellError, StartTerminalError, StartedBy, StartedShell, StartedTerminal,
+    TakeSessionTokenError, Terminal, TerminalEnd, TerminalName, TerminalOf, TerminalOutcome,
+    TerminalState, TerminalView, Timestamp, WhatRunsError, Window,
 };
 use komrade_sessions_server::{
     AgentIs, EndAllError, KeepPlacesError, ListSessionsError, SessionAddresses, SessionOfWorkspace,
@@ -280,6 +280,15 @@ impl SessionsContext for DevSessions {
             of => tracing::info!(?of, client = ?open.client, "a terminal would be shown"),
         }
         Ok(Opened::Shown)
+    }
+
+    /// An agent is the only program that is made up.
+    async fn what_runs(&self, id: SessionId) -> Result<Running, WhatRunsError> {
+        let session = self.find(&id).ok_or(WhatRunsError::UnknownSession)?;
+        Ok(match session.agent {
+            Some(_) => Running::AProgram,
+            None => Running::Nothing,
+        })
     }
 
     async fn read_terminal(&self, terminal: TerminalName) -> Result<Screen, ReadTerminalError> {

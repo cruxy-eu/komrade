@@ -2969,6 +2969,20 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_right_click_on_a_session_in_its_card_opens_its_menu_there(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let line: &'static str = format!("session:{}", fixtures::first_session()).leak();
+        let line = cx.debug_bounds(line).expect("its card has it").center();
+        cx.simulate_mouse_down(line, MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(line, MouseButton::Right, gpui::Modifiers::default());
+        cx.run_until_parked();
+        let menu = cx.update(|_, cx| hq.read(cx).hq.view().session_menu);
+        assert!(menu.is_some(), "it is open");
+        let ask = cx.debug_bounds("AskToEnd").expect("it can end");
+        assert!(ask.left() >= line.x && ask.top() > line.y, "{ask:?}");
+    }
+
+    #[gpui::test]
     fn a_double_click_on_ending_a_session_only_asks(cx: &mut TestAppContext) {
         let (hq, mut cx) = window(cx);
         let session = fixtures::first_session();
@@ -3097,7 +3111,7 @@ mod tests {
             let row = row.expect("a workspace has it");
             // Without an address the window lays its tabs out by itself, and waits for no daemon.
             row.full_title = None;
-            row.adoption = adoption.clone();
+            row.adoption = adoption;
             let another = komrade_kernel::SessionId::from("b2c3d4e5");
             row.attachments
                 .push(komrade_review_client::Attachment::Session {
@@ -3132,6 +3146,14 @@ mod tests {
                 click(&mut cx, line, 1);
                 let tab = Some(Tab::Session(session));
                 assert_eq!(front(&mut cx), (tab, Focus::Session), "{adoption:?}");
+                // The next one is then in a card that is not selected.
+                cx.update(|window, cx| {
+                    hq.update(cx, |hq, cx| {
+                        let next = Command::Inbox(InboxCommand::NextWorkspace);
+                        hq.command(next, window, cx);
+                    });
+                });
+                cx.run_until_parked();
             }
         }
     }

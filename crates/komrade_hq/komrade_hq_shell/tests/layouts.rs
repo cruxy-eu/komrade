@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{
     DragCommand, Failure, Focus, InFront, LOADS_QUIETLY_FOR, LayoutAnswer, LayoutRequest, LineId,
-    Loading, MenuAt, MenuCommand, NewSession, OpenWorkspace, PanePlace, Pointer, Refusal, Room,
-    RowId, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, StartAnswer,
-    Stream, Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
+    Loading, MenuAt, NewSession, OpenWorkspace, PanePlace, Pointer, Refusal, Room, RowId,
+    SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, StartAnswer,
+    StartedBy, Stream, Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_workspaces_api::{
@@ -124,6 +124,7 @@ fn open_at(
     let named = |name: &&str| SessionName {
         id: id(name),
         name: (*name).to_owned(),
+        started_by: StartedBy::NotKnown,
     };
     let open = Some(OpenWorkspace {
         row: row.clone(),
@@ -552,7 +553,6 @@ fn a_session_that_i_end_asks_for_no_other_layout() {
     let session = id("a");
     run(&mut shell, ShellCommand::OpenSessionMenu { session, at });
     run(&mut shell, ShellCommand::AskToEnd);
-    run(&mut shell, ShellCommand::Menu(MenuCommand::Next));
     let events = press(&mut shell, "enter");
     assert!(matches!(events.last(), Some(TabsEvent::EndAsked(_))));
     assert!(asks_nothing(&events));

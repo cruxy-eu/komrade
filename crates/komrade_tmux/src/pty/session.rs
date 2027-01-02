@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use komrade_pty::{
-    AliveError, KillError, Pty, PtyName, PtySize, PtyWindow, RenameError, ScreenError, Sizing,
-    StreamError, WindowError, WindowState,
+    AliveError, KillError, Pty, PtyName, PtySize, PtyWindow, RenameError, Running, RunningError,
+    ScreenError, Sizing, StreamError, WindowError, WindowState,
 };
 use komrade_session::SeatError;
 
@@ -12,6 +12,7 @@ use crate::client::{Client, Execute, Operations, Sequence};
 use crate::{CarriedOut, Context, TmuxError, WindowId};
 
 use super::clients::Draws;
+use super::running::running;
 use super::{TmuxSession, TmuxStream, clients, exact};
 
 /// Handle to a komrade session running as a tmux session.
@@ -100,6 +101,12 @@ fn not_changed(error: TmuxError) -> WindowError {
         },
         CarriedOut::No => WindowError::Failed,
     }
+}
+
+/// The terminal of a pane, and the process that tmux started in it.
+fn parse_pane(line: &str) -> Option<(&Path, u32)> {
+    let (tty, first) = line.split_once('\t')?;
+    Some((Path::new(tty), first.parse().ok()?))
 }
 
 /// Parse a `list-windows` line: id, name, whether the pane is dead, and its
@@ -233,6 +240,30 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             reason: error.to_string(),
         })?;
         Ok(screen)
+    }
+
+    fn running(&self) -> exn::Result<Running, RunningError> {
+        let not_known = |reason: String| RunningError::NotKnown { reason };
+        // A pane that is dead stays without a process, and has nothing to lose.
+        let format = "#{pane_dead}\t#{pane_tty}\t#{pane_pid}";
+        let listed = self.client().list_panes(&self.target, format).execute();
+        let listed = listed.map_err(|error| not_known(error.to_string()))?;
+        for line in listed.lines() {
+            let (state, pane) = line.split_once('\t').unwrap_or((line, ""));
+            let alive = match state {
+                "0" => parse_pane(pane),
+                "1" => continue,
+                _ => None,
+            };
+            let (tty, first) = alive.ok_or_else(|| {
+                not_known(format!("tmux does not say what runs in a pane: {line:?}"))
+            })?;
+            match running(tty, first).map_err(|error| not_known(error.to_string()))? {
+                Running::Nothing => {}
+                Running::AProgram => return Ok(Running::AProgram),
+            }
+        }
+        Ok(Running::Nothing)
     }
 
     fn rename(&self, to: &PtyName, whom: &str) -> exn::Result<(), RenameError> {
@@ -403,6 +434,24 @@ mod tests {
             last_args(&pty),
             vec!["switch-client", "-c", "/dev/ttys004", "-t", "=fix-login:"]
         );
+    }
+
+    #[test]
+    fn nothing_runs_in_a_pane_that_is_dead_and_what_tmux_says_otherwise_is_not_known() {
+        let running = |says: &str| {
+            let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout(says)));
+            let running = TmuxPty::called(PtyName::new("fix-login"), ctx).running();
+            running.map_err(drop)
+        };
+        assert_eq!(running("1\t/dev/no-such-tty\t40\n"), Ok(Running::Nothing));
+        for says in [
+            "\t/dev/no-such-tty\t40\n",
+            "no\n",
+            "0\t/dev/tty\n",
+            "2\t\t\n",
+        ] {
+            assert_eq!(running(says), Err(()), "{says:?}");
+        }
     }
 
     #[test]

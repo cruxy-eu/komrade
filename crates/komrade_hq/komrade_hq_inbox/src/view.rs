@@ -881,7 +881,11 @@ fn tile_view(tile: &Tile<'_>, listing: Listing<'_>) -> TileView {
         lines,
         sessions: listing
             .said_sessions
-            .map(|said| tile_sessions(row, said))
+            .map(|said| {
+                let mut sessions = tile_sessions(row, said);
+                sessions.retain(|it| !said.is_ending(&it.id));
+                sessions
+            })
             .unwrap_or_default(),
         badges: row.badges.clone(),
         answered: tile.opens().iter().map(|it| it.answered).sum(),
@@ -996,7 +1000,11 @@ fn main(tile: &Tile<'_>, said: &Sessions) -> OpenWorkspace {
             false => WorkspaceKind::Workspace,
         },
         sessions: sessions
-            .map(|TileSession { id, name, .. }| SessionName { id, name })
+            .map(|TileSession { id, name, .. }| SessionName {
+                started_by: said.started_by(&id),
+                id,
+                name,
+            })
             .collect(),
         has_changes: tile.opens().iter().any(|row| row.change_ref().is_some()),
         directory: tile.row.worktree().map(str::to_owned),

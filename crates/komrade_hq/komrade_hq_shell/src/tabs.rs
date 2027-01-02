@@ -1,11 +1,13 @@
 //! The tabs of the main area: those of each workspace that I opened, in one [pane](crate::PaneId) until I split it, and
 //! which one each pane shows.
 //!
-//! A session has a tab until I close it, and Changes has one once I ask for it. What a tab shows is a feature's: here
+//! A session has a tab until I close it, which ends one that komrade started, and Changes has one once I ask for it. What a tab shows is a feature's: here
 //! are its name and its place alone.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_workspaces_api::LaidOut;
@@ -18,7 +20,7 @@ use crate::panes::{
     LandsAt, LineId, LineView, Names, PaneId, PanePlace, Panes, Place, Pointer, Room, Share,
     TabPlace, Way,
 };
-use crate::shell::SelectedBy;
+use crate::shell::{SelectedBy, Timestamp};
 
 impl OpenWorkspace {
     /// Whether it has what `tab` shows. A session that is `ending` it has no more.
@@ -69,6 +71,27 @@ pub enum WorkspaceKind {
 pub struct SessionName {
     pub id: SessionId,
     pub name: String,
+    pub started_by: StartedBy,
+}
+
+/// Who started a session, as far as the daemon says it. That decides what closing its tab does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartedBy {
+    /// It is one of komrade's own, which ends with its tab.
+    Komrade,
+    /// Nothing says that it is, so it is never ended with its tab.
+    NotKnown,
+}
+
+/// What ends with a session, as the daemon says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndsWithIt {
+    /// No more than a prompt.
+    Nothing,
+    /// An agent or another command.
+    AProgram,
+    /// The daemon did not say it.
+    NotKnown,
 }
 
 /// What names one session that I asked for, until it is answered.
@@ -135,7 +158,7 @@ pub enum TabCommand {
     Enter,
     /// Go to the session in front, or to the first one of the workspace.
     GoToSession,
-    /// Close the tab in front. Its session runs on.
+    /// Close the tab in front. A session that komrade started ends with it.
     CloseFront,
     /// Close this tab.
     Close(Tab),
@@ -216,6 +239,8 @@ pub enum TabsEvent {
     TerminalAsked(SessionName),
     /// I want this session.
     StartAsked(SessionStart),
+    /// I closed the tab of this session. What ends with it is asked first, and the tab stays until that is answered.
+    CloseAsked(SessionName),
     /// I want this session to end, and what runs in it to stop.
     EndAsked(SessionName),
     /// I changed how the tabs of a workspace are laid out. No other change of it is asked before this one is answered.
@@ -354,10 +379,35 @@ pub(crate) struct AllTabs {
     ending: BTreeSet<SessionId>,
     /// Those of them of which the daemon says that they ended, whoever ended them. The rows may have them still.
     ended: BTreeSet<SessionId>,
+    /// The sessions whose tab I closed while it is not known yet what would end with them.
+    closing: BTreeMap<SessionId, Closing>,
     /// None once I did something else: what I went to stays in front.
     coming: Option<Coming>,
     last_start: StartId,
     dragged: Option<Dragged>,
+}
+
+/// A tab that I closed at `at`, until the answer comes to what ends with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Closing {
+    at: Timestamp,
+    stands: ClosingStands,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClosingStands {
+    Waits,
+    /// I typed or went to another tab since, so the tab stays. It is kept until its answer came: that is no answer to a
+    /// later close, which may have more to lose.
+    Dropped,
+}
+
+/// Whether what the daemon says of a session holds still, whose tab I closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Holds,
+    /// Something may have started since.
+    MayBeOld,
 }
 
 /// The tab of the open workspace that I hold, where the mouse is, and where the tabs are drawn.
@@ -380,6 +430,7 @@ impl Default for AllTabs {
             sessions_at: BTreeMap::new(),
             ending: BTreeSet::new(),
             ended: BTreeSet::new(),
+            closing: BTreeMap::new(),
             coming: None,
             last_start: StartId::default(),
             dragged: None,
@@ -404,6 +455,7 @@ impl AllTabs {
         let before = self.in_sight();
         if open.as_ref().map(|it| &it.row) != before.0.as_ref() {
             self.dragged = None;
+            self.drop_what_closes();
             if let Some(laid) = self.shown_mut() {
                 laid.let_go_of_the_line();
             }
@@ -706,17 +758,53 @@ impl AllTabs {
 
     /// Takes the tab of `session` away, and asks to end it. It keeps its place until it ended.
     pub fn end(&mut self, session: &SessionId) -> (Vec<TabsEvent>, KeysGo) {
-        let Some(named) = self.named(session) else {
-            return (Vec::new(), KeysGo::Nowhere);
-        };
+        match self.named(session) {
+            Some(named) => self.end_wherever_it_is(named),
+            None => (Vec::new(), KeysGo::Nowhere),
+        }
+    }
+
+    /// The same, also when I went to another workspace since. The keys stay there then.
+    pub fn end_wherever_it_is(&mut self, session: SessionName) -> (Vec<TabsEvent>, KeysGo) {
+        let is_open = self.named(&session.id).is_some();
         self.stay_here();
         let before = self.in_sight();
         let mut events = Vec::new();
-        self.ending.insert(session.clone());
+        self.ending.insert(session.id.clone());
         self.draw_every_one(&mut events);
         self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
-        events.push(TabsEvent::EndAsked(named));
-        (events, self.to_what_is_left())
+        events.push(TabsEvent::EndAsked(session));
+        let keys = match is_open {
+            true => self.to_what_is_left(),
+            false => KeysGo::Nowhere,
+        };
+        (events, keys)
+    }
+
+    /// The tab of `session` is no longer being closed: says how good an answer is that comes at `now` and holds for
+    /// `holds_for`. None when the tab is not to close, or the session is gone.
+    pub fn take_closing(
+        &mut self,
+        session: &SessionId,
+        now: Timestamp,
+        holds_for: TimeDelta,
+    ) -> Option<Answer> {
+        let closing = self.closing.remove(session)?;
+        if !self.has_session(session) || self.ending.contains(session) {
+            return None;
+        }
+        match closing.stands {
+            ClosingStands::Dropped => None,
+            ClosingStands::Waits if now - closing.at <= holds_for => Some(Answer::Holds),
+            ClosingStands::Waits => Some(Answer::MayBeOld),
+        }
+    }
+
+    /// I went on, so no tab closes that I closed before.
+    pub fn drop_what_closes(&mut self) {
+        for closing in self.closing.values_mut() {
+            closing.stands = ClosingStands::Dropped;
+        }
     }
 
     /// Where the keys go once I took a tab away.
@@ -808,7 +896,7 @@ impl AllTabs {
         open.is_some_and(|open| open.has(tab, &self.ending))
     }
 
-    pub fn run(&mut self, command: TabCommand) -> (Vec<TabsEvent>, KeysGo) {
+    pub fn run(&mut self, command: TabCommand, now: Timestamp) -> (Vec<TabsEvent>, KeysGo) {
         let nothing = (Vec::new(), KeysGo::Nowhere);
         let needs_no_tab = matches!(
             command,
@@ -846,6 +934,10 @@ impl AllTabs {
         let before = self.in_sight();
         let mut events = Vec::new();
         let first_session = self.session();
+        let front = self.front().cloned();
+        if starts.is_some() {
+            self.drop_what_closes();
+        }
         let Some(panes) = self.panes() else {
             // The list is there also when nothing is open.
             let keys = match command {
@@ -890,6 +982,23 @@ impl AllTabs {
                 let Some(tab) = tab.filter(|tab| panes.holder_of(tab).is_some()) else {
                     return (events, KeysGo::Nowhere);
                 };
+                let session = match &tab {
+                    Tab::Session(id) => self.named(id),
+                    Tab::Changes => None,
+                };
+                if let Some(session) = session {
+                    match session.started_by {
+                        StartedBy::Komrade => {
+                            if let Entry::Vacant(closing) = self.closing.entry(session.id.clone()) {
+                                let stands = ClosingStands::Waits;
+                                closing.insert(Closing { at: now, stands });
+                                events.push(TabsEvent::CloseAsked(session));
+                            }
+                            return (events, KeysGo::Nowhere);
+                        }
+                        StartedBy::NotKnown => {}
+                    }
+                }
                 self.edit_the_open(Edit::Close(tab), &mut events);
                 self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
                 return (events, self.to_what_is_left());
@@ -916,6 +1025,9 @@ impl AllTabs {
         let Some(tab) = goes_to else {
             return (events, KeysGo::Nowhere);
         };
+        if front.as_ref() != Some(&tab) {
+            self.drop_what_closes();
+        }
         self.go_to(tab, &mut events);
         self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
         (events, KeysGo::ToTheTab)

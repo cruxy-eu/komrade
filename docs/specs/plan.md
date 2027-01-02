@@ -738,7 +738,7 @@ It delivers:
 - The "+" after the tabs, with a plain shell and "Add <repo>" of [P4](#p4-a-repository-joins-a-workspace).
   An agent in it comes with [B1](#b1-hooks-and-status).
 - A workspace with no tab offers a plain shell, and Changes when it has any.
-- The menu of a session: open it in my terminal, close its tab, and [end it](domains/hq.md#ending-a-session), which asks first and has no key.
+- The menu of a session: open it in my terminal, and [end it](domains/hq.md#ending-a-session), which asks first. Closing its tab ends it too, when komrade started it.
   Moving its tab came with [H6](#h6-panes).
 - A session that I start comes to the front with the keys, also the first one of a new workspace.
   In the dialog, a plain shell no longer says "opens in your terminal".

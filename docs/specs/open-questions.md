@@ -133,7 +133,9 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | `⌥` types the character that the keyboard has there, and `esc` serves as Meta. | [Who gets the keys](domains/hq.md#who-gets-the-keys) |
 | "Refresh" and "Display options" in the menu bar are grey while something is open over the window. | [The menu bar](domains/hq.md#the-menu-bar) |
 | Archiving and removing are offered for the clone of a project too, and the daemon refuses it. | [Archiving and removing a workspace](domains/hq.md#archiving-and-removing-a-workspace) |
-| Closing a tab leaves its session running. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
+| Closing the tab of a session asks first when a command is stopped or in the background there, and when the daemon does not say what runs. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
+| The question whether a session ends, which comes as I close a tab, takes no key for its first half second, and each key in that time makes it longer. | [Ending a session](domains/hq.md#ending-a-session) |
+| A right click on a session in its card goes to it, and opens its menu. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | "Loading the tabs…" is said after 0.3 seconds, until the daemon said how the tabs are laid out. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | What I left in front in a workspace is written after 2 seconds and when the window closes, for the last 100 workspaces. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | A session that starts elsewhere comes into the first pane that has a session. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
