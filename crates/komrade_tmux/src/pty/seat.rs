@@ -220,7 +220,7 @@ mod tests {
 
     #[tokio::test]
     async fn everybody_who_looks_at_a_terminal_is_moved_to_the_other_one() {
-        let clients = "/dev/ttys001\t10\t$2\t5\t0\tattached,UTF-8\n";
+        let clients = "/dev/ttys001\t10\t$2\t5\t 7 \tattached,UTF-8\n";
         let responses = vec![LISTED, clients, ""];
         let any = seat(MockBackend::new().with_responses(responses), PLAIN);
         let lobby = TerminalName::new("komrade-lobby");
@@ -253,7 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_question_has_the_room_it_asks_for_inside_the_frame() {
-        let clients = "/dev/ttys004\t40\t$2\t20\t0\tattached,UTF-8\n";
+        let clients = "/dev/ttys004\t40\t$2\t20\t 7 \tattached,UTF-8\n";
         let tmux = MockBackend::new().with_responses(vec![clients, ""]);
         let asks = seat(tmux.with_popup_exit(QuestionAnswer::YES), PLAIN);
         let question = Question {

@@ -402,7 +402,7 @@ mod tests {
     #[test]
     fn switch_to_switches_the_client_of_the_user_to_the_exact_session() {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_responses(vec![
-            "/dev/ttys004\t40\t$1\t10\t0\tattached,UTF-8\n/dev/ttys009\t90\t$1\t20\t1\tattached,UTF-8\n",
+            "/dev/ttys004\t40\t$1\t10\t 7 \tattached,UTF-8\n/dev/ttys009\t90\t$1\t20\t 7  90 \tattached,UTF-8\n",
             "/dev/ttys009",
             "",
         ])));
@@ -419,7 +419,7 @@ mod tests {
     #[test]
     fn a_session_is_not_shown_when_only_streams_are_open() {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_responses(vec![
-            "/dev/ttys009\t90\t$1\t20\t1\tattached,UTF-8\n",
+            "/dev/ttys009\t90\t$1\t20\t 7  90 \tattached,UTF-8\n",
             "/dev/ttys009",
         ])));
         let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
@@ -492,7 +492,7 @@ mod tests {
     #[test]
     fn its_clients_are_sent_to_another_session_one_by_one_and_its_streams_stay() {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_responses(vec![
-            "/dev/ttys001\t10\t$1\t5\t0\tattached,UTF-8\n/dev/ttys009\t90\t$1\t9\t1\tattached,UTF-8\n/dev/ttys004\t40\t$1\t7\t0\tattached,UTF-8\n",
+            "/dev/ttys001\t10\t$1\t5\t 7 \tattached,UTF-8\n/dev/ttys009\t90\t$1\t9\t 7  90 \tattached,UTF-8\n/dev/ttys004\t40\t$1\t7\t 7 \tattached,UTF-8\n",
             "",
             "",
         ])));
@@ -708,7 +708,7 @@ mod tests {
             let pty = TmuxPty::called(PtyName::new("fix"), Arc::new(MockContext::new(tmux)));
             pty.switch_to().unwrap_err().to_string()
         };
-        let clients = "/dev/ttys004\t40\t$1\t10\t0\tattached,UTF-8\n";
+        let clients = "/dev/ttys004\t40\t$1\t10\t 7 \tattached,UTF-8\n";
 
         let said = shown(vec![&cut]);
         assert!(said.contains("the clients"), "{said}");

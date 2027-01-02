@@ -26,7 +26,7 @@ use rustix::termios::{OptionalActions, OutputModes, Winsize, tcgetattr, tcsetatt
 use crate::client::{Backend, Client, Execute, FollowSession, Operations, whole_line};
 use crate::{Context, TmuxError};
 
-use super::clients;
+use super::clients::{self, Draws};
 
 /// The terminal that tmux draws for. Its description is on every machine, and says what terminal emulators have.
 /// A daemon that the system starts has no `TERM` of its own.
@@ -272,11 +272,22 @@ impl<C: Context> StreamClient<C> {
     }
 
     /// Whether tmux lists the client with another session, or not at all, as one that is suspended.
+    ///
+    /// It marks itself as it is attached, and that mark is empty when tmux had no time for it. So it is marked here when it
+    /// has none: it would count as a terminal window of mine.
     fn is_elsewhere(&self) -> Result<bool, TmuxError> {
         let clients = clients::all(&self.tmux())?;
-        Ok(!clients
+        let here = clients
             .iter()
-            .any(|client| client.name == self.tty && client.session == self.session))
+            .find(|client| client.name == self.tty && client.session == self.session);
+        let Some(client) = here else {
+            return Ok(true);
+        };
+        match client.draws {
+            Draws::Stream => {}
+            Draws::Window => clients::mark(&self.tmux(), client.process)?,
+        }
+        Ok(false)
     }
 
     fn let_go_if_elsewhere(&self) -> Result<Watched, TmuxError> {

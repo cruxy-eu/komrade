@@ -548,6 +548,44 @@ fn dropping_a_stream_detaches_its_client_and_leaves_the_session_and_no_mark() {
 }
 
 #[test]
+fn marks_are_only_written_over_those_that_were_read() {
+    let server = Server::with(&["fix"]);
+    let tmux = Client::with_backend(server.tmux.backend());
+    let option = "@komrade_streams";
+    let holds = || server.says("fix", "#{@komrade_streams}|");
+    server.run(&["set-option", "-s", option, " 40  41 "]);
+
+    tmux.swap_option(option, " 40 ", "").execute().unwrap();
+    assert_eq!(holds(), " 40  41 |", "another one was marked meanwhile");
+
+    tmux.swap_option(option, " 40  41 ", " 41 ")
+        .execute()
+        .unwrap();
+    assert_eq!(holds(), " 41 |");
+    tmux.swap_option(option, " 41 ", "").execute().unwrap();
+    assert_eq!(holds(), "|");
+}
+
+#[test]
+fn a_stream_that_has_no_mark_gets_it_back_while_it_is_drawn() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let _drawn = Drawn::by(&stream);
+    let is_marked = || {
+        let marks = server.says("fix", "#{@komrade_streams}");
+        let clients = server.clients_of("fix");
+        !clients.is_empty() && clients.iter().all(|it| marks.contains(&format!(" {it} ")))
+    };
+    until("it is marked", is_marked);
+
+    // As when tmux had no time to say the process of the client while it was attached.
+    server.run(&["set-option", "-s", "@komrade_streams", ""]);
+    server.run(&["send-keys", "-t", "=fix:", "x"]);
+
+    until("it is marked again", is_marked);
+}
+
+#[test]
 fn a_stream_is_detached_promptly_while_somebody_waits_for_what_comes_next() {
     let server = Server::with(&["fix"]);
     let stream = server.stream("fix");

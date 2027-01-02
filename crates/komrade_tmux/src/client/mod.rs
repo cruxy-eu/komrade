@@ -103,6 +103,7 @@ pub trait Operations<B: Backend> {
     fn set_option(&self, option: &str) -> SetOption<'_, B>;
     fn show_options(&self) -> ShowOptions<'_, B>;
     fn split_window(&self) -> SplitWindow<'_, B>;
+    fn swap_option(&self, option: &str, from: &str, to: &str) -> SwapOption<'_, B>;
     fn switch_client(&self, target: &str) -> SwitchClient<'_, B>;
 }
 
@@ -215,6 +216,10 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn split_window(&self) -> SplitWindow<'_, B> {
         SplitWindow::new(&self.backend)
+    }
+
+    fn swap_option(&self, option: &str, from: &str, to: &str) -> SwapOption<'_, B> {
+        SwapOption::new(&self.backend, option, from, to)
     }
 
     fn switch_client(&self, target: &str) -> SwitchClient<'_, B> {
