@@ -694,7 +694,7 @@ impl FeatureServer for QuestionsServer {
             (QuestionsOperation::FindQuestion(find), Actor::Session { id, .. }) => {
                 let held = self.shared.held();
                 let questions = held.questions.asked_by(&id, &find.typed);
-                let questions = questions.map(wire::question).collect();
+                let questions = questions.map(wire::own_question).collect();
                 Reply::of::<api::FindQuestion>(Ok(api::Found { questions }))
             }
             (QuestionsOperation::FindQuestion(_), Actor::Me) => {

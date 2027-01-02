@@ -25,11 +25,12 @@ Phase F moves hubs and work to other machines, and redoes nothing.
 
 ## Releases
 
-komrade is released under a version, and every phase ends with one.
+komrade is released under a version, and every phase has one.
 
 - **A phase is a minor version.**
-  Phase A ends with `v0.2.0`, and so on to `v0.7.0` for the fleet.
-  `v0.1.0` is komrade as it is today, released by [step A0](#a0-releases).
+  Phase A has `v0.2.0`, and so on to `v0.7.0` for the fleet.
+  `v0.1.0` is komrade as it was when phase A began, released by [step A0](#a0-releases).
+  `v0.2.0` and `v0.3.0` were not released, and `v0.4.0` holds the phases A to C.
 - **A step that is usable by itself may be released between two phases**, as a patch version: `v0.2.1`.
 - **A step of the review track is released with whatever comes next.**
 - **`v1.0.0` is the whole target**: the six phases, and the review track up to reviews.
@@ -864,8 +865,8 @@ Delivers:
 5. The command that a session wants to run, on its row and in the Briefing: built.
    `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
 6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
-   Built: a question can have [its code](domains/questions.md#the-code-it-is-about), and the archive keeps it.
-   Not yet: that `komrade ask` takes it, that it travels to a client, and that HQ shows it.
+   Built: a question can have [its code](domains/questions.md#the-code-it-is-about), the archive keeps it, and it travels to a client.
+   Not yet: that `komrade ask` takes it, and that HQ shows it.
 
 Later:
 

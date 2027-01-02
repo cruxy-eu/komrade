@@ -3616,6 +3616,7 @@ fn says_open(ids: &[&str]) -> Input {
             refs: Vec::new(),
             standing: api::Standing::StandsStill,
             facts: api::Facts::default(),
+            code: vec![],
             asked: api::Asked::Choice {
                 parts: vec![api::Part {
                     text: QuestionText::new("Go on?"),
