@@ -19,7 +19,7 @@ pub mod ui;
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::iter::Peekable;
+use std::iter::{Peekable, repeat_n};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -125,10 +125,19 @@ impl fmt::Debug for Words {
 /// A part of a text that is drawn under the one before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
-    /// How many steps it is set in, [`DEEPEST`] at most.
-    pub indent: usize,
+    /// What it is set in by, from the outside in, [`DEEPEST`] steps at most.
+    pub steps: Vec<Step>,
     pub from: From,
     pub what: What,
+}
+
+/// What sets a block in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// It stands below the words of a line of a list, which begin behind this.
+    Below(Marker),
+    /// The quote that it is of stands in another one.
+    Quote,
 }
 
 /// Whose words they are.
@@ -218,10 +227,10 @@ pub fn read(text: &str, numbers: &Numbers) -> Vec<Block> {
 
 /// Reads `text` that was written for komrade, and leaves nothing out. It takes what it drew from what is `left`.
 ///
-/// Plans have paths, globs and products in them, and Markdown takes their stars for marks. So what stands between single
-/// marks is slanted and keeps them: `*so*`. What stands between double ones is strong without them only when it begins and
-/// ends as words do and touches no other word. Two underscores and a single `~` are never marks, for they are of names and
-/// numbers: `__init__`.
+/// Plans have paths, globs and products in them, and Markdown takes their stars for marks. So marks count only around what
+/// begins and ends as words do and touches no other word. What stands between double ones is strong then, without them, and
+/// what stands between single ones is slanted and keeps them: `*so*`. Two underscores and a single `~` are never marks, for
+/// they are of names and numbers: `__init__`.
 pub fn read_every_word(text: &str, left: &mut Limits) -> Vec<Block> {
     let numbers = Numbers::default();
     let Reader {
@@ -283,7 +292,7 @@ pub fn led_by(before: &str, mut blocks: Vec<Block>) -> Vec<Block> {
         return blocks;
     }
     let leads = Block {
-        indent: 0,
+        steps: Vec::new(),
         from: From::TheWriter,
         what: What::Text(vec![plain(before.trim_end())]),
     };
@@ -467,9 +476,10 @@ impl<'t> MarksAre<'t> {
             Event::End(_) => ends,
             _ => begins,
         };
+        let are_marks = stands_alone(text, at) && is_of_words(words);
         Some(match begins {
-            "*" | "_" => Self::Both(mark),
-            "**" | "~~" if stands_alone(text, at) && is_of_words(words) => Self::Drawn,
+            "*" | "_" if are_marks => Self::Both(mark),
+            "**" | "~~" if are_marks => Self::Drawn,
             _ => Self::Shown(mark),
         })
     }
@@ -641,6 +651,14 @@ struct OpenLink {
     spans: usize,
 }
 
+/// A list whose lines are being read.
+struct OpenList {
+    /// Its numbers, or none for one with bullets.
+    counts: Option<Counts>,
+    /// What the line begins with that is being read.
+    marker: Marker,
+}
+
 /// The numbers of a list.
 struct Counts {
     next: u64,
@@ -671,8 +689,7 @@ struct Reader<'n> {
     struck: usize,
     quotes: usize,
     links: Vec<OpenLink>,
-    /// The numbers of each open list, or none for one with bullets.
-    lists: Vec<Option<Counts>>,
+    lists: Vec<OpenList>,
     /// The number that the line of a list was written with that begins now.
     written: Option<u64>,
     /// The marker of a line of a list that has no block yet.
@@ -792,7 +809,7 @@ impl<'n> Reader<'n> {
                     self.push(if is_done { "☑ " } else { "☐ " }, Style::default(), None);
                 }
                 (Reads::EveryWord(_) | Reads::AsAForge, _) => {
-                    self.marker = Some(if is_done { Marker::Done } else { Marker::ToDo });
+                    self.begin_the_line(if is_done { Marker::Done } else { Marker::ToDo });
                 }
             },
             // None of the options that bring these is on.
@@ -825,15 +842,17 @@ impl<'n> Reader<'n> {
                     next,
                     written: None,
                 };
-                self.lists.push(first.map(counts));
+                self.lists.push(OpenList {
+                    counts: first.map(counts),
+                    marker: Marker::Bullet,
+                });
             }
             Tag::Item => {
                 self.end_the_block(What::Text);
                 let written = self.written.take();
-                self.marker = Some(match self.lists.last_mut() {
-                    Some(Some(counts)) => Marker::Number(counts.number(written)),
-                    Some(None) | None => Marker::Bullet,
-                });
+                let counts = self.lists.last_mut().and_then(|it| it.counts.as_mut());
+                let number = counts.map(|it| Marker::Number(it.number(written)));
+                self.begin_the_line(number.unwrap_or(Marker::Bullet));
             }
             Tag::Emphasis => self.emphasis += 1,
             Tag::Strong => self.strong += 1,
@@ -1131,6 +1150,14 @@ impl<'n> Reader<'n> {
         }
     }
 
+    /// The line of a list that is read now begins with `marker`.
+    fn begin_the_line(&mut self, marker: Marker) {
+        self.marker = Some(marker);
+        if let Some(list) = self.lists.last_mut() {
+            list.marker = marker;
+        }
+    }
+
     fn break_the_line(&mut self) {
         self.push("\n", Style::default(), None);
     }
@@ -1168,8 +1195,14 @@ impl<'n> Reader<'n> {
             0 => From::TheWriter,
             _ => From::Quoted,
         };
+        let lists = self
+            .lists
+            .iter()
+            .take(lists)
+            .map(|it| Step::Below(it.marker));
+        let quotes = repeat_n(Step::Quote, self.quotes.saturating_sub(1));
         self.blocks.push(Block {
-            indent: (lists + self.quotes.saturating_sub(1)).min(DEEPEST),
+            steps: lists.chain(quotes).take(DEEPEST).collect(),
             from,
             what,
         });
@@ -1180,7 +1213,7 @@ impl<'n> Reader<'n> {
 fn as_written(text: &str) -> Option<Block> {
     let lines: Vec<_> = text.lines().filter(|it| !it.trim().is_empty()).collect();
     (!lines.is_empty()).then(|| Block {
-        indent: 0,
+        steps: Vec::new(),
         from: From::TheWriter,
         what: What::Text(vec![plain(&lines.join("\n"))]),
     })
@@ -1305,7 +1338,7 @@ mod tests {
                 From::TheWriter => "",
                 From::Quoted => "> ",
             };
-            format!("{}{quoted}{says}", "  ".repeat(block.indent))
+            format!("{}{quoted}{says}", "  ".repeat(block.steps.len()))
         };
         read(text, &numbers()).into_iter().map(line).collect()
     }
@@ -1511,7 +1544,10 @@ mod tests {
                 let numbers = numbers();
                 let Reader { blocks, work, .. } = read_all(&text, &numbers, reads);
                 assert!(work <= 8 * size, "{start:?} took {work}");
-                assert!(blocks.iter().all(|it| it.indent <= DEEPEST), "{start:?}");
+                assert!(
+                    blocks.iter().all(|it| it.steps.len() <= DEEPEST),
+                    "{start:?}"
+                );
                 assert!(blocks.len() <= size, "{start:?}");
             }
         }
@@ -1851,7 +1887,7 @@ mod tests {
             those.map(|it| it.text.as_str()).collect::<Vec<_>>()
         };
         assert_eq!(of(|it| it.strong), ["Back up first.", "so", "both", "this"]);
-        assert_eq!(of(|it| it.emphasis), ["*", "slowly", "*", "*", "both", "*"]);
+        assert_eq!(of(|it| it.emphasis), ["*", "slowly", "*"]);
         assert_eq!(of(|it| it.struck), ["not"]);
         let all: String = spans.iter().map(|it| it.text.as_str()).collect();
         assert_eq!(
@@ -1862,6 +1898,53 @@ mod tests {
             every_word(r"\*not a \#1", &Limits::default()),
             ["*not a #1"]
         );
+    }
+
+    #[test]
+    fn a_block_says_what_each_line_begins_with_that_it_is_below() {
+        let text =
+            "7. a\n   - b\n     ```\n     c\n     ```\n   - [x] d\n\n     e\n8. f\n\n   > > g";
+        let blocks = read_every_word(text, &mut Limits::default());
+        let steps: Vec<_> = blocks.into_iter().map(|it| it.steps).collect();
+        let (seven, eight) = (
+            Step::Below(Marker::Number(7)),
+            Step::Below(Marker::Number(8)),
+        );
+        let (bullet, done) = (Step::Below(Marker::Bullet), Step::Below(Marker::Done));
+        assert_eq!(
+            steps,
+            [
+                vec![],
+                vec![seven],
+                vec![seven, bullet],
+                vec![seven],
+                vec![seven, done],
+                vec![],
+                vec![eight, Step::Quote],
+            ]
+        );
+    }
+
+    #[test]
+    fn what_stands_between_loose_stars_is_plain() {
+        let slanted = |text: &str| {
+            let blocks = read_every_word(text, &mut Limits::default());
+            let What::Text(spans) = &blocks[0].what else {
+                panic!("{blocks:?}");
+            };
+            let those = spans.iter().filter(|it| it.style.emphasis);
+            those.map(|it| it.text.as_str()).collect::<String>()
+        };
+        let plain = [
+            "Delete target/import/*.tmp and /tmp/gadgets/**/part-*.csv once",
+            r#""Action": "*" in the policy, 2 * 3 parts at once, and **/*.rs"#,
+            "rm -rf *cache*/old and logs/*old*",
+            "open *:80,*:443",
+            "_private_.py and $_HOME_",
+        ];
+        assert_eq!(plain.map(slanted), [""; 5]);
+        assert_eq!(slanted("Do it *slowly*."), "*slowly*");
+        assert_eq!(slanted("(_slowly_), then *`a` and b*"), "_slowly_*a and b*");
     }
 
     #[test]

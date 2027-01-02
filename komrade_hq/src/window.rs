@@ -1735,29 +1735,35 @@ mod tests {
         begins_at_the_left("g b", cx);
     }
 
-    #[gpui::test]
-    fn a_plan_is_drawn_as_markdown_and_the_words_of_its_steps_begin_under_each_other(
-        cx: &mut TestAppContext,
-    ) {
+    /// The briefing with a question about `plan` alone.
+    fn briefed_on(plan: String, cx: &mut TestAppContext) -> VisualTestContext {
         let scene = fixtures::QuestionsScene::EachKind;
         let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
         let named = ItemId::Question(komrade_hq_questions::fixtures::id_of("plan"));
         let open = komrade_hq_questions::fixtures::open_at(Utc::now());
-        let mut plan = open.into_iter().find(|it| it.question.id == named).unwrap();
-        let steps: String = (1..=10).map(|it| format!("{it}. Read **it**\n")).collect();
-        plan.question.asked = komrade_hq_questions::Asked::Plan {
+        let mut question = open.into_iter().find(|it| it.question.id == named).unwrap();
+        question.question.asked = komrade_hq_questions::Asked::Plan {
             title: komrade_hq_questions::QuestionText::new("Read it"),
-            plan: komrade_hq_questions::QuestionText::new(steps),
+            plan: komrade_hq_questions::QuestionText::new(plan),
         };
         cx.update(|_, cx| {
             hq.update(cx, |hq, cx| {
-                let open = QuestionsInput::Open(vec![plan]);
+                let open = QuestionsInput::Open(vec![question]);
                 hq.hq.handle(Input::Questions(open), Utc::now());
                 cx.notify();
             });
         });
         cx.simulate_keystrokes("g b");
         cx.run_until_parked();
+        cx
+    }
+
+    #[gpui::test]
+    fn a_plan_is_drawn_as_markdown_and_the_words_of_its_steps_begin_under_each_other(
+        cx: &mut TestAppContext,
+    ) {
+        let steps = (1..=10).map(|it| format!("{it}. Read **it**\n")).collect();
+        let mut cx = briefed_on(steps, cx);
         let names = [
             "steps-0-words",
             "steps-1-words",
@@ -1766,6 +1772,27 @@ mod tests {
         ];
         let left = names.map(|it| cx.debug_bounds(it).expect("a step of the plan").left());
         assert_eq!(left, [left[0]; 4]);
+    }
+
+    #[gpui::test]
+    fn what_is_below_a_step_of_a_plan_begins_under_the_words_of_the_step(cx: &mut TestAppContext) {
+        let steps = "1. Split the file:\n   - keep the rest\n     1. and its tests\n\n        ```\n        cargo test\n        ```\n   - [ ] move it\n     > as it is\n2. Done\n\n100. Later\n     - and this";
+        let mut cx = briefed_on(steps.to_owned(), cx);
+        let below = [
+            ("steps-0-words", "steps-1"),
+            ("steps-1-words", "steps-2"),
+            ("steps-2-words", "steps-3"),
+            ("steps-0-words", "steps-4"),
+            ("steps-4-words", "steps-5"),
+            ("steps-7-words", "steps-8"),
+        ];
+        let mut left = |it| cx.debug_bounds(it).expect("a block of the plan").left();
+        let left = below.map(|(step, block)| (block, left(step), left(block)));
+        let elsewhere: Vec<_> = left
+            .iter()
+            .filter(|(_, step, block)| step != block)
+            .collect();
+        assert!(elsewhere.is_empty(), "{elsewhere:?}");
     }
 
     #[gpui::test]

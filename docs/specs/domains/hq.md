@@ -950,10 +950,11 @@ The Briefing is a [place](#places) without any list, so one question has the win
   A line such as `[port]: 9100`, which Markdown takes for the address of a link and draws nowhere, is shown as it was written.
   So is a row of a table that has more cells than there are columns, and what stands behind the marks that open a block of code when it is more than the name of a language.
   So is a link that goes to no page of the web, such as `[the cleanup](scripts/drop-tables.sh)`, and the title of one that does stands behind its words.
-  What stands between single stars or underscores is slanted and keeps them, so that none is lost of a path, a glob or a product.
-  What stands between double stars is strong without them when it begins and ends as words or code in backticks do and touches no other word, and otherwise they are shown.
+  Stars and underscores are marks only around what begins and ends as words or code in backticks do and touches no other word, and otherwise they are shown, so that none is lost of a path, a glob or a product.
+  What stands between double stars is strong then, without them, and what stands between single ones is slanted and keeps them.
   Two underscores are always shown, and so is a backslash in a path.
   The steps of a list keep the numbers that they were written with, those that are tasks too.
+  What is below a step, such as its bullets or a block of code, begins under the words of the step, at each level.
 - *Assumed*: **of all texts of a question together 200 blocks and 600 cells of tables are drawn**, because all of it is drawn in every frame, and what is past that is plain text.
 - **A character that nobody sees, or that turns the writing round, is in no text and in no address**, also where Markdown spells it, as in `&#x202e;`.
   A link with one goes nowhere.
