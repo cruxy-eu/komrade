@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use komrade_hq_prose::{Block, Html, Numbers, WebPage};
+use komrade_hq_prose::{Block, Numbers, WebPage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Place, Reply, ReplyBy, ReplyStands, Stands, Thread, Timestamp};
@@ -160,11 +160,7 @@ impl OpenAnswer {
                 ReplyBy::Unknown => SaidBy::Somebody,
             },
             at: reply.at,
-            text: komrade_hq_prose::read(
-                reply.words.text.as_str(),
-                &Numbers::default(),
-                Html::LeavesItsText,
-            ),
+            text: komrade_hq_prose::read(reply.words.text.as_str(), &Numbers::default()),
         });
         Some(Self {
             change: stamp.change.clone(),

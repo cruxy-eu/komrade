@@ -40,7 +40,7 @@ impl<'a> Writes<'a> {
     /// What is asked, in large letters. Code in it is as large as all code.
     pub(super) fn title(&self, id: &str, says: &QuestionText) -> Div {
         let look = self.look(self.theme.text, FontWeight::SEMIBOLD);
-        let blocks = words::written(says);
+        let blocks = words::written_as_a_title(says);
         let blocks = blocks.iter().enumerate().map(|(at, it)| {
             let drawn = prose::block(&format!("{id}-{at}"), it, &look);
             match it.what {
