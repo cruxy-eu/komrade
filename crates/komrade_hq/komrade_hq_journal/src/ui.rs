@@ -4,7 +4,9 @@
 //! that the app hands in, and so does how far the list is scrolled.
 
 mod columns;
+mod conversation;
 mod head;
+mod ways;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -575,6 +577,11 @@ fn came(count: usize, theme: &Theme, run: &Run) -> Div {
 }
 
 fn open(open: &OpenView, clock: Clock, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let number = open.entry.number;
+    let conversation = open.conversation.as_ref();
+    let conversation =
+        conversation.map(|it| conversation::conversation(it, number, clock, theme, run));
+    let ways = ways::ways(&open.ways, theme, run);
     let run = Rc::clone(run);
     let sign = words::says(&open.entry, clock).sign;
     let fields = words::fields(open, clock).into_iter().map(|field| {
@@ -633,4 +640,6 @@ fn open(open: &OpenView, clock: Clock, theme: &Theme, run: &Run) -> Stateful<Div
                 ),
         )
         .children(fields)
+        .children(ways)
+        .children(conversation)
 }

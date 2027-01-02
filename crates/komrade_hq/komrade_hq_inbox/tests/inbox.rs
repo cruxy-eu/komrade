@@ -8,8 +8,8 @@ use komrade_hq_inbox::{
     DisplayOptions, Dot, Empty, EndOutcome, FIELD_KEYS, Filter, Folding, Hangs, HeadingId,
     HeadingView, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
     LEFT_OUT, LeftOut, LineView, QuestionCommand, QuestionView, RowIcon, SearchView, SelectedRow,
-    SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Toward, WorkspaceEnd,
-    fixtures, words,
+    SessionOfThen, SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Toward,
+    WorkspaceEnd, fixtures, words,
 };
 use komrade_hq_shell::{
     ChangeRef, Failure, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
@@ -5871,4 +5871,28 @@ fn a_workspace_that_i_make_again_with_the_name_of_one_that_ended_stays_for_a_mom
     links_leaves(&mut inbox);
 
     assert_eq!(main_area(&inbox).map(|(row, _)| row), Some("links"));
+}
+
+#[test]
+fn whoever_sent_a_message_is_found_by_its_name_and_otherwise_i_am_at_its_workspace() {
+    let mut inbox = InboxState::new();
+    let now = fixtures::as_of();
+    inbox.handle(InboxInput::Review(fixtures::snapshot_at(now)), now);
+    inbox.handle(InboxInput::Sessions(fixtures::sessions_at(now)), now);
+    let workspace = "platform/0.19/fail-fetch";
+    let go = |session: &str| InboxInput::GoToSessionOfThen {
+        workspace: workspace.parse().unwrap(),
+        session: SessionOfThen::Called(session.parse().unwrap()),
+    };
+    let to_the_workspace = InboxInput::GoToWorkspace {
+        workspace: workspace.parse().unwrap(),
+    };
+    inbox.handle(to_the_workspace, now);
+    let there = inbox.view().main.clone().expect("it is open").sessions;
+    let first = there.first().expect("a session");
+
+    let events = inbox.handle(go(&first.name), now);
+    assert!(events.contains(&InboxEvent::SessionChosen(first.id.clone())));
+    let events = inbox.handle(go("nobody"), now);
+    assert!(events.contains(&InboxEvent::WentToTheWorkspace));
 }

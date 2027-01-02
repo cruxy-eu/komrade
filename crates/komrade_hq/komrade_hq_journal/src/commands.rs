@@ -6,6 +6,7 @@ use komrade_hq_shell::{
 
 use crate::filter::Column;
 use crate::state::{JournalCommand, JournalState};
+use crate::ways::Way;
 
 /// Every named command of the journal. They are for the place in front, and its keys work while the keys are in it.
 pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
@@ -51,11 +52,29 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         JournalState::lists_something,
     ),
     Named::new(
+        "Go to the session of the entry",
+        Group::Journal,
+        Kind::Often,
+        JournalCommand::GoTo(Way::Session),
+        |journal: &JournalState| journal.leads(Way::Session).is_some(),
+    )
+    .with_symbol(Symbol::Session)
+    .with_keys("G S", &["g s"]),
+    Named::new(
+        "Go to the changes of the entry",
+        Group::Journal,
+        Kind::Often,
+        JournalCommand::GoTo(Way::Changes),
+        |journal: &JournalState| journal.leads(Way::Changes).is_some(),
+    )
+    .with_symbol(Symbol::PullRequest)
+    .with_keys("G C", &["g c"]),
+    Named::new(
         "Go to the workspace of the entry",
         Group::Journal,
         Kind::Often,
-        JournalCommand::GoToWorkspace,
-        |journal: &JournalState| journal.workspace_of_the_selected().is_some(),
+        JournalCommand::GoTo(Way::Workspace),
+        |journal: &JournalState| journal.leads(Way::Workspace).is_some(),
     )
     .with_symbol(Symbol::Workspace)
     .with_keys("G W", &["g w"]),
