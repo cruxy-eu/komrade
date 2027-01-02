@@ -67,6 +67,10 @@ pub(super) fn list(
         .children(notice)
         .child(match inbox.empty {
             None => rows.into_any_element(),
+            Some(Empty::NoProject) => {
+                let (line, under) = words::no_project(&inbox.sources);
+                nothing(line, &under, theme).into_any_element()
+            }
             Some(Empty::NoRows) => nothing(
                 "No workspace is known",
                 &words::why_no_row(&inbox.sources),
@@ -74,7 +78,12 @@ pub(super) fn list(
             )
             .into_any_element(),
             // The selected tile is under it, when there is one.
-            Some(empty @ (Empty::NothingHere | Empty::NoneKept | Empty::NothingNeedsMe)) => div()
+            Some(
+                empty @ (Empty::NoneAdopted
+                | Empty::NothingHere
+                | Empty::NoneKept
+                | Empty::NothingNeedsMe),
+            ) => div()
                 .flex_1()
                 .min_h_0()
                 .flex()

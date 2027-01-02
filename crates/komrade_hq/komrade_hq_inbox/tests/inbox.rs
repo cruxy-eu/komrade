@@ -207,8 +207,28 @@ fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
     let inbox = listing_all();
 
     let view = inbox.view();
-    assert_eq!(view.empty, Some(Empty::NoRows));
+    assert_eq!(view.empty, Some(Empty::NoProject));
     assert_eq!(selected(view), None);
+}
+
+#[test]
+fn a_first_project_says_what_comes_next_until_a_worktree_in_it_is_adopted() {
+    let project = |rows| vec![group(PROJECT_GROUP, "platform", rows)];
+    let empty = |rows| holding(project(rows)).view().empty;
+    let left = || not_adopted("notes", "notes", READ);
+
+    assert_eq!(empty(vec![]), None, "its heading is there, with its \"+\"");
+    assert_eq!(empty(vec![left()]), Some(Empty::NoneAdopted));
+    assert_eq!(empty(vec![left(), row("one")]), None);
+
+    let mut nothing_needs_me = holding(project(vec![left()]));
+    let filter = Filter::Inbox;
+    command(&mut nothing_needs_me, InboxCommand::Show { filter });
+    assert_eq!(nothing_needs_me.view().empty, Some(Empty::NothingNeedsMe));
+
+    let mut no_row = holding(project(vec![]));
+    command(&mut no_row, InboxCommand::Show { filter });
+    assert_eq!(no_row.view().empty, Some(Empty::NoRows));
 }
 
 #[test]
@@ -937,7 +957,7 @@ fn the_selection_goes_to_the_last_row_when_the_last_one_left_and_to_nothing_when
     );
     let view = inbox.view();
     assert_eq!(selected(view), None);
-    assert_eq!(view.empty, Some(Empty::NoRows));
+    assert_eq!(view.empty, Some(Empty::NoProject));
 }
 
 const OUTSIDE_GROUP: &str = "directory:/work";
@@ -2281,7 +2301,10 @@ fn an_inbox_with_no_row_names_every_source_and_any_other_those_that_are_not_curr
 
     assert_eq!(
         named(Vec::new()),
-        (Some(Empty::NoRows), vec![sessions.clone(), forge.clone()])
+        (
+            Some(Empty::NoProject),
+            vec![sessions.clone(), forge.clone()]
+        )
     );
     let with_a_row = vec![group(PROJECT_GROUP, "platform", vec![row("one")])];
     assert_eq!(named(with_a_row), (None, vec![forge.clone()]));

@@ -102,8 +102,12 @@ pub struct SearchView {
 /// Why the list is empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Empty {
-    /// The inbox has no row. Its sources say why.
+    /// The inbox has no row and no project: none is declared, or its sources say why none is known.
+    NoProject,
+    /// There is a project, and the inbox has no row.
     NoRows,
+    /// There are worktrees, and nobody adopted one: the list has the line of each project that they are behind.
+    NoneAdopted,
     /// There are rows, and none in the projects that the list is about.
     NothingHere,
     /// There are rows, and the search or Display options keep none.
@@ -390,12 +394,16 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         && items_left_out == 0
         && (arranged.all > 0 || some_are_behind || nothing_is_here);
     let empty = match rows_in_the_inbox {
+        0 if inbox.inbox().groups.is_empty() => Some(Empty::NoProject),
         0 if groups.is_empty() => Some(Empty::NoRows),
         _ if nothing_needs_me && (groups.is_empty() || words.is_empty()) => {
             Some(Empty::NothingNeedsMe)
         }
         _ if groups.is_empty() && nothing_is_here => Some(Empty::NothingHere),
         _ if groups.is_empty() => Some(Empty::NoneKept),
+        _ if arranged.all == 0 && items_left_out == 0 && some_are_behind && words.is_empty() => {
+            Some(Empty::NoneAdopted)
+        }
         _ => None,
     };
     let selected = inbox.selected().and_then(|selected| {
@@ -640,7 +648,8 @@ fn forge_spoke(inbox: &Inbox, change: &ChangeRef) -> bool {
 /// The sources of `inbox` that the list names.
 fn sources_to_name(inbox: &Inbox, empty: Option<Empty>) -> Vec<Source> {
     let is_named = |source: &&Source| {
-        empty == Some(Empty::NoRows) || !matches!(source.status, SourceStatus::Current { .. })
+        matches!(empty, Some(Empty::NoProject | Empty::NoRows))
+            || !matches!(source.status, SourceStatus::Current { .. })
     };
     inbox.sources.iter().filter(is_named).cloned().collect()
 }

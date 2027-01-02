@@ -700,27 +700,67 @@ pub fn changed_in(changed_in: ChangedIn) -> &'static str {
 }
 
 /// Why nothing is listed, while there is `search` or none.
-pub fn empty(empty: Empty, search: Option<&SearchView>) -> &'static str {
+pub fn empty(empty: Empty, search: Option<&SearchView>) -> String {
     let is_searching = search.is_some_and(|search| !search.query.trim().is_empty());
-    match empty {
+    let said = match empty {
         _ if is_searching => "Nothing has these words.",
-        Empty::NoRows => "No workspace is known.",
+        Empty::NoProject | Empty::NoRows => NO_WORKSPACE,
+        Empty::NoneAdopted => return none_adopted(),
         Empty::NothingHere => "No workspace is here.",
         Empty::NoneKept => "Display options leave everything out.",
         Empty::NothingNeedsMe => "Nothing needs you, Komrade.",
+    };
+    said.to_owned()
+}
+
+const NO_WORKSPACE: &str = "No workspace is known.";
+
+fn none_adopted() -> String {
+    format!(
+        "No workspace yet. {} lists the worktrees that are not adopted, for you to choose from, and {} starts a new one.",
+        caps_of(&InboxCommand::OpenNotAdoptedHere),
+        caps_of(&InboxCommand::StartWork)
+    )
+}
+
+/// What stands in the place of a list that has no project, while it names `sources`, and the line below that.
+pub fn no_project(sources: &[Source]) -> (&'static str, String) {
+    match of_rows(sources) {
+        OfRows::Current => (
+            "No project yet",
+            format!(
+                "A project is a directory whose worktrees are listed here. {} has the commands that declare one, to copy.",
+                caps_of(&InboxCommand::StartWork)
+            ),
+        ),
+        OfRows::None | OfRows::NotCurrent => ("No workspace is known", why_no_row(sources)),
     }
 }
 
 /// What stands below that no workspace is known, while the list names `sources`. A forge is never why: it knows of none.
 pub fn why_no_row(sources: &[Source]) -> String {
+    match of_rows(sources) {
+        OfRows::None => String::new(),
+        OfRows::Current => format!("Press {} to start one.", caps_of(&InboxCommand::StartWork)),
+        OfRows::NotCurrent => "The sources below say why.".to_owned(),
+    }
+}
+
+/// What is known of the sources that state rows, which a forge does not.
+enum OfRows {
+    None,
+    Current,
+    NotCurrent,
+}
+
+fn of_rows(sources: &[Source]) -> OfRows {
     let mut of_rows = sources.iter().filter(|it| !it.is_forge()).peekable();
     if of_rows.peek().is_none() {
-        return String::new();
+        return OfRows::None;
     }
     match of_rows.all(is_current) {
-        // The dialog says what a project is, when none is declared.
-        true => format!("Press {} to start one.", caps_of(&InboxCommand::StartWork)),
-        false => "The sources below say why.".to_owned(),
+        true => OfRows::Current,
+        false => OfRows::NotCurrent,
     }
 }
 
@@ -801,6 +841,35 @@ mod tests {
                 "a forge knows of no workspace"
             );
         }
+    }
+
+    #[test]
+    fn without_a_project_the_list_says_how_i_declare_one_once_it_is_known_that_there_is_none() {
+        let current = sessions(SourceStatus::Current {
+            at: at("2026-01-02T09:00:00Z"),
+        });
+
+        assert_eq!(no_project(&[]), ("No workspace is known", String::new()));
+        assert_eq!(
+            no_project(&[sessions(SourceStatus::Waiting)]),
+            (
+                "No workspace is known",
+                "The sources below say why.".to_owned()
+            )
+        );
+        assert_eq!(
+            no_project(&[current]),
+            (
+                "No project yet",
+                "A project is a directory whose worktrees are listed here. N has the commands that declare one, to copy."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            empty(Empty::NoneAdopted, None),
+            "No workspace yet. U lists the worktrees that are not adopted, for you to choose from, and N starts a new \
+             one."
+        );
     }
 
     #[test]

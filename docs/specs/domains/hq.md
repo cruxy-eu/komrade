@@ -281,6 +281,10 @@ An item is a row of a group, a workspace of a project, with everything under it,
   An empty list says why it is empty.
   See [the sources of the inbox](changes.md#the-sources-of-the-inbox).
   The line stays in sight while the list scrolls.
+- *Assumed*: **on a first start the list says what comes next.**
+  Without a project it says "No project yet", and that `N` has the commands that declare one.
+  With a project in which no worktree is adopted, it says over the headings that `U` lists those that are not adopted, and that `N` starts a workspace.
+  Nothing is adopted for me.
 - **Free sessions are listed apart, under the projects**, each by its name, with its agent and its status when it has one, next to the tmux sessions that komrade did not start.
   A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
   The lobby is not listed.
