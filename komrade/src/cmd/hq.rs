@@ -26,15 +26,15 @@ enum OpenWindow {
     None,
     /// It is in front now, in words.
     InFront(String),
-    /// It does not answer, in words.
-    Silent(String),
+    /// It did not come to the front, and why, in words.
+    StaysWhereItIs(String),
 }
 
 impl App {
-    /// How the app ends when it is only asked for an open window: none is there, or it does not answer. Its `main.rs` has
-    /// them too.
+    /// How the app ends when it is only asked for an open window: none is there, or it stays where it is. The `ExitCode` of its
+    /// module `second_start` has the same numbers.
     const NONE_IS_OPEN: i32 = 3;
-    const DOES_NOT_ANSWER: i32 = 4;
+    const STAYS_WHERE_IT_IS: i32 = 4;
 
     /// The binary of the app, installed next to `komrade`.
     const PROGRAM: &str = "komrade_hq";
@@ -88,7 +88,7 @@ impl App {
         let words = |said: &[u8]| String::from_utf8_lossy(said).trim().to_owned();
         match said.status.code() {
             Some(0) => OpenWindow::InFront(words(&said.stdout)),
-            Some(Self::DOES_NOT_ANSWER) => OpenWindow::Silent(words(&said.stderr)),
+            Some(Self::STAYS_WHERE_IT_IS) => OpenWindow::StaysWhereItIs(words(&said.stderr)),
             Some(Self::NONE_IS_OPEN) | Some(_) | None => OpenWindow::None,
         }
     }
@@ -141,7 +141,7 @@ pub fn hq(args: SocketArgs) -> Result<(), CmdError> {
             println!("{says}");
             return Ok(());
         }
-        OpenWindow::Silent(says) => bail!(CmdError::failed(says)),
+        OpenWindow::StaysWhereItIs(says) => bail!(CmdError::failed(says)),
         OpenWindow::None => {}
     }
     app.command()?
@@ -275,7 +275,7 @@ mod tests {
 
         let in_front = "out --socket /run/k.sock --bring-to-front".to_owned();
         assert_eq!(ends_with("0"), OpenWindow::InFront(in_front));
-        assert_eq!(ends_with("4"), OpenWindow::Silent("err".to_owned()));
+        assert_eq!(ends_with("4"), OpenWindow::StaysWhereItIs("err".to_owned()));
         // None is open, something failed, and an older app that does not know the question.
         for code in ["3", "1", "2"] {
             assert_eq!(ends_with(code), OpenWindow::None, "{code}");

@@ -14,8 +14,8 @@
 //! | [`follow`] | The tasks that follow the live streams of the daemon and send its operations. |
 //! | `attached` | One of those tasks for each terminal that the window is attached to. |
 //! | `starting` | What those tasks ask of the daemon for the dialog that starts work. |
-//! | [`one_window`] | What a start comes to when a window is open for the same daemon already. |
-//! | [`seat`] | The lock and the socket by which a start finds that window and brings it to the front. |
+//! | [`only_window`] | The lock and the socket by which a start finds the window that is open, and brings it to the front. |
+//! | [`second_start`] | What a start comes to when a window is open for the same daemon already. |
 //! | [`settings`] | The settings of the app, as it keeps them in `hq.toml`. |
 //! | [`fronts`] | What I left in front in each workspace, as the app keeps it. |
 //! | [`recent`] | The workspaces that I opened last, as the app keeps them. |
@@ -28,7 +28,7 @@
 //! # IO
 //!
 //! This crate is part of the IO edge: it opens a window, and reaches the daemon's Unix socket on a Tokio runtime
-//! of its own thread. [`factories`], [`fronts`], [`hq`], [`one_window`], [`recent`], [`settings`],
+//! of its own thread. [`factories`], [`fronts`], [`hq`], [`recent`], [`second_start`], [`settings`],
 //! [`typed`] and `unread` are sans-IO.
 
 mod attached;
@@ -38,9 +38,9 @@ pub mod factories;
 pub mod follow;
 pub mod fronts;
 pub mod hq;
-pub mod one_window;
+pub mod only_window;
 pub mod recent;
-pub mod seat;
+pub mod second_start;
 pub mod settings;
 mod starting;
 pub mod typed;
@@ -84,8 +84,8 @@ mod app {
     use crate::hq::fixtures::{Adopting, Creating, Ending, QuestionsScene, TerminalScene};
     use crate::menu_bar;
     use crate::native_motion;
+    use crate::only_window::OnlyWindow;
     use crate::parts::top::LIGHTS;
-    use crate::seat::Seat;
     use crate::window::{Feed, HqWindow, KeptIn};
 
     /// Where the window gets its inbox from.
@@ -126,13 +126,17 @@ mod app {
     const SMALLEST_WIDTH: f32 = 720.;
     const SMALLEST_HEIGHT: f32 = 400.;
 
-    /// Opens the window over `source`, with what it keeps in `kept`, and returns when the app quits. With a `seat` the window
-    /// comes to the front whenever another start asks for it.
+    /// Opens the window over `source`, with what it keeps in `kept`, and returns when the app quits. As the
+    /// `only` window it comes to the front whenever another start asks for it.
     ///
     /// # Errors
     ///
     /// [`FollowError::Unavailable`] when the tasks that reach the daemon cannot start. No window opens then.
-    pub fn run(source: Source, kept: KeptIn, seat: Option<Seat>) -> exn::Result<(), FollowError> {
+    pub fn run(
+        source: Source,
+        kept: KeptIn,
+        only: Option<OnlyWindow>,
+    ) -> exn::Result<(), FollowError> {
         let feed = feed(source)?;
         gpui_platform::application()
             .with_assets(icons::Assets)
@@ -145,8 +149,8 @@ mod app {
                 match open(feed, kept, cx) {
                     Some(window) => {
                         cx.activate(true);
-                        if let Some(seat) = seat {
-                            come_to_the_front(window, seat, cx);
+                        if let Some(only) = only {
+                            come_to_the_front(window, only, cx);
                         }
                     }
                     None => cx.quit(),
@@ -155,10 +159,10 @@ mod app {
         Ok(())
     }
 
-    /// Brings `window` to the front for each that asks for it at `seat`.
-    fn come_to_the_front(window: WindowHandle<Root>, seat: Seat, cx: &mut App) {
+    /// Brings `window` to the front for each other start that asks the `only` one for it.
+    fn come_to_the_front(window: WindowHandle<Root>, only: OnlyWindow, cx: &mut App) {
         let (asks, mut asked) = mpsc::unbounded();
-        let hears = seat.hear(move |one| {
+        let hears = only.hear(move |one| {
             // The app is quitting when nobody is there to take it, and then there is no answer.
             let _ = asks.unbounded_send(one);
         });

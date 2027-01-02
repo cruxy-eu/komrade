@@ -2037,12 +2037,14 @@ Seven letters mean something else with a marked line, a selection or the ring, `
   Of two starts at the same moment, one opens the window and the other brings it to the front.
 - **An app for another daemon has a window of its own**, as `--socket` and `KOMRADE_SOCKET` name one.
 - **The fixtures and a screenshot do not count**: they open next to every other window, and bring none to the front.
-- **A window of another version comes to the front too, and is never closed for me**: the line says to quit it and to start it again.
-  Two programs are another version when their files differ, as an update from the sources keeps the number.
+- **A window of another build comes to the front too, and is never closed for me**: the line says to quit it and to start it again.
+  Two builds are told apart by their files, as an update from the sources keeps the number of its version.
 - **An app that is open and does not answer within 3 seconds is said to be so**, and nothing starts next to it.
+  One that answers what this build does not know is no app that hangs: the line says to quit it in its window.
 - **A crash leaves nothing to clean up.**
   Who is open is who holds a lock, in the runtime directory, and the system lets go of it when a process ends.
-  The app that holds it listens on a socket next to it, over which another start asks for the window, and the daemon has no part in it.
+  The app that holds it listens on a socket next to it, over which another start asks for the window.
+  The daemon has no part in it, because the app opens with no daemon running too.
 - *Assumed*: when it cannot be told whether the app is open, as in a directory that cannot be written, the window opens all the same.
 
 ### The menu bar

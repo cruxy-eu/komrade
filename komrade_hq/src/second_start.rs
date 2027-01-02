@@ -51,6 +51,8 @@ pub enum Found {
     Nothing,
     /// It brought its window to the front, and it is this build.
     Shown(Build),
+    /// It answered something that is not known here.
+    NotUnderstood,
     /// It is there, and did not answer in time.
     Silent,
 }
@@ -62,12 +64,31 @@ pub enum Outcome {
     /// There was only the question, and no window is open.
     NoneIsOpen,
     IsInFront(&'static str),
-    DoesNotAnswer(&'static str),
+    /// A window is open, and did not come to the front as far as is known.
+    StaysWhereItIs(&'static str),
 }
 
-const IN_FRONT: &str = "komrade HQ is open already, and its window is in front now.";
-const IN_FRONT_AS_ANOTHER: &str = "komrade HQ is open already, and its window is in front now. It is another version \
-     than the one that is installed: quit it with \u{2318}Q and start it again to have this one.";
+/// How the process ends that opens no window. `komrade hq` knows these numbers, and may be of another version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitCode(pub u8);
+
+impl Outcome {
+    /// How the process ends, or none when it goes on with a window.
+    pub fn exit_code(&self) -> Option<ExitCode> {
+        match self {
+            Self::OpensAWindow => None,
+            Self::IsInFront(_) => Some(ExitCode(0)),
+            Self::NoneIsOpen => Some(ExitCode(3)),
+            Self::StaysWhereItIs(_) => Some(ExitCode(4)),
+        }
+    }
+}
+
+const IN_FRONT: &str = "komrade HQ is open already, and its window was asked to come to the front.";
+const IN_FRONT_AS_ANOTHER: &str = "komrade HQ is open already, and its window was asked to come to the front. It is another build \
+     than the one you just started: quit it with \u{2318}Q and start it again to have this one.";
+const NOT_UNDERSTOOD: &str = "komrade HQ is open already, and what it answered is not known to the build you just started, so \
+     nothing was started. Go to its window, quit it with \u{2318}Q and start it again to have this one.";
 const SILENT: &str = "komrade HQ is open and does not answer, so nothing was started. Try again in a moment. If it \
      hangs, end it with \"Force Quit\" in the Apple menu, and start it again.";
 
@@ -78,7 +99,8 @@ pub fn outcome(started: Started, found: &Found, mine: &Build) -> Outcome {
         (Found::Nothing, Started::Question) => Outcome::NoneIsOpen,
         (Found::Shown(open), _) if open == mine => Outcome::IsInFront(IN_FRONT),
         (Found::Shown(_), _) => Outcome::IsInFront(IN_FRONT_AS_ANOTHER),
-        (Found::Silent, _) => Outcome::DoesNotAnswer(SILENT),
+        (Found::Silent, _) => Outcome::StaysWhereItIs(SILENT),
+        (Found::NotUnderstood, _) => Outcome::StaysWhereItIs(NOT_UNDERSTOOD),
     }
 }
 
@@ -106,7 +128,9 @@ mod tests {
         for started in [Started::App, Started::Question] {
             let of = |found| outcome(started, &found, &build(1));
             assert_eq!(of(Found::Shown(build(1))), Outcome::IsInFront(IN_FRONT));
-            assert_eq!(of(Found::Silent), Outcome::DoesNotAnswer(SILENT));
+            assert_eq!(of(Found::Silent), Outcome::StaysWhereItIs(SILENT));
+            let not_understood = Outcome::StaysWhereItIs(NOT_UNDERSTOOD);
+            assert_eq!(of(Found::NotUnderstood), not_understood);
         }
     }
 
@@ -117,6 +141,15 @@ mod tests {
         assert_eq!(of(build(2)), another, "the same version, built later");
         assert_eq!(of(Build::new("0.4.0", None)), another);
         assert_eq!(of(Build::said("what a later one may say")), another);
+    }
+
+    #[test]
+    fn komrade_hq_reads_from_the_exit_code_what_came_of_the_question() {
+        let of = |outcome: Outcome| outcome.exit_code().map(|it| it.0);
+        assert_eq!(of(Outcome::OpensAWindow), None);
+        assert_eq!(of(Outcome::IsInFront(IN_FRONT)), Some(0));
+        assert_eq!(of(Outcome::NoneIsOpen), Some(3));
+        assert_eq!(of(Outcome::StaysWhereItIs(SILENT)), Some(4));
     }
 
     #[test]

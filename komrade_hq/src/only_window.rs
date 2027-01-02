@@ -1,5 +1,5 @@
-//! The seat of the one app that is open for a daemon: a lock that says who has it, and a socket on which the others ask it to
-//! come to the front. [`one_window`](crate::one_window) decides what follows from that.
+//! That one app is open for a daemon: a lock that says which process that is, and a socket on which the others ask it to come
+//! to the front. [`second_start`](crate::second_start) decides what follows from that.
 //!
 //! The system lets go of the lock when the process ends, however it ends, so no file has to be believed or cleaned up.
 //! Only who has the lock touches the file of the socket.
@@ -15,12 +15,13 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use backon::{BlockingRetryable, ConstantBuilder};
 
-use crate::one_window::{Build, Found, ProgramFile};
+use crate::second_start::{Build, Found, ProgramFile};
 
-/// What is asked of the open app, and how its answer starts, which its build follows. Another build may be the one that
-/// reads it, so they stay as they are.
+/// What is asked of the open app, and what it answers: the start of a line that its build follows, or that it does not know
+/// what was asked. Another build may be the one that reads them, so they stay as they are.
 const SHOW: &str = "show";
 const SHOWN: &str = "shown ";
+const UNKNOWN: &str = "unknown";
 /// The longest line that is read.
 const LONGEST_LINE: u64 = 1024;
 /// How long whoever connects has for the question, before the next one has its turn.
@@ -29,29 +30,29 @@ const ASKS_WITHIN: Duration = Duration::from_secs(1);
 const PAUSE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SeatError {
+pub enum OnlyWindowError {
     #[error("cannot tell whether komrade HQ is open by the lock {}: {reason}", path.display())]
     CannotLock { path: PathBuf, reason: String },
     #[error("cannot be asked to come to the front on {}: {reason}", path.display())]
     CannotListen { path: PathBuf, reason: String },
 }
 
-/// Where the seat is.
+/// Where the lock and the socket are.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SeatFiles {
+pub struct OnlyWindowFiles {
     pub lock: PathBuf,
     pub socket: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SeatConfiguration {
+pub struct OnlyWindowConfiguration {
     /// How long the app that is open has to answer. One that is just starting opens its window first.
     pub answers_within: Duration,
     /// How long it takes until an app that is starting or quitting is looked at again.
     pub looks_every: Duration,
 }
 
-impl Default for SeatConfiguration {
+impl Default for OnlyWindowConfiguration {
     fn default() -> Self {
         Self {
             answers_within: Duration::from_secs(3),
@@ -60,23 +61,24 @@ impl Default for SeatConfiguration {
     }
 }
 
-/// What came of asking for the seat.
+/// What came of wanting to be the one app.
 #[derive(Debug)]
 pub enum Place {
-    /// It was free, and is mine until this is dropped or the process ends.
-    Mine(Seat),
-    /// It is taken, and what the app that has it did.
+    /// None was open, and this process is the one until this is dropped or the process ends.
+    Mine(OnlyWindow),
+    /// Another one is, and what it did.
     Taken(Found),
 }
 
-/// The seat of this process.
+/// That this process is the one app that is open for its daemon.
 #[derive(Debug)]
-pub struct Seat {
+pub struct OnlyWindow {
     /// Held, and never read.
     _lock: File,
     listener: UnixListener,
     socket: PathBuf,
     build: Build,
+    answers_within: Duration,
 }
 
 /// One that asks for the window.
@@ -93,9 +95,9 @@ impl Asked {
 
 /// Why it has to be looked at again.
 enum NotNow {
-    /// The app that has the seat is starting or quitting.
+    /// The app that has the lock is starting or quitting.
     Later,
-    Failed(SeatError),
+    Failed(OnlyWindowError),
 }
 
 /// The program `version` that runs now, from its `file`.
@@ -119,18 +121,18 @@ pub fn one_path(socket: &Path) -> PathBuf {
     }
 }
 
-/// Takes the seat at `files` for `build`, or has the app that has it come to the front.
+/// Makes this process, which is `build`, the one app at `files`, or has the one that is open come to the front.
 ///
 /// # Errors
 ///
-/// [`SeatError`] when that cannot be told.
+/// [`OnlyWindowError`] when that cannot be told.
 pub fn take(
-    files: SeatFiles,
+    files: OnlyWindowFiles,
     build: Build,
-    configuration: &SeatConfiguration,
-) -> Result<Place, SeatError> {
-    let SeatFiles { lock: path, socket } = files;
-    let cannot_lock = |error: io::Error| SeatError::CannotLock {
+    configuration: &OnlyWindowConfiguration,
+) -> Result<Place, OnlyWindowError> {
+    let OnlyWindowFiles { lock: path, socket } = files;
+    let cannot_lock = |error: io::Error| OnlyWindowError::CannotLock {
         path: path.clone(),
         reason: error.to_string(),
     };
@@ -141,7 +143,7 @@ pub fn take(
     let options = options.create(true).truncate(false).write(true);
     let lock = options.open(&path).map_err(cannot_lock)?;
 
-    let SeatConfiguration {
+    let OnlyWindowConfiguration {
         answers_within,
         looks_every,
     } = *configuration;
@@ -163,11 +165,12 @@ pub fn take(
     match looked {
         Ok(None) => listen(&socket)
             .map(|listener| {
-                Place::Mine(Seat {
+                Place::Mine(OnlyWindow {
                     _lock: lock,
                     listener,
                     socket: socket.clone(),
                     build,
+                    answers_within,
                 })
             })
             .map_err(|error| cannot_listen(&socket, &error)),
@@ -177,8 +180,8 @@ pub fn take(
     }
 }
 
-fn cannot_listen(socket: &Path, error: &io::Error) -> SeatError {
-    SeatError::CannotListen {
+fn cannot_listen(socket: &Path, error: &io::Error) -> OnlyWindowError {
+    OnlyWindowError::CannotListen {
         path: socket.to_owned(),
         reason: error.to_string(),
     }
@@ -196,6 +199,25 @@ fn listen(socket: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// What the open app says before it closes the connection.
+enum Answer {
+    /// Nothing: it is quitting, or its window did not come to the front in time.
+    None,
+    Shown(Build),
+    /// It is an app that has other words, or that does not know these.
+    NotUnderstood,
+}
+
+impl Answer {
+    fn read(said: &str) -> Self {
+        match said.strip_prefix(SHOWN) {
+            Some(build) => Self::Shown(Build::said(build)),
+            None if said.is_empty() => Self::None,
+            None => Self::NotUnderstood,
+        }
+    }
+}
+
 /// Asks the app on `socket` to come to the front.
 fn ask(socket: &Path, until: Instant) -> Result<Found, NotNow> {
     let left = until.saturating_duration_since(Instant::now());
@@ -210,9 +232,10 @@ fn ask(socket: &Path, until: Instant) -> Result<Found, NotNow> {
         line(&stream)
     };
     match asked() {
-        Ok(answer) => match answer.strip_prefix(SHOWN) {
-            Some(build) => Ok(Found::Shown(Build::said(build))),
-            None => Err(NotNow::Later),
+        Ok(said) => match Answer::read(&said) {
+            Answer::None => Err(NotNow::Later),
+            Answer::Shown(build) => Ok(Found::Shown(build)),
+            Answer::NotUnderstood => Ok(Found::NotUnderstood),
         },
         // Which of the two it is depends on the system.
         Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
@@ -229,14 +252,14 @@ fn line(stream: &UnixStream) -> io::Result<String> {
     Ok(line.trim_end().to_owned())
 }
 
-impl Seat {
+impl OnlyWindow {
     /// Has `show` called, on a thread of its own, for each that asks for the window from now on, and for who asked since the
-    /// seat was taken. The seat is taken until the process ends.
+    /// lock was taken. This process is the one app until it ends.
     ///
     /// # Errors
     ///
-    /// [`SeatError::CannotListen`] when the system gives no thread. The seat is free again then.
-    pub fn hear(self, show: impl Fn(Asked) + Send + 'static) -> Result<(), SeatError> {
+    /// [`OnlyWindowError::CannotListen`] when the system gives no thread. The lock is free again then.
+    pub fn hear(self, show: impl Fn(Asked) + Send + 'static) -> Result<(), OnlyWindowError> {
         let socket = self.socket.clone();
         let hears = move || {
             loop {
@@ -248,7 +271,7 @@ impl Seat {
             }
         };
         thread::Builder::new()
-            .name("hq-seat".to_owned())
+            .name("only-window".to_owned())
             .spawn(hears)
             .map(drop)
             .map_err(|error| cannot_listen(&socket, &error))
@@ -257,13 +280,15 @@ impl Seat {
     fn answer(&self, mut stream: &UnixStream, show: &impl Fn(Asked)) -> io::Result<()> {
         stream.set_read_timeout(Some(ASKS_WITHIN))?;
         stream.set_write_timeout(Some(ASKS_WITHIN))?;
-        if line(stream)? != SHOW {
-            return Ok(());
+        match line(stream)?.as_str() {
+            SHOW => {}
+            "" => return Ok(()),
+            _ => return writeln!(stream, "{UNKNOWN}"),
         }
         let (asked, shown) = sync_channel(1);
         show(Asked(asked));
         // Without an answer whoever asks learns that there was none. It waits no longer than this.
-        match shown.recv_timeout(SeatConfiguration::default().answers_within) {
+        match shown.recv_timeout(self.answers_within) {
             Ok(()) => writeln!(stream, "{SHOWN}{}", self.build),
             Err(_) => Ok(()),
         }

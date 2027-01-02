@@ -10,14 +10,11 @@ mod mac {
     use clap::Parser;
     use komrade_dirs::KomradeDirs;
     use komrade_hq::follow::FollowConfiguration;
-    use komrade_hq::one_window::{Found, Outcome, Started, outcome};
-    use komrade_hq::seat::{self, Place, Seat, SeatConfiguration, SeatFiles};
+    use komrade_hq::only_window::{
+        self, OnlyWindow, OnlyWindowConfiguration, OnlyWindowFiles, Place,
+    };
+    use komrade_hq::second_start::{Found, Outcome, Started, outcome};
     use komrade_hq::{KeptIn, Source};
-
-    /// How `--bring-to-front` ends when no window is open, and when the one that is open does not answer. `komrade hq` knows
-    /// them too.
-    const NONE_IS_OPEN: u8 = 3;
-    const DOES_NOT_ANSWER: u8 = 4;
 
     #[derive(Parser)]
     #[command(name = "komrade_hq")]
@@ -29,7 +26,7 @@ mod mac {
         socket: Option<PathBuf>,
 
         /// Bring the window that is open for the same daemon to the front, and open none. It ends with 3 when none is open,
-        /// and with 4 when that one does not answer
+        /// and with 4 when that one stays where it is
         #[arg(long, conflicts_with = "fixtures")]
         bring_to_front: bool,
 
@@ -395,39 +392,38 @@ mod mac {
         ))
     }
 
-    /// The seat of the one window for the daemon on `socket`, or how this process ends because it opens none. Without a
-    /// seat the app opens all the same: two windows are better than none.
-    fn only_window(
+    /// That this is the only window for the daemon on `socket`, or how this process ends because it opens none. When it cannot
+    /// be told the app opens all the same: two windows are better than none.
+    fn the_only_one(
         started: Started,
         socket: &Path,
         dirs: &KomradeDirs,
-    ) -> Result<Option<Seat>, ExitCode> {
-        let daemon = seat::one_path(socket);
-        let files = SeatFiles {
+    ) -> Result<Option<OnlyWindow>, ExitCode> {
+        let daemon = only_window::one_path(socket);
+        let files = OnlyWindowFiles {
             lock: dirs.hq_lock(&daemon),
             socket: dirs.hq_socket(&daemon),
         };
         let program = std::env::current_exe().unwrap_or_default();
-        let mine = seat::build_of(env!("CARGO_PKG_VERSION"), &program);
-        let (found, seat) = match seat::take(files, mine.clone(), &SeatConfiguration::default()) {
-            Ok(Place::Mine(seat)) => (Found::Nothing, Some(seat)),
-            Ok(Place::Taken(found)) => (found, None),
-            Err(error) => {
-                eprintln!("komrade_hq: {error}");
-                (Found::Nothing, None)
-            }
-        };
-        match outcome(started, &found, &mine) {
-            Outcome::OpensAWindow => Ok(seat),
-            Outcome::NoneIsOpen => Err(ExitCode::from(NONE_IS_OPEN)),
-            Outcome::IsInFront(says) => {
-                println!("{says}");
-                Err(ExitCode::SUCCESS)
-            }
-            Outcome::DoesNotAnswer(says) => {
-                eprintln!("{says}");
-                Err(ExitCode::from(DOES_NOT_ANSWER))
-            }
+        let mine = only_window::build_of(env!("CARGO_PKG_VERSION"), &program);
+        let (found, only) =
+            match only_window::take(files, mine.clone(), &OnlyWindowConfiguration::default()) {
+                Ok(Place::Mine(only)) => (Found::Nothing, Some(only)),
+                Ok(Place::Taken(found)) => (found, None),
+                Err(error) => {
+                    eprintln!("komrade_hq: {error}");
+                    (Found::Nothing, None)
+                }
+            };
+        let outcome = outcome(started, &found, &mine);
+        match &outcome {
+            Outcome::OpensAWindow | Outcome::NoneIsOpen => {}
+            Outcome::IsInFront(says) => println!("{says}"),
+            Outcome::StaysWhereItIs(says) => eprintln!("{says}"),
+        }
+        match outcome.exit_code() {
+            Some(code) => Err(ExitCode::from(code.0)),
+            None => Ok(only),
         }
     }
 
@@ -612,9 +608,9 @@ mod mac {
             true => Started::Question,
             false => Started::App,
         };
-        let seat = match &source {
-            Source::Daemon(daemon) => match only_window(started, &daemon.socket, &dirs) {
-                Ok(seat) => seat,
+        let only = match &source {
+            Source::Daemon(daemon) => match the_only_one(started, &daemon.socket, &dirs) {
+                Ok(only) => only,
                 Err(ended) => return ended,
             },
             // What is made up is no window on a daemon: it stands next to one, and next to others like it.
@@ -630,7 +626,7 @@ mod mac {
             | Source::FixturesSending(_)
             | Source::FixturesRestoring(_) => None,
         };
-        match komrade_hq::run(source, kept, seat) {
+        match komrade_hq::run(source, kept, only) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("komrade_hq: {error:?}");

@@ -1,22 +1,22 @@
-//! The seat of the one app that is open for a daemon, between real processes and with no window.
+//! That one app is open for a daemon, between real processes and with no window.
 //!
 //! The other process is this test binary again, which runs [`the_other_process`] alone.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use komrade_hq::one_window::{Build, Found};
-use komrade_hq::seat::{Place, SeatConfiguration, SeatFiles, one_path, take};
+use komrade_hq::only_window::{OnlyWindowConfiguration, OnlyWindowFiles, Place, one_path, take};
+use komrade_hq::second_start::{Build, Found, ProgramFile};
 use tempfile::TempDir;
 
-/// Where the seat is that the other process asks for.
-const DIRECTORY: &str = "KOMRADE_HQ_TEST_SEAT";
+/// Where the lock is that the other process asks for.
+const DIRECTORY: &str = "KOMRADE_HQ_TEST_ONLY_WINDOW";
 
-fn files(directory: &Path) -> SeatFiles {
-    SeatFiles {
+fn files(directory: &Path) -> OnlyWindowFiles {
+    OnlyWindowFiles {
         lock: directory.join("run/hq.lock"),
         socket: directory.join("run/hq.sock"),
     }
@@ -27,10 +27,10 @@ fn build(name: &str) -> Build {
 }
 
 /// Patient enough for a machine that builds something else at the same time.
-fn patient() -> SeatConfiguration {
-    SeatConfiguration {
+fn patient() -> OnlyWindowConfiguration {
+    OnlyWindowConfiguration {
         answers_within: Duration::from_secs(20),
-        ..SeatConfiguration::default()
+        ..OnlyWindowConfiguration::default()
     }
 }
 
@@ -45,9 +45,9 @@ fn the_other_process() {
         return;
     };
     match asked_for(Path::new(&directory), "the other one") {
-        Place::Mine(seat) => {
-            println!("\nit has the seat");
-            seat.hear(|asked| {
+        Place::Mine(open) => {
+            println!("\nit is the one");
+            open.hear(|asked| {
                 println!("\nit shows its window");
                 asked.is_shown();
             })
@@ -59,7 +59,7 @@ fn the_other_process() {
     }
 }
 
-/// Another process that asks for the seat. It is killed with this.
+/// Another process that wants to be the one app. It is killed with this.
 struct Other {
     process: Child,
     says: BufReader<ChildStdout>,
@@ -77,7 +77,7 @@ impl Other {
         Self { process, says }
     }
 
-    /// The next thing that it says of the seat.
+    /// The next thing that it says.
     fn said(&mut self) -> String {
         let lines = self.says.by_ref().lines();
         let mut lines = lines.map(|line| line.unwrap());
@@ -104,13 +104,13 @@ impl Drop for Other {
 fn the_app_that_is_open_comes_to_the_front_and_says_which_build_it_is() {
     let directory = TempDir::new().unwrap();
     let mut other = Other::start(directory.path());
-    assert_eq!(other.said(), "it has the seat");
+    assert_eq!(other.said(), "it is the one");
 
     for _ in 0..2 {
         let place = asked_for(directory.path(), "mine");
 
         let Place::Taken(found) = place else {
-            panic!("the seat is taken");
+            panic!("one is open");
         };
         assert_eq!(found, Found::Shown(build("the other one")));
         assert_eq!(other.said(), "it shows its window");
@@ -118,10 +118,10 @@ fn the_app_that_is_open_comes_to_the_front_and_says_which_build_it_is() {
 }
 
 #[test]
-fn the_seat_of_an_app_that_was_killed_is_free_with_nothing_to_clean_up() {
+fn an_app_that_was_killed_leaves_nothing_to_clean_up() {
     let directory = TempDir::new().unwrap();
     let mut other = Other::start(directory.path());
-    assert_eq!(other.said(), "it has the seat");
+    assert_eq!(other.said(), "it is the one");
     other.kill();
     assert!(files(directory.path()).socket.exists(), "it left that");
 
@@ -131,7 +131,7 @@ fn the_seat_of_an_app_that_was_killed_is_free_with_nothing_to_clean_up() {
 }
 
 #[test]
-fn of_two_that_start_at_the_same_moment_one_has_the_seat() {
+fn of_two_that_start_at_the_same_moment_one_is_open() {
     let directory = TempDir::new().unwrap();
     let mut both = [(); 2].map(|()| Other::start(directory.path()));
 
@@ -141,7 +141,7 @@ fn of_two_that_start_at_the_same_moment_one_has_the_seat() {
     let found = Found::Shown(build("the other one"));
     assert_eq!(
         said,
-        [format!("it found {found:?}"), "it has the seat".to_owned()]
+        [format!("it found {found:?}"), "it is the one".to_owned()]
     );
 }
 
@@ -149,9 +149,9 @@ fn of_two_that_start_at_the_same_moment_one_has_the_seat() {
 fn an_app_that_does_not_answer_keeps_nobody_waiting() {
     let directory = TempDir::new().unwrap();
     let hangs = asked_for(directory.path(), "the one that hangs");
-    let quick = SeatConfiguration {
+    let quick = OnlyWindowConfiguration {
         answers_within: Duration::from_millis(300),
-        ..SeatConfiguration::default()
+        ..OnlyWindowConfiguration::default()
     };
     let asks = || {
         let before = Instant::now();
@@ -175,13 +175,67 @@ fn an_app_that_does_not_answer_keeps_nobody_waiting() {
     );
 }
 
+/// An app before or after this one reads these lines, so they are written out here.
+#[test]
+fn the_lines_that_two_builds_say_to_each_other_stay_as_they_are() {
+    let directory = TempDir::new().unwrap();
+    let socket = files(directory.path()).socket;
+    let program = ProgramFile {
+        written_at: 1_767_350_000_123_456_789,
+        length: 48_211_968,
+    };
+    let build = Build::new("0.4.0", Some(program));
+    let Place::Mine(open) = take(files(directory.path()), build, &patient()).unwrap() else {
+        panic!("none is open");
+    };
+    open.hear(|asked| asked.is_shown()).unwrap();
+    let answer_to = |said: &str| {
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        stream.write_all(said.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    };
+
+    assert_eq!(
+        answer_to("show\n"),
+        "shown 0.4.0 1767350000123456789 48211968\n"
+    );
+    assert_eq!(answer_to("what a later one asks\n"), "unknown\n");
+}
+
+#[test]
+fn an_app_that_answers_something_else_is_not_said_to_hang() {
+    let directory = TempDir::new().unwrap();
+    // It has the lock, and something else listens in its place.
+    let _open = asked_for(directory.path(), "the open one");
+    let socket = files(directory.path()).socket;
+    std::fs::remove_file(&socket).unwrap();
+    let listener = UnixListener::bind(&socket).unwrap();
+    let answers = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut asked = String::new();
+        BufReader::new(&stream).read_line(&mut asked).unwrap();
+        stream.write_all(b"what a later one answers\n").unwrap();
+        asked
+    });
+
+    let place = asked_for(directory.path(), "mine");
+
+    assert_eq!(answers.join().unwrap(), "show\n");
+    let Place::Taken(found) = place else {
+        panic!("one is open");
+    };
+    assert_eq!(found, Found::NotUnderstood);
+}
+
 #[test]
 fn one_that_connects_and_asks_nothing_is_passed_over() {
     let directory = TempDir::new().unwrap();
-    let Place::Mine(seat) = asked_for(directory.path(), "the open one") else {
-        panic!("it is free");
+    let Place::Mine(open) = asked_for(directory.path(), "the open one") else {
+        panic!("none is open");
     };
-    seat.hear(|asked| asked.is_shown()).unwrap();
+    open.hear(|asked| asked.is_shown()).unwrap();
     let socket = files(directory.path()).socket;
     let _says_nothing = UnixStream::connect(&socket).unwrap();
     writeln!(UnixStream::connect(&socket).unwrap(), "something else").unwrap();
@@ -189,7 +243,7 @@ fn one_that_connects_and_asks_nothing_is_passed_over() {
     let place = asked_for(directory.path(), "mine");
 
     let Place::Taken(found) = place else {
-        panic!("the seat is taken");
+        panic!("one is open");
     };
     assert_eq!(found, Found::Shown(build("the open one")));
 }
