@@ -239,6 +239,12 @@ pub enum Input {
         given: Vec<PartGiven>,
         instead_of: Option<InsteadOf>,
     },
+    /// I delete the question with this ID, with all that is kept of it and for good. One that is open can only be when nobody can
+    /// read it.
+    Delete {
+        id: QuestionId,
+        in_the_log: InTheLog,
+    },
     /// What came of [`Output::Look`].
     Looked {
         askers: Vec<(QuestionId, StillAsks)>,
@@ -252,7 +258,7 @@ pub enum Input {
     TimePassed,
     /// This one is in the store, and the daemon does not know it any more. It takes another answer again.
     Recalled(Box<Over>),
-    /// The question of the last [`Output::Save`] is kept.
+    /// The question of the last [`Output::Save`] is kept, or that of the last [`Output::Delete`] is not any more.
     Saved,
     /// It is not known to be kept.
     SaveFailed(QuestionStoreError),
@@ -268,6 +274,8 @@ pub enum Output {
     Changed(Box<OpenQuestion>),
     /// This one ended, or how it did is known better now.
     Left(Box<Over>),
+    /// This one was over, and there is nothing of it any more.
+    Deleted(QuestionId),
     /// This is who stands still now.
     StandStill(StandStill),
     Happened(QuestionsEvent),
@@ -289,6 +297,9 @@ pub enum Output {
     },
     /// Keep this, in place of what was kept with its ID, and say what came of it. At most one is not answered at a time.
     Save(Box<KeptQuestion>),
+    /// Take out all that is kept of this question but its ID, and say what came of it. It is one of those of which at most one
+    /// is not answered.
+    Delete(QuestionId),
     /// Say [`Input::KeepingWoke`] after so long.
     WakeKeepingIn(Duration),
     /// What is decided is kept from now on, or it is not.
@@ -308,6 +319,27 @@ pub enum Replied {
     DialogOpened(Option<QuestionId>),
     DialogEnded,
     Answered(Result<Answered, AnswerError>),
+    /// It is gone from what is known here. The store may still have it, as [`Questions::is_kept`] says.
+    Deleted(Result<(), DeleteError>),
+}
+
+/// Whether the decision log has a question that is not known here any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InTheLog {
+    Has,
+    HasNot,
+    /// The question is known here, so nobody asked the log.
+    NotLookedUp,
+}
+
+/// Why a question was not deleted.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DeleteError {
+    #[error("there is no question `{id}`")]
+    NoSuchQuestion { id: QuestionId },
+    /// Its agent waits for my answer.
+    #[error("`{id}` is open")]
+    Open { id: QuestionId },
 }
 
 /// The question that I answered, as it is then.
@@ -397,6 +429,8 @@ pub struct Questions {
     over: OverOnes,
     /// Those that are kept as open and cannot be read, until they are asked again.
     unreadable: BTreeSet<QuestionId>,
+    /// Those that I deleted. Whoever asks one of them again is told that it is over, and nothing of it comes back.
+    deleted: BTreeSet<QuestionId>,
     /// All that stand still, whether a question of theirs is on the list or not.
     in_terminals: Vec<Seen>,
     /// What was said last.
@@ -492,6 +526,7 @@ impl Questions {
             held: Vec::new(),
             over: OverOnes::default(),
             unreadable: BTreeSet::new(),
+            deleted: BTreeSet::new(),
             not_taken: Vec::new(),
             in_terminals: Vec::new(),
             shown: StandStill {
@@ -575,9 +610,16 @@ impl Questions {
         self.over.by_id.get(id)
     }
 
-    /// Whether `id` is open, or one of the last that are over.
+    /// Whether `id` is open, one of the last that are over, or deleted.
     pub fn knows(&self, id: &QuestionId) -> bool {
-        self.over.by_id.contains_key(id) || self.open().any(|it| it.question.id == *id)
+        self.over.by_id.contains_key(id)
+            || self.is_deleted(id)
+            || self.open().any(|it| it.question.id == *id)
+    }
+
+    /// Whether I deleted the question `id`. The store may have it for a moment longer.
+    pub fn is_deleted(&self, id: &QuestionId) -> bool {
+        self.deleted.contains(id)
     }
 
     /// Who would be told another answer to the question `id`, which is over.
@@ -639,6 +681,10 @@ impl Questions {
                 let answered = self.answer(id, given, instead_of, now, &mut out);
                 out.push(Output::Reply(Replied::Answered(answered)));
             }
+            Input::Delete { id, in_the_log } => {
+                let deleted = self.delete(id, in_the_log, &mut out);
+                out.push(Output::Reply(Replied::Deleted(deleted)));
+            }
             Input::Looked {
                 askers,
                 in_terminals,
@@ -673,7 +719,7 @@ impl Questions {
             }
             Input::SaveFailed(error) => {
                 let (changed, pause) = self.keeper.failed(&error, now.awake);
-                out.push(Output::WakeKeepingIn(pause));
+                out.extend(pause.map(Output::WakeKeepingIn));
                 self.came_of_a_save(changed, &mut out);
             }
             Input::KeepingWoke => {
@@ -796,8 +842,10 @@ impl Questions {
         let LoadedQuestions {
             questions,
             unreadable,
+            deleted,
         } = loaded;
         self.unreadable.extend(unreadable);
+        self.deleted.extend(deleted);
         let mut over = Vec::new();
         for kept in questions {
             match kept {
@@ -854,6 +902,11 @@ impl Questions {
 
     fn save_next(&mut self, now: Now, out: &mut Vec<Output>) {
         while let Some(id) = self.keeper.next(now.awake) {
+            if self.deleted.contains(&id) {
+                out.push(Output::Delete(id));
+                out.push(Output::WakeKeepingIn(self.config.kept_within));
+                return;
+            }
             if let Some(kept) = self.as_kept(&id) {
                 out.push(Output::Save(Box::new(kept)));
                 out.push(Output::WakeKeepingIn(self.config.kept_within));
@@ -917,6 +970,10 @@ impl Questions {
             answered,
             ticket,
         } = ask;
+        // They are told that it is over once they wait for its answer.
+        if self.deleted.contains(&id) {
+            return Ok(());
+        }
         // Whoever asks again may do so from another hook, at another moment. A file on the disk may be another one by then,
         // so its code says nothing: the first lines stay.
         let is_the_same = |known: &Question| {
@@ -1029,6 +1086,10 @@ impl Questions {
             }
             held.hand_over = HandOver::Done;
             return Waited::Answered(sent.given.clone());
+        }
+        // It was over, and nobody knows any more whose it was.
+        if self.deleted.contains(id) {
+            return Waited::Over;
         }
         match self.over.by_id.get(id) {
             // A change that waits to be kept is told once it is.
@@ -1253,6 +1314,38 @@ impl Questions {
             }));
         }
         Ok(Answered::Changed(Box::new(over.clone())))
+    }
+
+    /// An answer that its agent was still to be told goes with it. One that is on its way arrives.
+    fn delete(
+        &mut self,
+        id: QuestionId,
+        in_the_log: InTheLog,
+        out: &mut Vec<Output>,
+    ) -> Result<(), DeleteError> {
+        if self.deleted.contains(&id) {
+            // A store that is damaged is not asked again by itself.
+            if !self.is_kept(&id) {
+                self.keeper.save(&id);
+            }
+            return Ok(());
+        }
+        if self.open_one(&id).is_some() {
+            return Err(DeleteError::Open { id });
+        }
+        // Nobody can answer one that cannot be read.
+        let is_known = self.unreadable.remove(&id) | self.over.take(&id).is_some();
+        match (is_known, in_the_log) {
+            (true, _) | (false, InTheLog::Has) => {}
+            (false, InTheLog::HasNot | InTheLog::NotLookedUp) => {
+                return Err(DeleteError::NoSuchQuestion { id });
+            }
+        }
+        self.telling.forget(&id);
+        self.deleted.insert(id.clone());
+        self.keeper.save(&id);
+        out.push(Output::Deleted(id));
+        Ok(())
     }
 
     fn told_a_change(
@@ -1544,6 +1637,11 @@ fn how_it_ended(question: &Question, sent: Option<&Sent>, ended: EndedWith) -> H
 }
 
 impl OverOnes {
+    fn take(&mut self, id: &QuestionId) -> Option<Over> {
+        self.order.retain(|it| it != id);
+        self.by_id.remove(id)
+    }
+
     /// Holds `most`, and more while one that has to go first is not saved, or its asker has to be told something.
     fn keep(&mut self, over: Over, most: usize, is_needed: impl Fn(&QuestionId) -> bool) {
         self.order.push_back(over.question.id.clone());
@@ -2190,6 +2288,143 @@ mod tests {
         questions.handle(Input::Recalled(Box::new(first)), at(12));
         let known = questions.over_one(&id('a')).unwrap();
         assert_eq!(known.changes.len(), 1, "what was read is older");
+    }
+
+    fn delete(name: char, in_the_log: InTheLog) -> Input {
+        Input::Delete {
+            id: id(name),
+            in_the_log,
+        }
+    }
+
+    #[test]
+    fn a_question_that_is_deleted_is_gone_at_once_and_nothing_of_it_comes_back() {
+        let mut questions = answered_in_a_dialog();
+        let first = questions.over_one(&id('a')).unwrap().clone();
+        questions.handle(Input::Saved, at(9));
+        questions.handle(instead(1, 1), at(10));
+        questions.handle(Input::Saved, at(10));
+
+        let out = questions.handle(delete('a', InTheLog::HasNot), at(10));
+
+        assert_eq!(replied(&out), &Replied::Deleted(Ok(())));
+        assert!(out.contains(&Output::Deleted(id('a'))), "{out:?}");
+        assert!(out.contains(&Output::Delete(id('a'))), "{out:?}");
+        assert!(!questions.is_kept(&id('a')));
+        questions.handle(Input::Saved, at(11));
+        assert!(questions.is_kept(&id('a')));
+        for input in [
+            Input::Recalled(Box::new(first)),
+            ask('a'),
+            opens(asker(11)),
+            ends('a', Some(2)),
+            looked(StillAsks::WentOn),
+            Input::TimePassed,
+        ] {
+            let out = questions.handle(input, at(600));
+            let comes_back = out.iter().any(|it| {
+                matches!(
+                    it,
+                    Output::Changed(_) | Output::Left(_) | Output::Save(_) | Output::Mail { .. }
+                )
+            });
+            assert!(!comes_back, "{out:?}");
+        }
+        let out = questions.handle(wait(), at(601));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Over));
+        let out = questions.handle(answer(1), at(602));
+        assert!(matches!(refused(&out), AnswerError::NoSuchQuestion { .. }));
+        assert!(questions.over_one(&id('a')).is_none() && questions.open().next().is_none());
+    }
+
+    #[test]
+    fn only_a_question_that_is_over_is_deleted() {
+        let (mut questions, _) = after(vec![]);
+        for (name, in_the_log, deleted) in [
+            (
+                'a',
+                InTheLog::HasNot,
+                Err(DeleteError::Open { id: id('a') }),
+            ),
+            (
+                'b',
+                InTheLog::HasNot,
+                Err(DeleteError::NoSuchQuestion { id: id('b') }),
+            ),
+            ('c', InTheLog::Has, Ok(())),
+            // It is gone already.
+            ('c', InTheLog::HasNot, Ok(())),
+        ] {
+            let out = questions.handle(delete(name, in_the_log), at(5));
+            assert_eq!(replied(&out), &Replied::Deleted(deleted));
+        }
+        assert_eq!(states(&questions), [(id('a'), HERE)]);
+    }
+
+    #[test]
+    fn an_open_question_that_cannot_be_read_is_deleted_and_whoever_asks_it_again_is_told_that_it_is_over()
+     {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let loaded = LoadedQuestions {
+            unreadable: vec![id('a')],
+            ..LoadedQuestions::default()
+        };
+        questions.handle(Input::Loaded(loaded), at(0));
+
+        let out = questions.handle(delete('a', InTheLog::HasNot), at(1));
+
+        assert_eq!(replied(&out), &Replied::Deleted(Ok(())));
+        assert!(out.contains(&Output::Delete(id('a'))), "{out:?}");
+        assert_eq!(questions.unreadable().next(), None);
+        questions.handle(ask('a'), at(2));
+        let out = questions.handle(wait(), at(2));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Over));
+    }
+
+    #[test]
+    fn a_question_that_the_store_did_not_delete_is_deleted_again() {
+        let (mut questions, _) = after(vec![]);
+        questions.handle(delete('c', InTheLog::Has), at(5));
+        let full = QuestionStoreError::Unavailable {
+            reason: "the disk is full".to_owned(),
+        };
+        questions.handle(Input::SaveFailed(full), at(5));
+        let out = questions.handle(Input::KeepingWoke, at(60));
+        assert!(out.contains(&Output::Delete(id('c'))), "{out:?}");
+    }
+
+    #[test]
+    fn a_deletion_that_met_damage_is_tried_again_once_i_delete_the_question_again() {
+        let (mut questions, _) = after(vec![]);
+        questions.handle(delete('c', InTheLog::Has), at(5));
+        let damaged = QuestionStoreError::Damaged {
+            reason: "a page is broken".to_owned(),
+        };
+        questions.handle(Input::SaveFailed(damaged), at(5));
+        let out = questions.handle(Input::KeepingWoke, at(60));
+        assert!(!out.contains(&Output::Delete(id('c'))), "{out:?}");
+
+        let out = questions.handle(delete('c', InTheLog::NotLookedUp), at(61));
+
+        assert!(out.contains(&Output::Delete(id('c'))), "{out:?}");
+        questions.handle(Input::Saved, at(62));
+        let out = questions.handle(delete('c', InTheLog::NotLookedUp), at(63));
+        assert_eq!(out, [Output::Reply(Replied::Deleted(Ok(())))]);
+    }
+
+    #[test]
+    fn a_question_that_was_deleted_before_a_restart_stays_deleted() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let loaded = LoadedQuestions {
+            deleted: vec![id('a')],
+            ..LoadedQuestions::default()
+        };
+        questions.handle(Input::Loaded(loaded), at(0));
+        let out = questions.handle(ask('a'), at(1));
+        assert_eq!(replied(&out), &Replied::Asked(Ok(())));
+        assert!(questions.open().next().is_none());
+        let out = questions.handle(wait(), at(2));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Over));
     }
 
     #[test]
@@ -3087,6 +3322,7 @@ mod tests {
         Input::Loaded(LoadedQuestions {
             questions,
             unreadable: Vec::new(),
+            deleted: Vec::new(),
         })
     }
 
@@ -3149,7 +3385,7 @@ mod tests {
 
     #[test]
     fn an_answer_that_cannot_be_kept_reaches_its_agent_all_the_same_and_that_is_said() {
-        let full = QuestionStoreError {
+        let full = QuestionStoreError::Unavailable {
             reason: "the disk is full".to_owned(),
         };
         for no_save in [Input::SaveFailed(full), Input::KeepingWoke] {
@@ -3239,6 +3475,7 @@ mod tests {
         let loaded = LoadedQuestions {
             questions: Vec::new(),
             unreadable: vec![id('a'), id('b')],
+            deleted: Vec::new(),
         };
         questions.handle(Input::Loaded(loaded), at(0));
         assert_eq!(states(&questions), []);

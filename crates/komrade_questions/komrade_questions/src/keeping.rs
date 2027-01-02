@@ -1,6 +1,6 @@
 //! What waits to be kept, and for how long an answer waits for that.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 use komrade_kernel::QuestionId;
@@ -42,6 +42,9 @@ pub(crate) struct Keeper {
     within: Duration,
     /// Each is saved as it is by then. The first is saved first.
     waiting: VecDeque<QuestionId>,
+    /// Those that met damage. Each is saved again only when it changed, and counts as not kept until then: what the hooks
+    /// left of it on disk is deleted once it is.
+    given_up: BTreeSet<QuestionId>,
     /// The answers that no agent is given yet, with since when.
     held_back: BTreeMap<QuestionId, Duration>,
     store: Store,
@@ -62,6 +65,7 @@ impl Keeper {
         Self {
             within,
             waiting: VecDeque::new(),
+            given_up: BTreeSet::new(),
             held_back: BTreeMap::new(),
             store: Store::Free,
             keeping: Keeping::Kept,
@@ -73,9 +77,9 @@ impl Keeper {
         &self.keeping
     }
 
-    /// How many wait to be saved, the one that is being saved among them.
+    /// How many are not kept as they are now, the one that is being saved among them.
     pub(crate) fn unsaved(&self) -> usize {
-        self.waiting.len() + usize::from(self.is_saving())
+        self.waiting.len() + self.given_up.len() + usize::from(self.is_saving())
     }
 
     pub(crate) fn is_saving(&self) -> bool {
@@ -85,6 +89,7 @@ impl Keeper {
     /// Whether `id` is another one now than what is kept of it.
     pub(crate) fn is_unsaved(&self, id: &QuestionId) -> bool {
         self.waiting.contains(id)
+            || self.given_up.contains(id)
             || matches!(&self.store, Store::Saves { id: saved, .. } if saved == id)
     }
 
@@ -95,6 +100,7 @@ impl Keeper {
 
     /// Has `id` saved.
     pub(crate) fn save(&mut self, id: &QuestionId) {
+        self.given_up.remove(id);
         if !self.waiting.contains(id) {
             self.waiting.push_back(id.clone());
         }
@@ -130,20 +136,32 @@ impl Keeper {
             self.held_back.remove(&id);
         }
         self.pause = FIRST_PAUSE;
-        if self.keeping == Keeping::Kept || !self.waiting.is_empty() {
+        if self.keeping == Keeping::Kept || !self.waiting.is_empty() || !self.given_up.is_empty() {
             return Changed::Nothing;
         }
         self.keeping = Keeping::Kept;
         Changed::Keeping
     }
 
-    /// Returns for how long the store is left alone. What was to be saved is saved after the others, so one that can
-    /// never be saved holds up no other.
+    /// Returns for how long the store is left alone, and `None` when it is not: damage is where this one is kept, and
+    /// another one may be kept elsewhere. What was to be saved is saved after the others, so one that can never be saved
+    /// holds up no other, and one that met damage is not.
     pub(crate) fn failed(
         &mut self,
         error: &QuestionStoreError,
         awake: Duration,
-    ) -> (Changed, Duration) {
+    ) -> (Changed, Option<Duration>) {
+        let reason = match error {
+            QuestionStoreError::Unavailable { reason } => reason,
+            QuestionStoreError::Damaged { reason } => {
+                if let Store::Saves { id, .. } = std::mem::replace(&mut self.store, Store::Free)
+                    && !self.waiting.contains(&id)
+                {
+                    self.given_up.insert(id);
+                }
+                return (self.is_not_kept(reason), None);
+            }
+        };
         let pause = self.pause;
         let until = awake + pause;
         if let Store::Saves { id, .. } = std::mem::replace(&mut self.store, Store::Pauses { until })
@@ -151,7 +169,7 @@ impl Keeper {
             self.save(&id);
         }
         self.pause = LONGEST_PAUSE.min(pause * 2);
-        (self.is_not_kept(&error.reason), pause)
+        (self.is_not_kept(reason), Some(pause))
     }
 
     /// Time passed: the store is asked again after its pause, and one that says nothing for too long holds back no
@@ -210,8 +228,14 @@ mod tests {
     }
 
     fn full() -> QuestionStoreError {
-        QuestionStoreError {
+        QuestionStoreError::Unavailable {
             reason: "the disk is full".to_owned(),
+        }
+    }
+
+    fn damaged() -> QuestionStoreError {
+        QuestionStoreError::Damaged {
+            reason: "the file is damaged".to_owned(),
         }
     }
 
@@ -264,7 +288,7 @@ mod tests {
 
         assert_eq!(
             keeper.failed(&full(), seconds(0)),
-            (Changed::Keeping, FIRST_PAUSE)
+            (Changed::Keeping, Some(FIRST_PAUSE))
         );
 
         assert_eq!(not_kept(&keeper), Some("the disk is full"));
@@ -296,9 +320,39 @@ mod tests {
             keeper.woke(seconds(hour * 3_600));
             assert_eq!(keeper.next(seconds(hour * 3_600)), Some(id('a')));
             let (_, pause) = keeper.failed(&full(), seconds(hour * 3_600));
-            pauses.push(pause.as_secs());
+            pauses.push(pause.expect("it is asked again").as_secs());
         }
         assert_eq!(pauses, [1, 2, 4, 8, 16, 32, 60, 60]);
+    }
+
+    #[test]
+    fn what_met_damage_is_not_saved_again_until_it_changes_and_is_never_said_to_be_kept() {
+        let mut keeper = Keeper::new(WITHIN);
+        keeper.hold_back(&id('a'), seconds(0));
+        keeper.hold_back(&id('b'), seconds(0));
+        keeper.next(seconds(0));
+
+        let failed = keeper.failed(&damaged(), seconds(0));
+
+        assert_eq!(failed, (Changed::Keeping, None));
+        assert!(!keeper.holds_back(&id('a')));
+        // The other one may be kept elsewhere in the file.
+        assert_eq!(keeper.next(seconds(0)), Some(id('b')));
+        assert_eq!(keeper.saved(), Changed::Nothing);
+        assert!(keeper.is_unsaved(&id('a')) && !keeper.is_unsaved(&id('b')));
+        keeper.woke(seconds(3_600));
+        assert_eq!(keeper.next(seconds(3_600)), None);
+        keeper.stops();
+        assert_eq!(keeper.next(seconds(3_600)), None);
+        assert_eq!(
+            (keeper.unsaved(), not_kept(&keeper)),
+            (1, Some("the file is damaged"))
+        );
+
+        keeper.save(&id('a'));
+        assert_eq!(keeper.next(seconds(3_600)), Some(id('a')));
+        assert_eq!(keeper.saved(), Changed::Keeping);
+        assert_eq!((keeper.unsaved(), not_kept(&keeper)), (0, None));
     }
 
     #[test]

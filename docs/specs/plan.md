@@ -785,7 +785,7 @@ Delivers:
 - **Whoever waits is woken by the holder of what arrived**, before many agents wait at once.
   Built: a message has only those look again [whose mail it is](domains/walkie-talkie.md#waiting-for-mail).
 - **An archive that is damaged for good is told from one that cannot be read now.**
-  Until then every error of the database counts as the second, so a wait asks again for as long as it lasts.
+  Built for the mail, the journal and the questions: [none of them asks a damaged archive again and again](domains/reviewing.md#an-archive-that-is-damaged).
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
   Built, with `komrade session main <session>`: an older session that runs its first agent takes over nothing.
 - **What a feature does after the bus of the daemon dropped events** is one question for all of them.
@@ -863,20 +863,20 @@ Delivers:
    What is decided comes from the [decision log](#questions).
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet, as a step of the [undo history](#20-undo-and-redo).
-3. The Briefing, as a second view of the same crate, without code.
+3. The Briefing, as a second view of the same crate.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
    What an agent wrote is [drawn as Markdown](domains/hq.md#the-briefing), with its sketches of code.
    Each answer can have one, also from the preview of a dialog, and the skill `ask-user` tells agents to give them.
 4. To change an answer that left, with "Change": built.
 5. The command that a session wants to run, on its row and in the Briefing: built.
    `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
-6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
-   Built: a question can have [its code](domains/questions.md#the-code-it-is-about), the archive keeps it, it travels to a client, `komrade ask` takes it, and HQ reads it.
-   Not yet: that HQ shows it, and that a skill tells agents of it.
+6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](domains/hq.md#the-briefing): built.
+   A question can have [its code](domains/questions.md#the-code-it-is-about), the archive keeps it, `komrade ask` takes it, HQ shows it, and the skill `ask-user` tells agents of it.
 
 Later:
 
 - [Allowing a command](open-questions.md#allowing-a-command-without-its-terminal) without its terminal, when that is settled.
+- The files of the change that a question is about in the Briefing, and the way from there to Changes.
 - Gates, with [step D4](#d4-the-board-in-hq).
 - A time at which an agent [goes on by itself](open-questions.md#an-agent-that-goes-on-by-itself), when that is settled.
 - [One question over everything](open-questions.md#one-question-over-everything), when it is missed.
@@ -890,7 +890,7 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
 1. The list: the core, the wire, the server and the client, with `komrade questions` and `komrade answer`.
 2. The hook that waits: a dialog of Claude Code comes to the list, and my answer goes back to it.
    With it, the daemon looks at who is at the other end of its socket, so that no agent answers itself.
-3. The decision log: a question is kept as soon as it is asked, and for good with what was answered once it is over, so an open one survives a restart.
+3. The decision log: a question is kept as soon as it is asked, and with what was answered once it is over, until I delete it, so an open one survives a restart.
 4. The questions in HQ with the decision log, and one command to ask with.
    The Walkie Talkie only sends messages then.
 
@@ -958,11 +958,11 @@ Delivers:
   2. The [filter](domains/journal.md#what-is-built-of-it), in HQ alone.
      Built.
   3. The [budget of each forge](domains/journal.md#the-budget-of-a-forge).
-     The live state of the journal says it.
-     In HQ it is still to come.
+     Built: the live state of the journal says it, and the head of the place has a meter for each forge.
   4. The conversation: which message an entry replies to is kept, and drawn as a thread.
      Built: an entry of a message keeps and says which one it replies to, and `komrade journal` prints it.
-     Not yet: the thread in HQ.
+     In HQ an open message has its conversation, and an entry leads to its session, its changes and its workspace.
+     Not yet: the way to its safehouse.
 
 Depends on: C1.
 

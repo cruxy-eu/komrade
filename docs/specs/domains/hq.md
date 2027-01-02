@@ -552,8 +552,12 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
   Its clients detach, the sessions run on in tmux, and `tmux attach` from a shell still reaches each.
 - **A terminal is drawn by a terminal emulator**, `alacritty_terminal`, as a grid that gpui draws.
   See [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
-- **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window, and so does the room around it.
+- **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window.
   The size is a [setting](#settings), kept in `hq.toml`.
+- **The cells of a terminal fill its pane**, from its left edge and right under the line of the tabs, with no room at any side.
+  What is left over, because a pane is no whole number of cells, is at the right and at the bottom, in the background of the terminal.
+  The line between two panes covers no cell.
+  *Assumed*: the mouse has that line two points beside it too, so a press on the very edge of a cell there drags the line.
 - **The lines of boxes join** from cell to cell and from row to row, light, heavy, double and dashed ones: HQ draws them, and no font does.
 - **The symbols of a Nerd Font are drawn from one that is installed**, when the font of the terminal lacks them, as those in the prompts of a shell.
   One of symbols alone comes first, then one whose symbols are as wide as a letter, then any other.
@@ -673,7 +677,7 @@ A place is a screen of its own that is about no workspace.
   The tabs are as I left them, with the keys where they were.
 - **The keys of the tabs do nothing in a place**, because the tabs are not in sight.
 - **The Hotline, the Walkie Talkie and the Journal are built**, and the others come with what they show.
-  Of the Journal the [list and its filter](journal.md#what-is-built-of-it) are built.
+  Of the Journal the [list, its filter and the meters of the forges](journal.md#what-is-built-of-it) are built.
 - **The main screen draws none of them**, and the list has no rows for them.
   The Hotline and the Briefing are [reached](#reaching-them) by one word above it.
   *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, as the Walkie Talkie and the Journal.
@@ -928,7 +932,18 @@ The Briefing is a [place](#places) without any list, so one question has the win
   A link with one goes nowhere.
 - **Over a block of code in such a text stands "Sketch"**, in quiet letters: its agent wrote it, and it is in no file.
   The question next to the list is drawn in the same way.
-- **The code that a question is about comes later**, and how is [open](../open-questions.md#code-in-the-briefing).
+- **[The code that a question is about](questions.md#the-code-it-is-about) stands between its text and its answers**, here, next to the list and in `Decided`.
+  Over each piece stand its file with the lines, and the short commit, or "not committed".
+  The lines have their numbers and the colours of code, and are no diff.
+  When characters were taken out of them that cannot be shown, a quiet line says so.
+- **No line of it is ever wrapped.**
+  All pieces scroll sideways as one, and the numbers and the files stay.
+- **16 of its lines show at first**, so that the answers stay near, with how many there are under them (*Assumed*).
+  Each piece has some of them, from its beginning, so no file stands there without a line.
+  `Space` shows all of it, and the first ones again. What I opened stays so for as long as the window.
+  It never scrolls up and down by itself, because the wheel is for the question.
+- **Of a question that is over HQ reads the lines once I am at it.**
+  Their room is there before they are, and when they cannot be read it says why.
 
 ### The keys that answer
 
@@ -948,6 +963,8 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `T` | The session that asks |
 | `A` | What I decided, and back to what is open |
 | `C` | [Changes the answer](#taking-an-answer-back) that its agent has, at a question in `Decided` |
+| `Space` | All of [the code](#the-briefing) of the question, and back to its first lines |
+| `←` / `→` | Scrolls that code sideways, as two fingers do, and `⇧` with the wheel |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
 | `esc` | Leaves the field. Without one, leaves the answer that I am changing as it is, and otherwise goes back, from a question in the Hotline to the table |
 
@@ -972,7 +989,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 - **What nothing takes back is answered by its number or by my words alone**, never by `⏎`, and `D` does nothing there.
   The same holds when its agent says something of that which this version of HQ does not know.
   The number works once the question stood there for one second.
-- **No key and no click answers for a moment** where it could land on something else: 240 ms after a question comes into sight, by an answer, by any other key or as the screen opens, and 700 ms after the question that I am at changed by itself.
+- **No key and no click answers for a moment** where it could land on something else: 240 ms after a question comes into sight, by an answer, by any other key or as the screen opens, and after its code opens or closes, and 700 ms after the question that I am at changed by itself.
 - **A key that I hold answers once.**
 
 ### The order
@@ -2197,7 +2214,7 @@ The app holds it as features, each a crate of its own that has its state and the
 | **The Hotline and the Briefing** | `komrade_hq_questions` | What agents ask me and what I decided, their order, and the one I am at. Both screens are views of it. |
 | **The board** | `komrade_hq_board` | The board of one factory, its gates, and who works it. Also the tasks of a workspace. |
 | **The Komrades** | `komrade_hq_komrades` | Each Komrade and what it is doing. |
-| **The journal** | `komrade_hq_journal` | The tail, the entry that is open, what came while I read, and the filter. |
+| **The journal** | `komrade_hq_journal` | The tail, the entry that is open, what came while I read, the filter, and what is left at each forge. |
 | **The fleet** | `komrade_hq_fleet` | Each machine, and what it last said. |
 
 What belongs to no feature is the shell, `komrade_hq_shell`: which place or workspace is in front, where the keys are, and the state of the connection of each stream.
@@ -2299,7 +2316,6 @@ Open:
 - [What is assumed of the Hotline and the Briefing.](../open-questions.md#what-is-assumed-of-the-hotline-and-the-briefing)
 - [One question over everything.](../open-questions.md#one-question-over-everything)
 - [Allowing a command without its terminal.](../open-questions.md#allowing-a-command-without-its-terminal)
-- [Code in the Briefing.](../open-questions.md#code-in-the-briefing)
 - [Answers as rules.](../open-questions.md#answers-as-rules)
 - [An agent that goes on by itself.](../open-questions.md#an-agent-that-goes-on-by-itself)
 - [What is assumed of the stamps.](../open-questions.md#what-is-assumed-of-the-stamps)

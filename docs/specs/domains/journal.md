@@ -336,10 +336,38 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
 - **A topic is some kinds that I look for together**: agents, sessions, messages, workspaces, branches, pull requests, reviews and the daemon, and with the traffic also messages that were handed over and calls to forges.
 - **An entry of a branch or a pull request has a repository and no project**, because it names no workspace.
   Where has the repositories next to the projects for that.
+- **The head has a meter for each forge**: how much is left of its budget, or until when it refuses.
+  A refusal comes first, whatever was left before.
+  Once the moment is over at which a budget is full again, what was left holds no longer, so the meter says "was full at 14:11" until the forge is asked again.
+  A budget that was full again before the forge said so means that the clock of this machine is off, and then no moment is shown at which it is full again.
+  An hour after the forge said what was left, the meter then says when that was: "4 944 left at 13:00".
+  *Assumed*: a forge that never said what is left and does not refuse has no meter, and next to another meter one leaves out how much there is in all.
+- **A press on the meter lists what that forge was asked**: when, what, why, how long it took, what it cost and what was left.
+  A line over it says how many calls there were in the last hour, what they cost, and when the budget is full again.
+  When the tail does not reach back an hour, the line says since when it counts.
+  The same press goes back to the journal, and so does `esc`, once I am at no entry and the filter has ended.
+  The palette has it too, as "What a forge was asked", which goes from one forge to the next.
+  *Assumed*: the filter is for one of the two lists, and ends when I go to the other.
+  The list of a forge has its own columns, and is filtered by words alone.
 - **An entry opens next to the list**, with what it holds.
-  `G` `W` goes to its workspace, where it names one.
+- **An open entry leads to what it is about**, with a button for each way that it has.
+  `G` `S` goes to its session, `G` `C` to its changes, and `G` `W` to its workspace.
+  A session that ended has no way to it.
+  The session of a message is the one that sent it.
+  It is found by its name of then, so another session that took the name opens.
+  When the workspace has no such session any more, HQ goes to the workspace, and a toast says that the session is gone.
+- **An open message has its conversation under it**: every message of its safehouse in the tail, and when each was handed over, whether the filter lets them in or not.
+  A reply stands under the message that it replies to, and what is under the same one is in the order in which it happened.
+  A message that is alone has none, unless its conversation began before.
+  An entry that says "handed over" has none once its message left the tail.
+- **A click on a line of the conversation opens that entry.**
+  *Assumed*: what of the filter keeps it out of the list gives way.
+- **A conversation says that it began before**, when the tail does not have the message that opened its safehouse.
+  A message from before komrade kept it says that it is not known whether it is a reply, and stands for itself.
+- *Assumed*: **a reply stands in by five steps at most**, so that a long exchange keeps room for its words.
 - **Nothing moves while I read.**
   While I am at an entry, further down or in a menu, what comes waits, and a button says how many came that the filter lets in, and goes to them.
+  A conversation stays as it was when its entry opened, also when the tail lets go of a line of it: that line opens nothing then.
 - **The journal is followed only while its place is in front.**
   Once I leave it, HQ lets go of the entries.
 - **What is older than the tail is not listed**, and the last line says so.

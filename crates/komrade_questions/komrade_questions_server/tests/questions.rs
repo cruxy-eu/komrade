@@ -18,10 +18,10 @@ use komrade_questions::{
 };
 use komrade_questions_client::{
     Answer, AnswerError, Answered, AnsweredWhere, Ask, Asked, AskedCode, Choice, CodeFrom,
-    CodeLines, CodePiece, CodePlace, CodeShown, DialogEnded, DialogOpened, EndedWith, Facts, How,
-    Keeping, LeftDialog, OneQuestion, OpenQuestions, Part, PartGiven, Pick, QuestionText,
-    QuestionsChange, QuestionsClient, Reached, ReadLog, ReadLogError, ReadQuestionError, Speaker,
-    Standing, Terminals, TookAnswerError, Waited,
+    CodeLines, CodePiece, CodePlace, CodeShown, DeleteQuestionError, DialogEnded, DialogOpened,
+    EndedWith, Facts, How, Keeping, LeftDialog, OneQuestion, OpenQuestions, Part, PartGiven, Pick,
+    QuestionText, QuestionsChange, QuestionsClient, Reached, ReadLog, ReadLogError,
+    ReadQuestionError, Speaker, Standing, Terminals, TookAnswerError, Waited,
 };
 use komrade_questions_server::{LeftIs, NoMail, QuestionsEvents, QuestionsServer};
 use tempfile::TempDir;
@@ -1037,6 +1037,93 @@ async fn a_question_that_ended_long_ago_is_read_by_its_id_and_takes_another_answ
     };
     let not_read = next.me().answer(another).await.unwrap();
     assert!(matches!(not_read, Err(AnswerError::NotRead { .. })));
+}
+
+#[tokio::test]
+async fn i_alone_delete_a_question_that_is_over_and_no_daemon_has_it_again() {
+    let store = MemoryQuestionStore::new();
+    let served = Served::over(store.clone()).await;
+    let agent = served.asked().await;
+    let refused = agent.delete_question(id()).await.unwrap();
+    assert_eq!(refused, Err(DeleteQuestionError::NotYours));
+    let open = served.me().delete_question(id()).await.unwrap();
+    assert_eq!(open, Err(DeleteQuestionError::Open { id: id() }));
+    let ended = DialogEnded {
+        id: id(),
+        speaker: speaker(20),
+        at: Utc::now(),
+        ended: EndedWith::Nothing,
+    };
+    agent.dialog_ended(ended).await.unwrap().unwrap();
+    served.list_once(|it| it.over.len() == 1).await;
+
+    store.fails("the disk is full");
+    let failed = served.me().delete_question(id()).await.unwrap();
+    let Err(DeleteQuestionError::NotYetForGood { reason, .. }) = failed else {
+        panic!("{failed:?}")
+    };
+    assert_eq!(reason, "the disk is full");
+    assert_eq!(served.me().list().await.unwrap().over, []);
+    let read = served.me().read_question(id()).await.unwrap();
+    let gone = Err(ReadQuestionError::NoSuchQuestion { id: id() });
+    assert_eq!(read, gone);
+
+    store.works_again();
+    served.list_once(|it| it.keeping == Keeping::Kept).await;
+    assert_eq!(served.me().delete_question(id()).await.unwrap(), Ok(()));
+    served.questions.stop(Duration::from_secs(20)).await;
+
+    let next = Served::over(store).await;
+    let page = next.me().read_log(ReadLog::default()).await.unwrap();
+    assert_eq!(page.unwrap().questions, []);
+    let agent = next.session(API);
+    agent.ask(ask()).await.unwrap().unwrap();
+    let waited = agent.wait_for_answer(id()).await.unwrap().unwrap();
+    assert_eq!(waited, Waited::Over);
+    assert_eq!(next.me().list().await.unwrap().questions, []);
+}
+
+#[tokio::test]
+async fn an_open_question_that_cannot_be_read_says_so_and_is_deleted() {
+    let store = MemoryQuestionStore::new();
+    let first = Served::over(store.clone()).await;
+    first.asked().await;
+    first.questions.stop(Duration::from_secs(20)).await;
+    store.make_unreadable(id());
+
+    let served = Served::over(store).await;
+    assert_eq!(served.me().list().await.unwrap().unreadable, [id()]);
+    let read = served.me().read_question(id()).await.unwrap();
+    assert!(
+        matches!(read, Ok(OneQuestion::Unreadable { .. })),
+        "{read:?}"
+    );
+    assert_eq!(served.me().delete_question(id()).await.unwrap(), Ok(()));
+    assert_eq!(served.me().list().await.unwrap().unreadable, []);
+}
+
+#[tokio::test]
+async fn a_question_that_ended_long_ago_is_deleted_from_the_log() {
+    let store = MemoryQuestionStore::new();
+    for second in [1, 2] {
+        store.save(&over(second)).await.unwrap();
+    }
+    let config = QuestionsConfig {
+        over_known: 1,
+        ..Served::config()
+    };
+    let served = Served::with(TwoSessions, config, store.clone()).await;
+    assert!(!served.questions.knows(&id_of(1)));
+
+    let deleted = served.me().delete_question(id_of(1)).await.unwrap();
+    assert_eq!(deleted, Ok(()));
+    assert_eq!(store.one(&id_of(1)).await, Ok(None));
+    let page = served.me().read_log(ReadLog::default()).await.unwrap();
+    let left: Vec<_> = page.unwrap().questions;
+    assert!(left.iter().all(|it| it.question.id == id_of(2)) && left.len() == 1);
+    let nobody = served.me().delete_question(id_of(77)).await.unwrap();
+    let none = Err(DeleteQuestionError::NoSuchQuestion { id: id_of(77) });
+    assert_eq!(nobody, none);
 }
 
 #[tokio::test]

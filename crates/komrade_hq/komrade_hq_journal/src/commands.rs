@@ -6,6 +6,7 @@ use komrade_hq_shell::{
 
 use crate::filter::Column;
 use crate::state::{JournalCommand, JournalState};
+use crate::ways::Way;
 
 /// Every named command of the journal. They are for the place in front, and its keys work while the keys are in it.
 pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
@@ -51,11 +52,29 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         JournalState::lists_something,
     ),
     Named::new(
+        "Go to the session of the entry",
+        Group::Journal,
+        Kind::Often,
+        JournalCommand::GoTo(Way::Session),
+        |journal: &JournalState| journal.leads(Way::Session).is_some(),
+    )
+    .with_symbol(Symbol::Session)
+    .with_keys("G S", &["g s"]),
+    Named::new(
+        "Go to the changes of the entry",
+        Group::Journal,
+        Kind::Often,
+        JournalCommand::GoTo(Way::Changes),
+        |journal: &JournalState| journal.leads(Way::Changes).is_some(),
+    )
+    .with_symbol(Symbol::PullRequest)
+    .with_keys("G C", &["g c"]),
+    Named::new(
         "Go to the workspace of the entry",
         Group::Journal,
         Kind::Often,
-        JournalCommand::GoToWorkspace,
-        |journal: &JournalState| journal.workspace_of_the_selected().is_some(),
+        JournalCommand::GoTo(Way::Workspace),
+        |journal: &JournalState| journal.leads(Way::Workspace).is_some(),
     )
     .with_symbol(Symbol::Workspace)
     .with_keys("G W", &["g w"]),
@@ -68,6 +87,13 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
     )
     .with_symbol(Symbol::Filter)
     .with_keys("A", &["a"]),
+    Named::new(
+        "What a forge was asked",
+        Group::Journal,
+        Kind::Moves,
+        JournalCommand::ShowNextForge,
+        JournalState::knows_a_forge,
+    ),
     Named::new(
         "Filter the journal by words",
         Group::Journal,
@@ -82,7 +108,7 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         Group::Journal,
         Kind::Moves,
         JournalCommand::OpenMenu(Column::Who),
-        JournalState::is_in_front,
+        JournalState::has_menus,
     )
     .with_symbol(Symbol::Filter),
     Named::new(
@@ -90,7 +116,7 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         Group::Journal,
         Kind::Moves,
         JournalCommand::OpenMenu(Column::What),
-        JournalState::is_in_front,
+        JournalState::has_menus,
     )
     .with_symbol(Symbol::Filter),
     Named::new(
@@ -98,7 +124,7 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         Group::Journal,
         Kind::Moves,
         JournalCommand::OpenMenu(Column::Where),
-        JournalState::is_in_front,
+        JournalState::has_menus,
     )
     .with_symbol(Symbol::Filter),
     Named::new(
@@ -106,9 +132,24 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         Group::Journal,
         Kind::Moves,
         JournalCommand::Widen,
-        |journal: &JournalState| journal.is_narrowed() && !journal.is_at_an_entry(),
+        |journal: &JournalState| {
+            journal.is_in_front() && journal.is_narrowed() && !journal.is_at_an_entry()
+        },
     )
     .with_symbol(Symbol::Filter)
+    .with_keys("esc", &["escape"]),
+    Named::new(
+        "Back to the journal",
+        Group::Journal,
+        Kind::Moves,
+        JournalCommand::BackToTheJournal,
+        |journal: &JournalState| {
+            journal.is_in_front()
+                && journal.lists_a_forge()
+                && !journal.is_narrowed()
+                && !journal.is_at_an_entry()
+        },
+    )
     .with_keys("esc", &["escape"]),
 ];
 

@@ -4,6 +4,7 @@
 //! that the app hands in.
 
 mod briefing;
+mod code;
 mod leaves;
 mod list;
 mod question;
@@ -25,6 +26,7 @@ use komrade_hq_theme::bits::{HEAD_HEIGHT, kbd, nothing, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{QuestionText, Terminals};
 
+use crate::code::Sideways;
 use crate::lines;
 use crate::state::{Field, Filter, Kept, Look, QuestionsCommand, QuestionsView, RowView};
 use crate::wheel::{Distance, Turn};
@@ -73,9 +75,16 @@ pub struct QuestionsPane {
     /// What has the keys while they are in it.
     field_keys: FocusHandle,
     rows: ScrollHandle,
-    question: ScrollHandle,
+    question: Scrolled,
     /// The question that leaves the Briefing stays as far scrolled as it was.
-    leaves: ScrollHandle,
+    leaves: Scrolled,
+}
+
+/// How far a question is scrolled, and its code.
+#[derive(Default)]
+struct Scrolled {
+    question: ScrollHandle,
+    code: code::CodePane,
 }
 
 impl QuestionsPane {
@@ -88,8 +97,8 @@ impl QuestionsPane {
             field_keys: field.focus_handle(cx),
             field,
             rows: ScrollHandle::new(),
-            question: ScrollHandle::new(),
-            leaves: ScrollHandle::new(),
+            question: Scrolled::default(),
+            leaves: Scrolled::default(),
         }
     }
 
@@ -158,16 +167,25 @@ impl QuestionsPane {
         if let Some(at) = lines::place_of_the_selected(&lines::lines(view, now, zone), view) {
             self.rows.scroll_to_item(at);
         }
-        self.leaves.set_offset(self.question.offset());
-        self.question.set_offset(point(px(0.), px(0.)));
+        let (here, leaves) = (&self.question, &self.leaves);
+        leaves.question.set_offset(here.question.offset());
+        leaves.code.as_far_as(&here.code);
+        here.question.set_offset(point(px(0.), px(0.)));
+        here.code.to_the_left();
     }
 
     /// Scrolls the question in the Briefing.
     pub fn scroll(&self, by: Distance) {
-        let offset = self.question.offset();
-        let most = self.question.max_offset().y;
+        let question = &self.question.question;
+        let offset = question.offset();
+        let most = question.max_offset().y;
         let y = (offset.y - px(by.as_pixels())).clamp(-most, px(0.));
-        self.question.set_offset(point(offset.x, y));
+        question.set_offset(point(offset.x, y));
+    }
+
+    /// Scrolls the code of the question that I am at.
+    pub fn scroll_the_code(&self, toward: Sideways) {
+        self.question.code.scroll(toward);
     }
 
     /// The question that I am at alone, in the whole window.
@@ -234,6 +252,7 @@ impl QuestionsPane {
         let question = question::question(
             row,
             self.answering(view).as_ref(),
+            (&view.code_is, &self.question.code),
             around,
             width,
             theme,
@@ -245,7 +264,7 @@ impl QuestionsPane {
                 .id(row::name_of(&row.question.id))
                 .size_full()
                 .overflow_y_scroll()
-                .track_scroll(&self.question)
+                .track_scroll(&self.question.question)
                 .child(question.pt(px(60.)).pb(px(40.))),
         )
     }

@@ -6,14 +6,17 @@
 use komrade_hq_shell::{Clock, Connection, Timestamp, Zone, words};
 use komrade_journal_api::words::{name, short};
 use komrade_journal_api::{
-    Actor, AgentStatus, Entry, Head, Keeping, Kind, MessageKind, PullRequestBecame, Subject,
-    Verdict, WaitsFor,
+    Actor, AgentStatus, Entry, Head, Keeping, Kind, MessageKind, PullRequestBecame, RepliesTo,
+    Subject, Verdict, WaitsFor,
 };
 use komrade_kernel::{Address, WorkspaceAddress};
 
+use crate::conversation::Begins;
 use crate::filter::{Choice, Column, Filter, Shown, Topic, Within};
+use crate::forge;
 use crate::lines::Line;
 use crate::state::{Kept, Older, OpenView};
+use crate::ways::Way;
 
 /// What a picture says of an entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -461,14 +464,23 @@ pub fn fields(open: &OpenView, clock: Clock) -> Vec<Field> {
             fields.push(words("Before", format!("It {}", became(*from).1)));
             fields.push(words("Since", to_the_second(*became_at)));
         }
-        Kind::MessageSent { to, .. } | Kind::MessageHandedOver { to } => {
+        Kind::MessageSent { to, replies_to, .. } => {
             fields.push(named("To", to.to_string()));
+            match replies_to {
+                RepliesTo::Message { id } => fields.push(named("Replies to", id.to_string())),
+                RepliesTo::Nothing => {}
+                RepliesTo::Unknown => fields.push(words("Replies to", "Not known".to_owned())),
+            }
         }
+        Kind::MessageHandedOver { to } => fields.push(named("To", to.to_string())),
         Kind::DaemonStarted {
             last_entry_at: Some(at),
         } => fields.push(words("Nothing from", to_the_second(*at))),
-        Kind::ForgeAsked { .. }
-        | Kind::ChangeAppeared
+        Kind::ForgeAsked { .. } => {
+            let of_the_question = forge::fields(entry, clock).into_iter();
+            fields.extend(of_the_question.map(|(label, says)| words(label, says)));
+        }
+        Kind::ChangeAppeared
         | Kind::ChangeLeft
         | Kind::WorkspacePlaced
         | Kind::WorkspaceAdopted
@@ -567,6 +579,23 @@ pub fn sign_of(topic: Topic) -> Sign {
     }
 }
 
+/// What the button of a way says.
+pub fn leads(way: Way) -> &'static str {
+    match way {
+        Way::Session => "Its session",
+        Way::Changes => "Its changes",
+        Way::Workspace => "Its workspace",
+    }
+}
+
+/// What stands over the first line of a conversation.
+pub fn begins(begins: Begins) -> Option<&'static str> {
+    match begins {
+        Begins::Here => None,
+        Begins::Before => Some("It began before what is listed here"),
+    }
+}
+
 /// What the line says that lists what came while I read.
 pub fn came(count: usize) -> String {
     format!("{count} new")
@@ -588,10 +617,14 @@ pub fn no_entry(
 ) -> (&'static str, &'static str) {
     match connection {
         Connection::Live => {
-            let line = match (filter.is_narrowed(), older) {
-                (true, _) => "No entry has all of this.",
-                (false, Older::None) => "Nothing happened yet, Komrade.",
-                (false, Older::NotListed) => "No fact is among the last entries.",
+            let line = match (filter.is_narrowed(), filter.forge(), older) {
+                (true, _, _) => "No entry has all of this.",
+                (false, Some(_), Older::None) => "This forge was asked nothing yet.",
+                (false, Some(_), Older::NotListed) => {
+                    "No question to this forge is among the last entries."
+                }
+                (false, None, Older::None) => "Nothing happened yet, Komrade.",
+                (false, None, Older::NotListed) => "No fact is among the last entries.",
             };
             let under = match older {
                 Older::None => "",
@@ -708,17 +741,17 @@ mod tests {
             "komrade | Asked github.com",
             "You | Placed the workspace | platform/0.19/fail-fetch",
             "You | Started claude | platform/0.19/fail-fetch",
-            "– | Branch appeared | feat/fail-fetch | acme/platform",
-            "– | Pull request came | #412 | acme/platform",
+            "– | Branch appeared | feature/fetch/fail | acme/gizmos",
+            "– | Pull request came | #412 | acme/gizmos",
             "claude | Is blocked: a permission | platform/0.19/fail-fetch",
             "claude | Sent a note to claude | platform/0.19/fail-fetch",
             "komrade | Handed a message to claude | platform/backup-resume",
             "claude | Sent a note to claude | platform/backup-resume",
             "komrade | Handed a message to claude | platform/0.19/fail-fetch",
-            "– | Branch moved on the forge | feat/fail-fetch | acme/platform",
+            "– | Branch moved on the forge | feature/fetch/fail | acme/gizmos",
             "komrade | Asked github.com",
-            "– | Checks failed: 2 of 14 | #412 | acme/platform",
-            "You | Requested changes | feat/fail-fetch | acme/platform",
+            "– | Checks failed: 2 of 14 | #412 | acme/gizmos",
+            "You | Requested changes | feature/fetch/fail | acme/gizmos",
             "You | Sent a note to claude | platform/0.19/fail-fetch",
             "claude | Waits for you | platform/backup-resume",
             "claude | Is done | platform/0.19/fail-fetch",
@@ -762,6 +795,8 @@ mod tests {
             let open = OpenView {
                 entry: entry.unwrap().clone(),
                 kept,
+                conversation: None,
+                ways: Vec::new(),
             };
             let title = title(&open.entry, clock());
             let fields = fields(&open, clock()).into_iter();
@@ -786,8 +821,8 @@ mod tests {
             "Checks failed: 2 of 14",
             "When: Today, 13:21:30",
             "Who: The entry does not say",
-            "Repository: github.com/acme/platform",
-            "Branch: feat/fail-fetch",
+            "Repository: example.com/acme/gizmos",
+            "Branch: feature/fetch/fail",
             "Pull request: #412",
             "Checks: 12 passed, 2 failed",
             "Entry: 4777, which may not be kept yet",

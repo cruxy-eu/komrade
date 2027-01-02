@@ -59,7 +59,7 @@ pub use letter::{Couriers, Letter, LetterId, Mailed, WhichAnswer};
 #[cfg(feature = "memory")]
 pub use memory::MemoryQuestionStore;
 pub use questions::{
-    AnswerError, Answered, Ask, AskError, DialogEnded, DialogOpened, EndedWith, How, Input, Now,
-    OpenQuestion, Output, Over, Question, Questions, QuestionsConfig, QuestionsEvent, Replied,
-    Sent, StandStill, Terminals, Waited, Watched,
+    AnswerError, Answered, Ask, AskError, DeleteError, DialogEnded, DialogOpened, EndedWith, How,
+    InTheLog, Input, Now, OpenQuestion, Output, Over, Question, Questions, QuestionsConfig,
+    QuestionsEvent, Replied, Sent, StandStill, Terminals, Waited, Watched,
 };

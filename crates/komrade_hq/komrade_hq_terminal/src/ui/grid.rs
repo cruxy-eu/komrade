@@ -20,10 +20,6 @@ use crate::colour::Rgb;
 use crate::state::TerminalInput;
 use crate::view::{Cursor, CursorShape, Place, Row, Screen, ShownTerminal, Width};
 
-/// The room around the cells in the mockup. It zooms with them.
-pub(super) const ROOM_AT_THE_SIDES: f32 = 24.;
-const ROOM_ABOVE_AND_BELOW: f32 = 20.;
-
 /// The cursor of the mockup: how high it is, and how far it is below the line that the text stands on.
 const CURSOR: f32 = 15.;
 const CURSOR_BELOW: f32 = 2.;
@@ -39,7 +35,7 @@ struct Look {
 /// Where the cells are in this frame.
 struct Laid {
     metrics: Metrics,
-    /// The top left of the first cell.
+    /// The top left of the first cell, which is that of the pane. What is left over is at the right and at the bottom.
     origin: Point<Pixels>,
     hitbox: Hitbox,
 }
@@ -69,14 +65,7 @@ impl TerminalPane {
         canvas(
             move |bounds, window, cx| {
                 let metrics = Metrics::of(&family, symbols.as_ref(), zoom, window)?;
-                let room = point(
-                    px(ROOM_AT_THE_SIDES * metrics.factor),
-                    px(ROOM_ABOVE_AND_BELOW * metrics.factor),
-                );
-                let size = metrics.cells_in(
-                    bounds.size.width - room.x * 2.,
-                    bounds.size.height - room.y * 2.,
-                );
+                let size = metrics.cells_in(bounds.size.width, bounds.size.height);
                 if let Some(size) = size
                     && told != Some(size)
                 {
@@ -87,7 +76,7 @@ impl TerminalPane {
                     });
                 }
                 Some(Laid {
-                    origin: bounds.origin + room,
+                    origin: bounds.origin,
                     hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
                     metrics,
                 })
@@ -275,7 +264,7 @@ impl Frame<'_> {
             .text_system()
             .shape_line(text, metrics.text, &[run], None);
         let cell = metrics.cells(self.origin, self.screen.cursor_at, 1);
-        let last = pane.right() - px(ROOM_AT_THE_SIDES * metrics.factor) - line.width();
+        let last = pane.right() - line.width();
         let origin = point(cell.left().min(last).max(self.origin.x), cell.top());
         let behind = Bounds::new(origin, size(line.width(), metrics.row));
         window.paint_quad(fill(behind, drawn(self.screen.background)));
