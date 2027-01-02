@@ -87,20 +87,14 @@ pub struct DialogQuestion {
     pub title: Option<DialogText>,
     pub choices: Vec<DialogChoice>,
     pub picks: DialogPicks,
-    pub shows: DialogShows,
-}
-
-/// Whether what is known of a question is all that its dialog shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DialogShows {
-    AllOfIt,
-    More,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DialogChoice {
     pub label: DialogText,
     pub leads_to: Option<DialogText>,
+    /// What the dialog shows next to it in letters of one width, as a sketch of code: Markdown, with its lines.
+    pub preview: Option<DialogText>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,13 +261,13 @@ mod tests {
         let choices = labels.iter().map(|label| DialogChoice {
             label: DialogText::new(*label),
             leads_to: None,
+            preview: None,
         });
         DialogQuestion {
             text: DialogText::new(text),
             title: None,
             choices: choices.collect(),
             picks,
-            shows: DialogShows::AllOfIt,
         }
     }
 

@@ -5,19 +5,17 @@ use std::path::PathBuf;
 
 use komrade_kernel::{FolderName, ProjectName, Repository, WorkspaceAddress};
 
-use crate::discovered::{Discovered, FoundWorktree, OutsideWorktree};
+use crate::discovered::{Discovered, FoundWorktree};
 use crate::workspace::Workspace;
 use crate::workspaces::ProjectUnavailable;
 
-/// Every project with what is in it, and the worktrees that are in none.
+/// Every project with what is in it.
 ///
 /// It is always whole, so the last one says everything that any before it said.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tree {
     /// By name.
     pub projects: Vec<ProjectTree>,
-    /// The worktrees below the directory of no project, by path.
-    pub outside: Vec<OutsideWorktree>,
     /// Every clone and worktree that has a repository, by the project whose directory it is in, also those that
     /// [`projects`](Self::projects) does not list, as a bare clone. A project whose directory was not searched yet, or
     /// could not be, is not in it: nobody knows what is there.

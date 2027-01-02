@@ -8,9 +8,8 @@ use serde_json::{Map, Value};
 
 use crate::{
     AgentEvent, AgentState, BlockedOn, ConversationId, Dialog, DialogAnswer, DialogChoice,
-    DialogDoes, DialogEnd, DialogHook, DialogPicks, DialogQuestion, DialogShows, DialogText,
-    HookUse, MailMoment, MailMomentOfTurn, MailOfHook, ModelSize, Patience, PluginFile, Speaker,
-    WantsToRun,
+    DialogDoes, DialogEnd, DialogHook, DialogPicks, DialogQuestion, DialogText, HookUse,
+    MailMoment, MailMomentOfTurn, MailOfHook, ModelSize, Patience, PluginFile, Speaker, WantsToRun,
 };
 
 /// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for, and
@@ -383,7 +382,6 @@ struct AskedInDialog {
 struct OptionOfDialog {
     label: String,
     description: Option<String>,
-    /// What the dialog shows next to it.
     preview: Option<String>,
 }
 
@@ -428,10 +426,6 @@ fn dialog_of(input: Map<String, Value>) -> Option<Dialog> {
     let asked = input.get("questions")?.clone();
     let asked: Vec<AskedInDialog> = serde_json::from_value(asked).ok()?;
     let questions = asked.into_iter().map(|asked| DialogQuestion {
-        shows: match asked.options.iter().any(|it| it.preview.is_some()) {
-            true => DialogShows::More,
-            false => DialogShows::AllOfIt,
-        },
         text: DialogText::new(asked.question),
         title: asked.header.map(DialogText::new),
         choices: asked
@@ -440,6 +434,7 @@ fn dialog_of(input: Map<String, Value>) -> Option<Dialog> {
             .map(|option| DialogChoice {
                 label: DialogText::new(option.label),
                 leads_to: option.description.map(DialogText::new),
+                preview: option.preview.map(DialogText::new),
             })
             .collect(),
         picks: match asked.multi_select {
@@ -1050,13 +1045,14 @@ mod tests {
         assert_eq!(colour.picks, DialogPicks::One);
         assert_eq!(colour.choices[1].label.as_str(), "Blue");
         assert_eq!(fruit.picks, DialogPicks::Several);
-        assert_eq!(fruit.shows, DialogShows::AllOfIt);
-        let more = r#""label": "Apple", "preview": "a picture""#;
+        assert_eq!(fruit.choices[0].preview, None);
+        let more = r#""label": "Apple", "preview": "let a;\n  b""#;
         let more = asked_at_hook("PermissionRequest", "").replace(r#""label": "Apple""#, more);
         let DialogDoes::Waits { dialog: more } = read_dialog(&more).unwrap().does else {
             panic!("it waits")
         };
-        assert_eq!(more.questions()[1].shows, DialogShows::More);
+        let preview = more.questions()[1].choices[0].preview.as_ref();
+        assert_eq!(preview.unwrap().as_str(), "let a;\n  b");
         // Nobody could say which one ended.
         assert_eq!(read_dialog(&asked_at_hook("PreToolUse", "")), None);
         assert!(!format!("{dialog:?}").contains("colour"), "{dialog:?}");

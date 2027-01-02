@@ -89,7 +89,7 @@ The inbox groups by it.
 | Codes | A short name for a repository, for each that I give one: see [a code for a repository](#a-code-for-a-repository). | None |
 
 - **A project is declared once, for the fleet**, as its factory is.
-  It takes the place of the per-machine `[projects.<name>]`, with its `paths` and `aliases`.
+  It took the place of `[projects.<name>]` in the config of a machine, [which is not read any more](#what-is-in-no-project).
   Its name, its aliases and its repositories are the same on every machine, and only its directory is a machine's own.
 - **A project belongs to one factory.**
   *Assumed*: I can give it to another factory with the same [hub](fleet.md#hub), and no address changes.
@@ -128,12 +128,10 @@ With `--no-code` and the repository it has none again.
 - **A code makes no repository the project's**, and it stays when `--repo` replaces the repositories or a clone goes.
   Only `--no-code`, and removing the project, take it away.
   `--no-code` is refused for a repository that has no code, or that has it from another project, which it then names.
-- **The entries of `[projects.*]` in my config have codes of their own until [`[projects]` leaves](../plan.md#projects-leaves)**, so a code of a project and one of such an entry may name different repositories until then.
 - **The daemon writes the codes to `repo-codes` in the state directory, for scripts**: one `code<TAB>url` for each line, the longest code first.
-  It writes the file as it starts and each time a code changes, with the codes of `[projects]` for as long as the config has them.
-  Where a project and an entry of `[projects]` both have a code, the file has the project's repository for it.
+  It writes the file as it starts and each time a code changes.
   A line that starts with `#` is no code; one of them names the codes that are the projects'.
-  When the fleet directory cannot be read, the file keeps those, next to the codes that `[projects]` has now.
+  When the fleet directory cannot be read, the file keeps those.
 
 ### Its directory
 
@@ -402,14 +400,14 @@ A machine searches the directories of its projects for worktrees, and tells the 
 | The daemon starts, a project is declared, or its directory is another one. | Nothing is known of it yet. |
 | Every five minutes. | I make and remove worktrees by hand. |
 | Git has a worktree that is not known, or one that is known is gone, while someone follows the inbox. | The machine [hears it from git's own files](changes.md#what-wakes-the-rows) then. |
-| Somebody begins to follow the tree, as the picker does. | What was known may be five minutes old, and of [what is in no project](#the-worktrees-in-no-project) hours. |
+| Somebody begins to follow the tree, as the picker does. | What was known may be five minutes old. |
 | I refresh the inbox. | What was heard may not be all. |
 | I adopt a worktree that is not known. | I made it since the last search, so the request waits for one that began after I asked. |
 
 - **It searches also while nobody looks**, because it costs little: some twenty checkouts take about ten milliseconds, and a hundred and fifty about a second.
   It reads directories and git's own files, starts no process, and asks no forge.
 - **A search that finds the same says nothing**: nothing is stated, published or written.
-- **Without a project only [what is in none](#the-worktrees-in-no-project) is searched for**, and nothing in a project without a directory on this machine.
+- **Without a project nothing is searched**, and nothing in a project without a directory on this machine.
 - **The tree says how far it is**: that it was not all searched yet since the daemon started, or that it is searched again because somebody began to look.
   So a client shows what is known at once, and takes nothing for gone before the first search ended.
   A first search that failed is over, and did not find everything: the inbox takes nothing for gone until one did not fail.
@@ -428,23 +426,18 @@ A machine searches the directories of its projects for worktrees, and tells the 
   So is one that ran when I refreshed the inbox, or when git had a worktree that is not known: it may have passed that one.
 - **Five minutes is no setting.**
 
-### The worktrees in no project
+### What is in no project
 
-Until `[projects]` of the user's config leaves, a machine also looks for worktrees that are in no project.
-So nothing disappears from a client before I declared a project for it.
+**A worktree that is in the directory of no project is unknown to komrade**: it is not looked for, and no client lists it.
+To see it, I declare a project around it, and may then [adopt](#made-by-komrade-or-adopted) it.
 
-- **It looks in the directories of `[projects]`, one level deep, and in the repositories that sessions live in.**
-  Every worktree of a repository that it finds is one, wherever it is.
-- **Each says which entry of `[projects]` it is of**: what its directory is called, also under each alias of the entry.
-- **Each is measured, cleaned and [removed](#removing-a-worktree) like one in a project**, with the same checks.
-  It cannot be adopted.
-- **One that I declare a project around stays in this list until that project is searched.**
-  So its row never goes in between, and keeps its ID.
-- **It looks once as the daemon starts, and after that only while somebody looks or asks.**
-  While a client follows the tree or the inbox it looks with each search and when a session starts or ends, and every ten seconds while one follows the tree.
-  When the sessions cannot be listed, what was known stays.
-
-All of this leaves with `[projects]`, in the step after I declared my projects.
+- **Nothing is adopted by itself**, and no project is made up for a worktree.
+- **`[projects]` in the config of a machine is not read any more.**
+  It listed directories of worktrees before there were projects in the fleet.
+  A config that still has it is no error, whatever is in it.
+  The daemon says in its log as it starts, once, that it does not read it, and that `komrade project add <name> --dir <path>` declares a project.
+- **A session outside every project runs on**, and is listed as one in no workspace.
+- **A checkout of somebody else in the place of a workspace has no row of its own**: it is named when [that workspace is to go](#the-life-of-a-workspace).
 
 ### Adding a repository
 
@@ -831,8 +824,7 @@ A worktree of a workspace goes with its workspace, and only so.
 - **Nothing with a workspace in it is removed**, nor is a clone of which a workspace has a worktree, or one that holds the directory of a project.
   What counts is where each really is, with every symbolic link followed.
   While the workspaces of a project with a directory on the machine are not known, nothing is removed.
-- **It works for [a worktree in no project](#the-worktrees-in-no-project) too**, as long as those are looked for.
-  One that komrade does not know is looked for once more, and then refused.
+- **One that komrade does not know is looked for once more**, and then refused.
 
 ### Build directories
 
@@ -880,8 +872,7 @@ Its identity is its machine and its path.
   Git and the file system are where it lives, and its machine reads it again when asked.
 - **A worktree belongs to one workspace.**
   A [discovered](#made-by-komrade-or-adopted) one belongs to none until I adopt it.
-- **A worktree outside the directory of every project is listed apart, under the projects.**
-  Those are the ones [it looks for](#the-worktrees-in-no-project).
+- **A worktree outside the directory of every project is [not listed](#what-is-in-no-project).**
   It cannot be adopted, and a session in it is a [free session](sessions.md#the-free-session).
 
 ## A stack in a workspace

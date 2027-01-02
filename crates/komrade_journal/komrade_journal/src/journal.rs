@@ -1,15 +1,16 @@
 //! The journal itself: it numbers what happened, holds the last entries, and says what to keep and when.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::num::NonZeroUsize;
 
 use chrono::TimeDelta;
-use komrade_kernel::{EntryId, JournalId};
+use komrade_kernel::{EntryId, ForgeHost, JournalId};
 
+use crate::budget::Answers;
 use crate::{
-    Actor, Cut, Entry, EntryNumber, Happened, JournalStoreError, Keep, KeptEntry, KeptJournal,
-    Kind, READ_AT_ONCE, ReadAfterError, Reading, Timestamp,
+    Actor, Budget, Cut, Entry, EntryNumber, Happened, JournalStoreError, Keep, KeptEntry,
+    KeptJournal, Kind, READ_AT_ONCE, ReadAfterError, Reading, Refusal, Timestamp,
 };
 
 /// What a journal is configured with.
@@ -93,6 +94,13 @@ pub enum Input {
 pub enum Output {
     /// The entry is in the tail, and whoever follows hears of it.
     Publish(Box<Entry>),
+    /// This is left at a forge from now on, as the entry that was published before it says, and whoever follows hears of
+    /// it.
+    Budget(Budget),
+    /// The forge answers nothing until then, as the entry that was published before it says, and whoever follows hears of it.
+    Refuses(Refusal),
+    /// The forge answers again after it refused, and whoever follows hears of it.
+    AnswersAgain(ForgeHost),
     /// The journal is or is not kept from now on, and whoever follows hears of it.
     Keeping(Keeping),
     /// Append these, all or none, to the journal with this [ID](Journal::id).
@@ -168,6 +176,10 @@ pub struct Journal {
     kept: Option<EntryNumber>,
     /// Every entry up to this one is shown.
     shown: Option<EntryNumber>,
+    /// What each forge said last of those entries that are or were shown in this run, or are in the tail of the run before.
+    budgets: BTreeMap<ForgeHost, Budget>,
+    /// Those of the same entries that no answer came after. One whose moment is over stays until then.
+    refusals: BTreeMap<ForgeHost, Refusal>,
     store: Store,
     keeping: Keeping,
     pause: TimeDelta,
@@ -188,6 +200,8 @@ impl Journal {
             held: VecDeque::new(),
             kept: None,
             shown: None,
+            budgets: BTreeMap::new(),
+            refusals: BTreeMap::new(),
             store: Store::Free,
             keeping: Keeping::Kept,
             pause: FIRST_PAUSE,
@@ -204,11 +218,19 @@ impl Journal {
             KeptEntry::Entry(entry) => Some(*entry),
             KeptEntry::Unreadable { .. } => None,
         });
+        let held: VecDeque<Entry> = readable.collect();
+        let said = held.iter().filter_map(Budget::said_by);
+        let mut refusals = BTreeMap::new();
+        for answers in held.iter().filter_map(Answers::said_by) {
+            take_in(&mut refusals, answers);
+        }
         Self {
+            refusals,
             started: span.newest.next(),
             next: span.newest.next(),
             before,
-            held: readable.collect(),
+            budgets: said.map(|it| (it.host.clone(), it)).collect(),
+            held,
             kept: Some(span.newest),
             shown: Some(span.newest),
             ..Self::new(config, id)
@@ -390,8 +412,16 @@ impl Journal {
     fn show_through(&mut self, through: EntryNumber) -> Vec<Output> {
         let shown = self.shown;
         let shows = |it: &&Entry| Some(it.number) > shown && it.number <= through;
-        let entries = self.held.iter().filter(shows).cloned();
-        let outputs = entries.map(|it| Output::Publish(Box::new(it))).collect();
+        let mut outputs = Vec::new();
+        for entry in self.held.iter().filter(shows) {
+            outputs.push(Output::Publish(Box::new(entry.clone())));
+            let answers = Answers::said_by(entry);
+            outputs.extend(answers.and_then(|it| take_in(&mut self.refusals, it)));
+            if let Some(budget) = Budget::said_by(entry) {
+                self.budgets.insert(budget.host.clone(), budget.clone());
+                outputs.push(Output::Budget(budget));
+            }
+        }
         self.shown = shown.max(Some(through));
         outputs
     }
@@ -439,6 +469,18 @@ impl Journal {
             .partition_point(|it| Some(it.number) <= self.shown);
         let left_out = shown.saturating_sub(self.config.tail.get());
         self.held.range(left_out..shown)
+    }
+
+    /// What each forge said was left, by the name of its host. It stays when its entry leaves the tail. The next run knows
+    /// only what its tail says.
+    pub fn budgets(&self) -> impl Iterator<Item = &Budget> {
+        self.budgets.values()
+    }
+
+    /// Until when each forge said last that it refuses, by the name of its host, where it has not answered since. Its moment
+    /// may be over. The next run knows only what its tail says.
+    pub fn refusals(&self) -> impl Iterator<Item = &Refusal> {
+        self.refusals.values()
     }
 
     /// What there is after the entry `after`, of those that are shown.
@@ -493,6 +535,17 @@ impl Journal {
     }
 }
 
+/// Takes in whether a forge answers. `None` when that is no news.
+fn take_in(refusals: &mut BTreeMap<ForgeHost, Refusal>, answers: Answers) -> Option<Output> {
+    match answers {
+        Answers::NotUntil(refusal) => {
+            let before = refusals.insert(refusal.host.clone(), refusal.clone());
+            (before.as_ref() != Some(&refusal)).then_some(Output::Refuses(refusal))
+        }
+        Answers::Now(host) => refusals.remove(&host).map(|_| Output::AnswersAgain(host)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU64;
@@ -500,7 +553,7 @@ mod tests {
     use chrono::{TimeZone, Utc};
 
     use super::*;
-    use crate::{Page, Span};
+    use crate::{AskOutcome, AskedBecause, ForgeQuestion, Page, Points, Span, Subject};
 
     fn noon() -> Timestamp {
         Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap()
@@ -547,6 +600,10 @@ mod tests {
     #[derive(Debug, PartialEq, Eq)]
     enum Did {
         Publish(u64),
+        /// So much is left.
+        Budget(u32),
+        Refuses,
+        AnswersAgain,
         Save(Vec<u64>),
         Cut,
         WakeIn(i64),
@@ -561,6 +618,9 @@ mod tests {
         let outputs = journal.handle(input, noon()).into_iter();
         let did = outputs.map(|output| match output {
             Output::Publish(entry) => Publish(entry.number.get().get()),
+            Output::Budget(budget) => Did::Budget(budget.remaining),
+            Output::Refuses(_) => Did::Refuses,
+            Output::AnswersAgain(_) => Did::AnswersAgain,
             Output::Keeping(Keeping::Kept) => KeptAgain,
             Output::Keeping(Keeping::NotKept { .. }) => NotKept,
             Output::Save(entries) => Save(numbers(&entries)),
@@ -901,6 +961,190 @@ mod tests {
             };
             assert_eq!(started, [Output::Save(vec![first])]);
         }
+    }
+
+    fn points(remaining: u32) -> Option<Points> {
+        Some(Points {
+            cost: 1,
+            remaining,
+            limit: 5000,
+            resets_at: noon() + TimeDelta::minutes(40),
+        })
+    }
+
+    fn asked(host: &str, outcome: AskOutcome) -> Happened {
+        Happened {
+            actor: Some(Actor::Daemon),
+            subject: Some(Subject::Forge {
+                host: ForgeHost::new(host).unwrap(),
+            }),
+            kind: Kind::ForgeAsked {
+                question: ForgeQuestion::PullRequests,
+                because: AskedBecause::ToldToAsk,
+                took_ms: 412,
+                outcome,
+            },
+        }
+    }
+
+    fn ask(journal: &mut Journal, host: &str, outcome: AskOutcome) -> Vec<Did> {
+        told(journal, Input::Happened(Box::new(asked(host, outcome))))
+    }
+
+    /// What is left at each forge.
+    fn left(journal: &Journal) -> Vec<(&str, u32)> {
+        let budgets = journal.budgets();
+        budgets.map(|it| (it.host.as_str(), it.remaining)).collect()
+    }
+
+    #[test]
+    fn what_is_left_at_a_forge_is_told_right_after_the_entry_that_says_it() {
+        let mut journal = after_its_first_cut();
+        let points = points(4943);
+
+        ask(&mut journal, "github.com", AskOutcome::Answered { points });
+
+        assert_eq!(left(&journal), [], "the entry is not shown yet");
+        let shows = journal.handle(Input::Saved, noon() + TimeDelta::seconds(9));
+        let budget = Budget {
+            host: ForgeHost::new("github.com").unwrap(),
+            said_at: noon(),
+            remaining: 4943,
+            limit: 5000,
+            resets_at: noon() + TimeDelta::minutes(40),
+        };
+        let [Output::Publish(entry), Output::Budget(told)] = &shows[..] else {
+            panic!("{shows:?}");
+        };
+        assert_eq!((entry.number.get().get(), told), (2, &budget));
+        assert_eq!(journal.budgets().collect::<Vec<_>>(), [&budget]);
+    }
+
+    #[test]
+    fn each_forge_has_what_it_said_last_and_an_answer_that_does_not_say_it_changes_nothing() {
+        let mut journal = new();
+        told(&mut journal, Input::Started);
+        fails(&mut journal);
+        let (github, other) = ("github.com", "git.example.org");
+        let answered = |left| AskOutcome::Answered {
+            points: points(left),
+        };
+        let unreachable = |points| AskOutcome::Unreachable { points };
+
+        assert_eq!(
+            ask(&mut journal, github, answered(10)),
+            [Publish(2), Did::Budget(10)]
+        );
+        ask(&mut journal, other, answered(70));
+        ask(&mut journal, github, unreachable(points(9)));
+        assert_eq!(left(&journal), [(other, 70), (github, 9)]);
+
+        for (number, says_nothing) in (5..).zip([
+            AskOutcome::Answered { points: None },
+            unreachable(None),
+            AskOutcome::NotSignedIn,
+        ]) {
+            let did = ask(&mut journal, github, says_nothing);
+            assert_eq!(did, [Publish(number)]);
+        }
+        assert_eq!(left(&journal), [(other, 70), (github, 9)]);
+
+        // GitHub counts in more than one place.
+        ask(&mut journal, github, answered(4000));
+        assert_eq!(left(&journal), [(other, 70), (github, 4000)]);
+    }
+
+    /// Until when each forge refuses.
+    fn refuse(journal: &Journal) -> Vec<(&str, Timestamp)> {
+        let refusals = journal.refusals();
+        refusals.map(|it| (it.host.as_str(), it.until)).collect()
+    }
+
+    #[test]
+    fn a_forge_refuses_as_it_said_last_until_it_answers_whatever_was_left_before() {
+        let mut journal = new();
+        told(&mut journal, Input::Started);
+        fails(&mut journal);
+        let github = "github.com";
+        let answered = |points| AskOutcome::Answered { points };
+        let unreachable = |points| AskOutcome::Unreachable { points };
+        let refused = |minutes| AskOutcome::MustWait {
+            until: noon() + TimeDelta::minutes(minutes),
+        };
+        let until = |minutes| vec![(github, noon() + TimeDelta::minutes(minutes))];
+        ask(&mut journal, github, answered(points(2500)));
+
+        let refuses = ask(&mut journal, github, refused(40));
+        assert_eq!(refuses, [Publish(3), Did::Refuses]);
+        assert_eq!(left(&journal), [(github, 2500)]);
+        assert_eq!(refuse(&journal), until(40));
+        let again = ask(&mut journal, github, refused(40));
+        assert_eq!(again, [Publish(4)], "it is no news");
+        ask(&mut journal, github, refused(20));
+        assert_eq!(refuse(&journal), until(20), "the last one holds");
+
+        for says_nothing in [unreachable(None), AskOutcome::NotSignedIn] {
+            ask(&mut journal, github, says_nothing);
+        }
+        ask(&mut journal, "git.example.org", answered(None));
+        assert_eq!(refuse(&journal), until(20));
+
+        let answers = ask(&mut journal, github, answered(None));
+        assert_eq!(answers, [Publish(9), Did::AnswersAgain]);
+        assert_eq!(refuse(&journal), []);
+        ask(&mut journal, github, refused(40));
+        let answers = ask(&mut journal, github, unreachable(points(9)));
+        assert_eq!(answers, [Publish(11), Did::AnswersAgain, Did::Budget(9)]);
+    }
+
+    #[test]
+    fn what_is_left_at_a_forge_stays_when_its_entry_leaves_the_tail() {
+        let mut journal = new();
+        told(&mut journal, Input::Started);
+        fails(&mut journal);
+        let points = points(4943);
+        ask(&mut journal, "github.com", AskOutcome::Answered { points });
+
+        for _ in 0..20 {
+            happens(&mut journal);
+        }
+
+        assert!(!tail(&journal).contains(&2));
+        assert_eq!(left(&journal), [("github.com", 4943)]);
+    }
+
+    #[test]
+    fn the_next_run_knows_what_is_left_and_who_refuses_from_its_tail_alone() {
+        let entry = |number, happened| Entry {
+            number: EntryNumber::new(NonZeroU64::new(number).unwrap()),
+            at: noon(),
+            happened,
+        };
+        let answered = |left| AskOutcome::Answered {
+            points: points(left),
+        };
+        let until = noon() + TimeDelta::minutes(40);
+        let refused = || AskOutcome::MustWait { until };
+        let tail = [
+            entry(5, asked("git.example.org", refused())),
+            entry(6, asked("github.com", refused())),
+            entry(7, asked("github.com", answered(4943))),
+            entry(8, asked("github.com", answered(4942))),
+            entry(9, missed(1)),
+        ];
+        let of_the_tail = |tail: &[Entry]| {
+            let tail = tail
+                .iter()
+                .cloned()
+                .map(|it| KeptEntry::Entry(Box::new(it)));
+            Journal::after(holding(10), kept(tail.collect(), 9))
+        };
+
+        assert_eq!(left(&of_the_tail(&tail)), [("github.com", 4942)]);
+        let refuses = [("git.example.org", until)];
+        assert_eq!(refuse(&of_the_tail(&tail)), refuses);
+        assert_eq!(left(&of_the_tail(&tail[4..])), []);
+        assert_eq!(refuse(&of_the_tail(&tail[4..])), []);
     }
 
     #[test]

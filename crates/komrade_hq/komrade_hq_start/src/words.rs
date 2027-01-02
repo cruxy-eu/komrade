@@ -68,8 +68,9 @@ pub(crate) const PROJECT_IS: &str = "A project is a directory on this machine fo
      that belong together. komrade makes a workspace in it: a worktree of each repository, on a \
      branch of its own. Each project belongs to a factory, which can have several. No project is \
      declared yet, so there is nowhere to make a workspace.";
-pub(crate) const PROJECT_KEEPS: &str = "Your own worktrees and the projects in your config \
-     stay as they are. In your terminal, with names, a directory and a repository of your own:";
+pub(crate) const PROJECT_KEEPS: &str = "Your own worktrees stay as they are: the ones in the \
+     directory of a project are listed as not adopted, and you choose which to adopt. In your \
+     terminal, with names, a directory and a repository of your own:";
 
 /// The command that makes a project in the first of `factories`, or a factory with a project in it when there is none.
 pub(crate) fn make_a_project(factories: &[FactoryName]) -> String {

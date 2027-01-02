@@ -790,6 +790,10 @@ pub fn route(event: Event) -> Vec<Routed> {
             let text = text.as_str().to_owned();
             vec![Routed::Task(Effect::Copy { text })]
         }
+        Event::Journal(JournalEvent::FieldEntered) => goes_to_a_field(Focus::TextInPlace),
+        Event::Journal(JournalEvent::FieldLeft) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
         Event::Journal(JournalEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }

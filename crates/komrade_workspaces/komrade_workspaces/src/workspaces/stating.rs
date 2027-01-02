@@ -56,11 +56,8 @@ impl Workspaces {
                 listed.contents.within(&folders).discovered.push(found);
             }
         }
-        let mut outside: Vec<_> = self.outside().collect();
-        outside.sort_by(|one, other| one.worktree.path.cmp(&other.worktree.path));
         Tree {
             projects,
-            outside,
             clones: self.known_clones(),
             search: self.tree_search(),
             known: self.tree_known(),
@@ -85,9 +82,9 @@ impl Workspaces {
         let is_first = |project: &Project| {
             matches!(project.kept, Kept::Loading) || project.searched == Searched::NotYet
         };
-        if !self.outside.is_known() || self.projects.values().any(is_first) {
+        if self.projects.values().any(is_first) {
             TreeSearch::First
-        } else if self.outside.is_renewed() || !self.renewed.is_empty() {
+        } else if !self.renewed.is_empty() {
             TreeSearch::Again
         } else {
             TreeSearch::Done
@@ -106,12 +103,10 @@ impl Workspaces {
         };
         match self.tree_search() {
             TreeSearch::First => TreeKnown::NotAll,
-            TreeSearch::Again | TreeSearch::Done => {
-                match is_missing(self.outside.found_all()) || places.any(is_missing) {
-                    true => TreeKnown::WhatCouldBeRead,
-                    false => TreeKnown::All,
-                }
-            }
+            TreeSearch::Again | TreeSearch::Done => match places.any(is_missing) {
+                true => TreeKnown::WhatCouldBeRead,
+                false => TreeKnown::All,
+            },
         }
     }
 

@@ -111,6 +111,7 @@ impl MailPane {
         event: &InputEvent,
         view: &MailView,
         focus: Focus,
+        window: &Window,
         cx: &App,
     ) -> Option<MailCommand> {
         let held = view.list.as_ref()?.search.as_deref();
@@ -124,7 +125,8 @@ impl MailPane {
                 Some(MailCommand::OpenSearch)
             }
             (InputEvent::Blur, Focus::TextInPlace) if view.writes().is_none() => {
-                Some(MailCommand::KeepSearch)
+                // As for a reply.
+                window.is_window_active().then_some(MailCommand::KeepSearch)
             }
             (InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. }, _) => None,
         }

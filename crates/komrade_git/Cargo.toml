@@ -14,7 +14,6 @@ test-support = []
 exn.workspace = true
 gix.workspace = true
 notify.workspace = true
-serde.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

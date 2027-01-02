@@ -9,7 +9,7 @@ use common::{
 use komrade_walkie_talkie::{
     Actor, Arrived, Body, Ended, FindAddressError, Kind, KnownWorkspaces, MailConfig, MailStore,
     MessageReference, Reaches, ReadError, Reference, RepliedTo, ReplyToMessage, SendError,
-    SendMessage, Sought, Stands,
+    SendMessage, Sought, Stands, WalkieTalkieEvent,
 };
 
 fn workspaces(mail: &mut Mail) -> &mut Vec<komrade_walkie_talkie::KnownWorkspace> {
@@ -48,6 +48,39 @@ async fn a_reply_goes_to_whoever_wrote_that_and_names_it() {
     assert_eq!(kept.replied_to(), Some(&replied_to));
     let checked = mail.check(agent(API), checking("a")).await.unwrap();
     assert_eq!(numbers(&checked), [2, 4]);
+}
+
+#[tokio::test]
+async fn the_event_of_a_reply_names_what_it_replies_to_and_another_message_there_replies_to_none() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", MAIN, "Which base?"))
+        .await
+        .unwrap();
+    mail.reply(agent(MAIN), replying("1", 1, "On main."))
+        .await
+        .unwrap();
+    let into_the_safehouse = SendMessage {
+        within: Some(safehouse_id(1)),
+        ..note("2", API, "And then on release.")
+    };
+    mail.send(agent(MAIN), into_the_safehouse).await.unwrap();
+
+    let sent = mail.events.iter().filter_map(|event| match event {
+        WalkieTalkieEvent::MessageSent(moved) => Some(moved),
+        WalkieTalkieEvent::MessageArrived(_)
+        | WalkieTalkieEvent::MessageHandedOver { .. }
+        | WalkieTalkieEvent::AgentWentOn { .. } => None,
+    });
+    let sent: Vec<_> = sent
+        .map(|it| (it.safehouse.clone(), it.replies_to.clone()))
+        .collect();
+    let there = safehouse_id(1);
+    let expected = [
+        (there.clone(), None),
+        (there.clone(), Some(message_id(1))),
+        (there, None),
+    ];
+    assert_eq!(sent, expected);
 }
 
 #[tokio::test]

@@ -38,7 +38,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.4.0"
 edition = "2024"
 authors = ["Tom Verelst"]
 license = "MIT OR Apache-2.0"
@@ -71,7 +71,8 @@ globset = "0.4"
 humantime-serde = "1"
 axum = "0.8"
 tower-http = { version = "0.7", features = ["trace"] }
-turso = "0.6.1"
+# Without its default feature `fts`: nothing here searches full text, and `tantivy` and the C of zstd come with it.
+turso = { version = "0.6.1", default-features = false, features = ["mimalloc"] }
 komrade-agent = { path = "crates/komrade-agent" }
 komrade_agent_status = { path = "crates/komrade_sessions/komrade_agent_status" }
 komrade_agents = { path = "crates/komrade_agents" }
@@ -193,9 +194,14 @@ proc-macro2 = { version = "1", default-features = false }
 quote = { version = "1", default-features = false }
 syn = { version = "3", default-features = false, features = ["parsing"] }
 
+# The crates of komrade are not optimized: that was most of each build after a change, and of the builds of the tests.
+# What they depend on is, and is built once.
 [profile.dev]
-opt-level = 1
+opt-level = 0
 debug = false
+
+[profile.dev.package."*"]
+opt-level = 1
 
 [profile.release]
 opt-level = 3

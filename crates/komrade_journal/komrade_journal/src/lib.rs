@@ -15,10 +15,14 @@
 //! | [`JournalConfig`], [`TailLimit`] | How many entries it holds, and how long they are kept. |
 //! | [`Keeping`] | Whether what happens now is kept. |
 //! | [`Entry`], [`EntryNumber`] | What happened, with its place in the journal and when the daemon heard of it. |
+//! | [`Budget`] | What a forge said was left, the last time that it did. |
+//! | [`Refusal`] | Until when a forge answers nothing. |
 //! | [`JournalStore`], [`JournalStores`] | Where the entries are kept, for as long as [`Keep`] says. |
 //! | [`Reading`], [`EntriesAfter`] | What a reader is given of the entries after one of them. |
+//! | [`Class`] | Whether a kind is a fact or komrade's own traffic. |
 //! | [`Happened`] | [Who](Actor) did [what](Kind) [to what](Subject). |
 
+mod budget;
 mod contracts;
 mod entry;
 mod journal;
@@ -26,13 +30,15 @@ mod journal;
 mod memory;
 mod reading;
 
+pub use budget::{Budget, Refusal};
 pub use contracts::{
     CUT_AT_ONCE, Cut, JournalStore, JournalStoreError, JournalStores, Keep, KeptEntry, KeptJournal,
     Page, Span,
 };
 pub use entry::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, EntryNumber, ForgeQuestion, Happened,
-    Head, Kind, MessageKind, Points, PullRequestBecame, ReviewNumber, Subject, Verdict, WaitsFor,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Class, Entry, EntryNumber, ForgeQuestion,
+    Happened, Head, Kind, MessageKind, Points, PullRequestBecame, RepliesTo, ReviewNumber, Subject,
+    Verdict, WaitsFor,
 };
 pub use journal::{Input, Journal, JournalConfig, Keeping, Output, TailLimit, TailLimitError};
 #[cfg(feature = "memory")]

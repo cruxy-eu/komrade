@@ -126,7 +126,7 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
   A prompt in quotes is a prompt as a whole: `komrade start "platform is slow"`.
   A path before other words that names no project is refused, because it is most likely mistyped.
 - **Without one, the workspace goes next to the workspace or the worktree I am in**, in the same folder.
-- **`list --factory` takes its name or an alias**, and lists no worktree that is in no project.
+- **`list --factory` takes its name or an alias**.
 - **`list --needs-me` keeps the workspaces with a session whose agent waits for me, is blocked, or failed and I did not look since**, each with all its sessions.
   It goes by the rule by which a session puts its workspace in [`Inbox`](domains/hq.md#the-inbox-is-a-filter), so one that is done does not count.
   What else `Inbox` keeps, such as an unread change or a failed check, is not in it, and neither is a worktree that nobody adopted.

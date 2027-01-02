@@ -26,7 +26,12 @@ lint: (fmt "--check") clippy
 check: lint checks test
 
 # Everything CI runs, cheapest first; `.github/workflows/ci.yml` runs each of these recipes as a job
-ci: (fmt "--check") checks clippy test
+ci: lock (fmt "--check") checks clippy test
+
+# It writes nothing and fetches no crate, only the index. Any other cargo command without `--locked` mends the file silently.
+# Whether `Cargo.lock` is what the manifests ask for; a release builds with `--locked`, and stops when it is not
+lock:
+    cargo update --workspace --locked
 
 # The checks of docs/specs/guidelines/checks.md, of what the compiler cannot see; name checks to run only those
 checks *names:

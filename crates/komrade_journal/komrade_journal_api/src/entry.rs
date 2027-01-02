@@ -12,7 +12,7 @@ use crate::Timestamp;
 
 /// One thing that happened. Its kind and the keys of that kind stand directly on it.
 ///
-/// `{ "number": 816, "at": "2026-12-28T13:59:12Z", "subject": { … }, "kind": "change-moved", "head": "local", … }`
+/// `{ "number": 816, "at": "2026-12-28T13:59:12Z", "subject": { … }, "class": "fact", "kind": "change-moved", "head": "local", … }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     /// One more than that of the entry before it. It means something only next to the ID of its journal.
@@ -25,8 +25,22 @@ pub struct Entry {
     /// Missing when it happened to nothing that has a name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<Subject>,
+    /// What the daemon says of its kind, so that a reader also knows it of a kind that it does not know.
+    pub class: Class,
     #[serde(flatten)]
     pub kind: Kind,
+}
+
+/// What tells a reader the two sorts of entries apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Class {
+    /// Something that someone did, or that became of something.
+    Fact,
+    /// Komrade's own chatter.
+    Traffic,
+    #[serde(other)]
+    Unknown,
 }
 
 /// Who did it.
@@ -130,6 +144,9 @@ pub enum Kind {
         to: Address,
         #[serde(rename = "type")]
         of: MessageKind,
+        /// Missing when it is not known, as of a message from before entries said it.
+        #[serde(default, skip_serializing_if = "RepliesTo::is_unknown")]
+        replies_to: RepliesTo,
     },
     MessageHandedOver {
         to: Address,
@@ -146,6 +163,30 @@ pub enum Kind {
     },
     #[serde(other)]
     Unknown,
+}
+
+/// Which message a message replies to.
+///
+/// `{ "is": "message", "id": "msg-7f3a9c-812" }`
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum RepliesTo {
+    Message {
+        id: MessageId,
+    },
+    Nothing,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl RepliesTo {
+    fn is_unknown(&self) -> bool {
+        match self {
+            Self::Unknown => true,
+            Self::Message { .. } | Self::Nothing => false,
+        }
+    }
 }
 
 /// What the agent of a session does.
