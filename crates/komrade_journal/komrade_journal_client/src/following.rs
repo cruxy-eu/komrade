@@ -163,7 +163,7 @@ impl Following {
                         self.heard_keeping = Some(keeping.clone());
                         self.waiting.push_back(Waits::Keeping(keeping));
                     }
-                    JournalChange::Unknown => {}
+                    JournalChange::BudgetChanged { .. } | JournalChange::Unknown => {}
                 }
                 self.print_what_waits()
             }
@@ -389,6 +389,7 @@ mod tests {
             started: std::num::NonZeroU64::MIN,
             keeping: Keeping::Kept,
             most: MOST,
+            budgets: vec![],
             entries: numbers.into_iter().map(entry).collect(),
         }
     }

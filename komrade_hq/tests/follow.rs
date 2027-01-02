@@ -3089,6 +3089,7 @@ impl FeatureServer for MyJournal {
             keeping: komrade_journal_client::Keeping::Kept,
             most: 2000,
             entries: [happened(1)].into(),
+            budgets: vec![],
         }))
     }
 
