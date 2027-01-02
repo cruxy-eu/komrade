@@ -21,7 +21,7 @@ pub mod words;
 
 pub use entry::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Class, Entry, ForgeQuestion, Head, Kind,
-    MessageKind, Points, PullRequestBecame, Subject, Verdict, WaitsFor,
+    MessageKind, Points, PullRequestBecame, RepliesTo, Subject, Verdict, WaitsFor,
 };
 pub use operation::{EntriesAfter, JournalOperation, ReadAfter, ReadAfterError, UnreadableEntry};
 pub use tail::{JournalChange, Keeping, Tail};

@@ -241,7 +241,7 @@ fn said(entry: &Entry, moment: &dyn Fn(Timestamp) -> String) -> Says {
             let (sign, what) = became(*to);
             done(sign, upper(&what), format!("{} {what}", upper(&session)))
         }
-        Kind::MessageSent { to, of } => {
+        Kind::MessageSent { to, of, .. } => {
             let what = format!("Sent {} to {}", message_kind(*of), recipient(to));
             plain(Sign::Message, what)
         }

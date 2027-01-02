@@ -34,7 +34,7 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 pub use komrade_journal_api::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Class, EntriesAfter, Entry, ForgeQuestion, Head,
     Journal, JournalChange, Keeping, Kind, MessageKind, Points, PullRequestBecame, ReadAfter,
-    ReadAfterError, Subject, Tail, Timestamp, UnreadableEntry, Verdict, WaitsFor, words,
+    ReadAfterError, RepliesTo, Subject, Tail, Timestamp, UnreadableEntry, Verdict, WaitsFor, words,
 };
 pub use komrade_kernel::{EntryId, EntryIdError, JournalId};
 

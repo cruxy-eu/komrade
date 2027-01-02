@@ -52,6 +52,9 @@
 {"kind":{"session-status-changed":{"from":{"blocked":{"on":"login"}},"to":{"blocked":{"on":"login"}},"became_at":"2024-10-04T00:00:00.123456789Z"}}}
 {"kind":{"message-sent":{"to":"claude@kp/api","of":"note"}}}
 {"kind":{"message-sent":{"to":"claude@kp/api","of":"escalation"}}}
+{"kind":{"message-sent":{"to":"kp/api","of":"note","replies_to":{"message":"msg-7f3a9c-812"}}}}
+{"kind":{"message-sent":{"to":"kp/api","of":"note","replies_to":"nothing"}}}
+{"kind":{"message-sent":{"to":"kp/api","of":"note"}}}
 {"actor":"me","kind":"change-left"}
 {"actor":"daemon","kind":"change-left"}
 {"actor":{"session":{"address":"claude@kp/0.19/api"}},"kind":"change-left"}

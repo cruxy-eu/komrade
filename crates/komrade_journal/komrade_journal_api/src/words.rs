@@ -12,7 +12,7 @@ use komrade_text::hides_text;
 
 use crate::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind,
-    Points, PullRequestBecame, Subject, Timestamp, Verdict, WaitsFor,
+    Points, PullRequestBecame, RepliesTo, Subject, Timestamp, Verdict, WaitsFor,
 };
 
 /// Who did it, as one word: `me`, `komrade` for the daemon, the address of a session, `unknown` for somebody of a later
@@ -133,7 +133,7 @@ where
                 became_at.with_timezone(zone).format("%Y-%m-%d %H:%M:%S")
             )
         }
-        Kind::MessageSent { to, of } => {
+        Kind::MessageSent { to, of, replies_to } => {
             let kind = match of {
                 MessageKind::Note => "a note",
                 MessageKind::Escalation => "an escalation",
@@ -146,7 +146,12 @@ where
                 }) => format!(", in {safehouse}"),
                 _ => String::new(),
             };
-            format!("sent {kind} to {to}: {it}{safehouse}")
+            let reply = match replies_to {
+                RepliesTo::Message { id } => format!(", a reply to {id}"),
+                RepliesTo::Nothing => String::new(),
+                RepliesTo::Unknown => ", and whether it is a reply is not known".to_owned(),
+            };
+            format!("sent {kind} to {to}: {it}{safehouse}{reply}")
         }
         Kind::MessageHandedOver { to } => format!("handed {it} to {to}"),
         Kind::DaemonStarted { last_entry_at } => match last_entry_at {
@@ -681,7 +686,11 @@ mod tests {
     #[test]
     fn a_workspace_a_session_and_a_message_are_called_by_what_names_them() {
         let to = || "tom".parse().unwrap();
-        let sent = |of| Kind::MessageSent { to: to(), of };
+        let sent = |of| Kind::MessageSent {
+            to: to(),
+            of,
+            replies_to: RepliesTo::Nothing,
+        };
         let in_safehouse = || message(Some("sh-7f3a9c-813"));
         let started_in = || session(Some("claude@kp/0.19/radio"));
         for (subject, kind, expected) in [
@@ -768,6 +777,26 @@ mod tests {
                 in_safehouse(),
                 sent(MessageKind::Unknown),
                 "sent a message to tom: msg-7f3a9c-813, in sh-7f3a9c-813",
+            ),
+            (
+                in_safehouse(),
+                Kind::MessageSent {
+                    to: to(),
+                    of: MessageKind::Note,
+                    replies_to: RepliesTo::Message {
+                        id: "msg-7f3a9c-812".parse().unwrap(),
+                    },
+                },
+                "sent a note to tom: msg-7f3a9c-813, in sh-7f3a9c-813, a reply to msg-7f3a9c-812",
+            ),
+            (
+                in_safehouse(),
+                Kind::MessageSent {
+                    to: to(),
+                    of: MessageKind::Note,
+                    replies_to: RepliesTo::Unknown,
+                },
+                "sent a note to tom: msg-7f3a9c-813, in sh-7f3a9c-813, and whether it is a reply is not known",
             ),
             (
                 message(None),

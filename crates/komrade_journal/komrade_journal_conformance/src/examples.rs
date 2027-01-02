@@ -2,7 +2,7 @@
 
 use komrade_journal::{
     Actor, AgentStatus, AskOutcome, AskedBecause, ForgeQuestion, Happened, Head, Kind, MessageKind,
-    Points, PullRequestBecame, ReviewNumber, Subject, Verdict, WaitsFor,
+    Points, PullRequestBecame, RepliesTo, ReviewNumber, Subject, Verdict, WaitsFor,
 };
 use komrade_kernel::{CommitId, ItemNumber, Repository, SessionAddress};
 
@@ -176,6 +176,16 @@ fn message_kinds() -> Vec<MessageKind> {
     ]
 }
 
+fn replies() -> Vec<RepliesTo> {
+    each![RepliesTo:
+        RepliesTo::Message(_) => {
+            RepliesTo::Message("msg-7f3a9c-812".parse().expect("an ID"))
+        },
+        RepliesTo::Nothing => RepliesTo::Nothing,
+        RepliesTo::NotKnown => RepliesTo::NotKnown,
+    ]
+}
+
 /// One of each kind, with the first of whatever it can hold.
 fn kinds() -> Vec<Kind> {
     let to = || "tom".parse().expect("an address");
@@ -214,7 +224,11 @@ fn kinds() -> Vec<Kind> {
             to: AgentStatus::Done,
             became_at: first_moment(),
         },
-        Kind::MessageSent { .. } => Kind::MessageSent { to: to(), of: MessageKind::Note },
+        Kind::MessageSent { .. } => Kind::MessageSent {
+            to: to(),
+            of: MessageKind::Note,
+            replies_to: RepliesTo::NotKnown,
+        },
         Kind::MessageHandedOver { .. } => Kind::MessageHandedOver { to: to() },
         Kind::DaemonStarted { last_entry_at: Some(_) } => Kind::DaemonStarted {
             last_entry_at: Some(first_moment()),
@@ -272,6 +286,12 @@ pub fn all() -> Vec<Happened> {
     all_kinds.extend(message_kinds().into_iter().map(|of| Kind::MessageSent {
         to: "claude@kp/api".parse().expect("an address"),
         of,
+        replies_to: RepliesTo::NotKnown,
+    }));
+    all_kinds.extend(replies().into_iter().map(|replies_to| Kind::MessageSent {
+        to: "kp/api".parse().expect("an address"),
+        of: MessageKind::Note,
+        replies_to,
     }));
 
     let of_kinds = all_kinds.into_iter().map(|kind| (None, None, kind));
