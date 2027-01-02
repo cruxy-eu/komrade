@@ -4,12 +4,14 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Hsla, PathBuilder, Pixels, Point, ShapedLine, SharedString, TextAlign, TextRun,
-    UnderlineStyle, Window, fill, point, px, size,
+    App, Bounds, ContentMask, Hsla, PathBuilder, Pixels, Point, ShapedLine, SharedString,
+    TextAlign, TextRun, UnderlineStyle, Window, fill, point, px, size,
 };
 
 use super::drawn as colour;
-use super::lines::{self, Along, Arms, Diagonal, Drawn, Part, Rail, Side, Weight};
+use super::lines::{
+    self, Along, Arms, At, Diagonal, Drawn, Inked, Part, Rail, Separator, Side, Step, Weight,
+};
 use super::metrics::Metrics;
 use crate::colour::Rgb;
 use crate::symbols::{self, Fitted, Ink};
@@ -333,6 +335,40 @@ fn paint_drawn(
             }
         }
         Drawn::Round(arms) => paint_round(cell, *arms, colour, metrics, window),
+        Drawn::Separator(separator) => paint_separator(cell, *separator, colour, metrics, window),
+    }
+}
+
+/// It goes to whole pixels at the sides of the cell, as the colour behind the cells next to it does: a side in the middle of
+/// a pixel would be a seam between the two.
+fn paint_separator(
+    cell: Bounds<Pixels>,
+    separator: Separator,
+    colour: Hsla,
+    metrics: &Metrics,
+    window: &mut Window,
+) {
+    let cell = window.pixel_snap_bounds(cell);
+    let at = |(x, y): At| cell.origin + point(cell.size.width * x, cell.size.height * y);
+    let mut path = match separator.inked {
+        Inked::Within => PathBuilder::fill(),
+        Inked::Along => PathBuilder::stroke(thickness(Weight::Light, metrics)),
+    };
+    path.move_to(at(separator.start));
+    for step in separator.steps {
+        match *step {
+            Step::Line(to) => path.line_to(at(to)),
+            Step::Bend {
+                by: [out, into],
+                to,
+            } => path.cubic_bezier_to(at(to), at(out), at(into)),
+        }
+    }
+    if let Ok(path) = path.build() {
+        // Half of a line along the edge of the cell is outside of it, and is cut off.
+        window.with_content_mask(Some(ContentMask { bounds: cell }), |window| {
+            window.paint_path(path, colour);
+        });
     }
 }
 

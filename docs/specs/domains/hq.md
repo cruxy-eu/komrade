@@ -555,6 +555,7 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 - **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window, and so does the room around it.
   The size is a [setting](#settings), kept in `hq.toml`.
 - **The lines of boxes join** from cell to cell and from row to row, light, heavy, double and dashed ones: HQ draws them, and no font does.
+- **The separators of a prompt fill their cell**, the arrows, the round ends and the slanted ones (U+E0B0 to U+E0BF, U+E0D6 and U+E0D7): HQ draws them too, so there is no step above or below one, no seam to the colour next to it, and no need of a Nerd Font.
 - **The symbols of a Nerd Font are drawn from one that is installed**, when the font of the terminal lacks them, as those in the prompts of a shell.
   One of symbols alone comes first, then one whose symbols are as wide as a letter, then any other.
   A symbol stays in its cells, and is drawn smaller when it is wider than those.
