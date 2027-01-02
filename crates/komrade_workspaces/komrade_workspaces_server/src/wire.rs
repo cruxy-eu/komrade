@@ -191,7 +191,6 @@ pub(crate) fn tree(tree: &core::Tree) -> api::Tree {
                 contents: contents(&project.contents),
             })
             .collect(),
-        outside: tree.outside.iter().filter_map(outside).collect(),
         search: match tree.search {
             core::TreeSearch::First => api::TreeSearch::First,
             core::TreeSearch::Again => api::TreeSearch::Again,
@@ -281,22 +280,6 @@ fn unfinished_work(workspace: &core::Workspace) -> Option<api::UnfinishedWork> {
 
 fn worktrees(found: &[core::FoundWorktree]) -> Vec<api::Worktree> {
     found.iter().filter_map(worktree).collect()
-}
-
-/// None for a path that is no text, as in [`worktree`]. A configured project whose directory has such a path is left
-/// out.
-fn outside(found: &core::OutsideWorktree) -> Option<api::OutsideWorktree> {
-    let project = found.configured_project.as_ref();
-    Some(api::OutsideWorktree {
-        worktree: worktree(&found.worktree)?,
-        configured_project: project
-            .filter(|project| project.directory.to_str().is_some())
-            .map(|project| api::InConfiguredProject {
-                name: project.name.clone(),
-                aliases: project.aliases.clone(),
-                directory: project.directory.clone(),
-            }),
-    })
 }
 
 /// None for a path that is no text: JSON has no form for it, and one that is changed would name something else.

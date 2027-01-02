@@ -249,7 +249,6 @@ mod tests {
                     "workspaces": [], "discovered": [], "folders": [],
                 },
             ],
-            "outside": [],
         }))
         .unwrap();
         let sessions = [

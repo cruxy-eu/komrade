@@ -3,8 +3,8 @@ use komrade_kernel::{QuestionId, TicketKey};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AnsweredWhere, Asked, Facts, How, OpenQuestion, Over, Part, PartGiven, Question, Questions,
-    ReadLog, ReadQuestion, Sent, Standing, Timestamp,
+    AnsweredWhere, Asked, AskedCode, Facts, How, OpenQuestion, Over, Part, PartGiven, Question,
+    Questions, ReadLog, ReadQuestion, Sent, Standing, Timestamp,
 };
 
 /// Any operation of the questions, as one value: what a server reads.
@@ -71,6 +71,9 @@ pub struct Ask {
     pub asked: Asked,
     #[serde(default, skip_serializing_if = "Facts::is_empty")]
     pub facts: Facts,
+    /// The code that it is about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub code: Vec<AskedCode>,
     /// When it asked first, which is the same each time that it asks again.
     pub asked_at: Timestamp,
     pub answered: AnsweredWhere,

@@ -162,7 +162,7 @@ impl Machine {
         let mut follows = Vec::new();
         for output in self.hub.handle(input, now()) {
             match output {
-                Output::Emit(WorkspacesEvent::TreeStated { .. }) | Output::SearchOutside => {}
+                Output::Emit(WorkspacesEvent::TreeStated { .. }) => {}
                 Output::Search { .. } => follows.extend(self.search()),
                 other => follows.push(other),
             }

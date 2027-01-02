@@ -7,15 +7,14 @@ use komrade_workspaces_api::{
     AskForge, BranchesToStartFrom, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange,
     BuildSizes, Caller, ChangeLayoutError, CleanBuildDirectories, Cleaned, CloseTab, Consent,
     Contents, Direction, Discovered, EndWorkspaceError, Ended, EveryWorkspace, FileList,
-    FileListChange, FilesIn, FilesLeft, Folder, ForgetWorkspace, ForgetWorkspaceError,
-    InConfiguredProject, LaidOut, LayoutChange, LayoutList, LeftBehind, Lobby, MergedAt,
-    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Pane, PaneId, PaneTab, PaneTree,
-    PlaceTab, Placement, ProjectStatus, ProjectTree, Proposals, ProposeWorkspace, RemoveClone,
-    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RenameWorkspace,
-    RenameWorkspaceError, SessionThere, ShareSplit, Split, SplitId, StartOn, StartWorkspace,
-    StartWorkspaceError, TabPlace, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
-    UnfinishedEnd, UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace,
-    WorkspaceLayout, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    FileListChange, FilesIn, FilesLeft, Folder, ForgetWorkspace, ForgetWorkspaceError, LaidOut,
+    LayoutChange, LayoutList, LeftBehind, Lobby, MergedAt, MergedWorktree, NestedRepository,
+    NestedWork, Pane, PaneId, PaneTab, PaneTree, PlaceTab, Placement, ProjectStatus, ProjectTree,
+    Proposals, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
+    Removed, RenameWorkspace, RenameWorkspaceError, SessionThere, ShareSplit, Split, SplitId,
+    StartOn, StartWorkspace, StartWorkspaceError, TabPlace, ToGiveUp, Tree, TreeChange, TreeSearch,
+    Unfinished, UnfinishedEnd, UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose,
+    Workspace, WorkspaceLayout, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -62,21 +61,8 @@ fn authz() -> Workspace {
     }
 }
 
-/// A clone at `path`, on `main`, in no project.
-fn outside(path: &str, configured_project: Option<InConfiguredProject>) -> OutsideWorktree {
-    OutsideWorktree {
-        worktree: worktree(path, WorktreeKind::Clone, "main"),
-        configured_project,
-    }
-}
-
 #[test]
-fn the_tree_is_its_projects_with_their_folders_and_what_is_outside() {
-    let hq = InConfiguredProject {
-        name: "cruxy/hq".into(),
-        aliases: vec!["cx/hq".into()],
-        directory: "/git/cruxy/hq".into(),
-    };
+fn the_tree_is_its_projects_with_their_folders() {
     let tree = Tree {
         projects: vec![
             project(
@@ -105,18 +91,6 @@ fn the_tree_is_its_projects_with_their_folders_and_what_is_outside() {
                     ..Contents::default()
                 },
             ),
-        ],
-        outside: vec![
-            outside("/git/cruxy/hq/main", Some(hq)),
-            OutsideWorktree {
-                worktree: Worktree {
-                    path: "/git/notes".into(),
-                    kind: WorktreeKind::Clone,
-                    repository: None,
-                    branch: None,
-                },
-                configured_project: None,
-            },
         ],
         search: TreeSearch::Done,
     };
@@ -173,20 +147,6 @@ fn the_tree_is_its_projects_with_their_folders_and_what_is_outside() {
                         "folders": [],
                     }],
                 },
-            ],
-            "outside": [
-                {
-                    "path": "/git/cruxy/hq/main",
-                    "kind": "clone",
-                    "repository": "github.com/cymo-eu/kp",
-                    "branch": "main",
-                    "configured_project": {
-                        "name": "cruxy/hq",
-                        "aliases": ["cx/hq"],
-                        "directory": "/git/cruxy/hq",
-                    },
-                },
-                { "path": "/git/notes", "kind": "clone" },
             ],
         })
     );
@@ -331,7 +291,6 @@ fn a_change_of_the_tree_says_which_part_it_is_about() {
     let removed = TreeChange::ProjectRemoved {
         name: "gmq".parse().expect("a project name"),
     };
-    let outside = TreeChange::OutsideChanged { worktrees: vec![] };
 
     for (change, json) in [
         (
@@ -351,10 +310,6 @@ fn a_change_of_the_tree_says_which_part_it_is_about() {
             removed,
             json!({ "change": "project-removed", "name": "gmq" }),
         ),
-        (
-            outside,
-            json!({ "change": "outside-changed", "worktrees": [] }),
-        ),
     ] {
         assert_eq!(serde_json::to_value(&change).expect("written"), json);
         assert_eq!(
@@ -372,7 +327,6 @@ fn the_changes_to_a_later_tree_make_it() {
             project("kp", ProjectStatus::Reading, Contents::default()),
             project("robin", ProjectStatus::Ready, Contents::default()),
         ],
-        outside: vec![],
         search: TreeSearch::First,
     };
     let later = Tree {
@@ -381,7 +335,6 @@ fn the_changes_to_a_later_tree_make_it() {
             project("kp", ProjectStatus::Ready, Contents::default()),
             project("robin", ProjectStatus::Ready, Contents::default()),
         ],
-        outside: vec![outside("/git/notes", None)],
         search: TreeSearch::Done,
     };
 
@@ -391,7 +344,7 @@ fn the_changes_to_a_later_tree_make_it() {
         changed.apply(change);
     }
 
-    assert_eq!(changes.len(), 5);
+    assert_eq!(changes.len(), 4);
     let done = TreeChange::SearchChanged {
         search: TreeSearch::Done,
     };
@@ -1146,17 +1099,11 @@ fn the_sizes_of_build_directories_are_kept_by_worktree() {
         })
     };
     let of_kp = BuildDirectoriesIn {
-        project: Some("kp".parse().expect("a project name")),
+        project: "kp".parse().expect("a project name"),
     };
     assert_eq!(
         serde_json::to_value(of_kp).expect("written"),
         json!({ "project": "kp" })
-    );
-    let of_none = BuildDirectoriesIn::default();
-    assert_eq!(serde_json::to_value(&of_none).expect("written"), json!({}));
-    assert_eq!(
-        serde_json::from_value::<BuildDirectoriesIn>(json!({})).expect("read"),
-        of_none
     );
     assert_eq!(
         serde_json::to_value(measured("/git/kp/main", 4096)).expect("written"),

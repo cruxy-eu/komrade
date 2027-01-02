@@ -9,7 +9,7 @@ use komrade_agents::{AgentState, BlockedOn};
 use komrade_fleet::FleetEvent;
 use komrade_journal::{
     Actor, AgentStatus, AskOutcome, AskedBecause, ForgeQuestion, Happened, Head, Kind, MessageKind,
-    Points, PullRequestBecame, ReviewNumber, Subject, Verdict, WaitsFor,
+    Points, PullRequestBecame, RepliesTo, ReviewNumber, Subject, Verdict, WaitsFor,
 };
 use komrade_kernel::{Address, AskedBy, ItemNumber, SessionAddress, SessionId};
 use komrade_questions::QuestionsEvent;
@@ -372,6 +372,7 @@ fn of_mail(event: &WalkieTalkieEvent) -> Option<Happened> {
                 from,
                 to,
                 kind,
+                replies_to,
                 at: _,
             } = moved;
             Some(Happened {
@@ -385,6 +386,10 @@ fn of_mail(event: &WalkieTalkieEvent) -> Option<Happened> {
                     of: match kind {
                         MailKind::Note => MessageKind::Note,
                         MailKind::Escalation => MessageKind::Escalation,
+                    },
+                    replies_to: match replies_to {
+                        Some(message) => RepliesTo::Message(message.clone()),
+                        None => RepliesTo::Nothing,
                     },
                 },
             })
@@ -956,26 +961,39 @@ mod tests {
 
     #[test]
     fn a_message_that_was_sent_says_who_sent_it_and_one_handed_over_is_the_daemons() {
-        let moved = |from: &str, kind| Moved {
+        let first = || {
+            "msg-7f3a9c-812"
+                .parse::<komrade_kernel::MessageId>()
+                .unwrap()
+        };
+        let moved = |from: &str, kind, replies_to| Moved {
             message: "msg-7f3a9c-813".parse().unwrap(),
             safehouse: "sh-7f3a9c-813".parse().unwrap(),
             from: from.parse().unwrap(),
             to: "kp/api".parse().unwrap(),
             kind,
+            replies_to,
             at: at(),
         };
         let agent = Actor::Session {
             address: "claude@kp/api".parse().unwrap(),
         };
-        for (from, sent_as, actor, of) in [
-            ("tom", MailKind::Note, Some(Actor::Me), MessageKind::Note),
+        for (from, sent_as, actor, of, before) in [
+            (
+                "tom",
+                MailKind::Note,
+                Some(Actor::Me),
+                MessageKind::Note,
+                Some(first()),
+            ),
             (
                 "claude@kp/api",
                 MailKind::Escalation,
                 Some(agent),
                 MessageKind::Escalation,
+                None,
             ),
-            ("kp/api", MailKind::Note, None, MessageKind::Note),
+            ("kp/api", MailKind::Note, None, MessageKind::Note, None),
         ] {
             let expected = Happened {
                 actor,
@@ -986,12 +1004,16 @@ mod tests {
                 kind: Kind::MessageSent {
                     to: "kp/api".parse().unwrap(),
                     of,
+                    replies_to: match &before {
+                        Some(message) => RepliesTo::Message(message.clone()),
+                        None => RepliesTo::Nothing,
+                    },
                 },
             };
-            let sent = WalkieTalkieEvent::MessageSent(moved(from, sent_as));
+            let sent = WalkieTalkieEvent::MessageSent(moved(from, sent_as, before));
             assert_eq!(entry(of_mail(sent)), Some(expected));
         }
-        let arrived = WalkieTalkieEvent::MessageArrived(moved("tom", MailKind::Note));
+        let arrived = WalkieTalkieEvent::MessageArrived(moved("tom", MailKind::Note, None));
         assert_eq!(entry(of_mail(arrived)), None);
 
         let handed = entry(of_mail(WalkieTalkieEvent::MessageHandedOver {

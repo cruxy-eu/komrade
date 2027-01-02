@@ -7,7 +7,7 @@ use komrade_kernel::{QuestionId, SessionAddress, SessionId, TicketKey};
 pub use komrade_questions_api::{
     Advice, AnsweredWhere, Change, Choice, Facts, How, Pick, Reached, Sent, Undoing,
 };
-use komrade_questions_api::{PartGiven, QuestionText};
+use komrade_questions_api::{CodePiece, PartGiven, QuestionText};
 
 use crate::writing::Saying;
 
@@ -52,6 +52,8 @@ pub struct Question {
     pub references: Vec<Reference>,
     pub asked: Asked,
     pub facts: Facts,
+    /// The code that it is about.
+    pub code: Vec<CodePiece>,
     pub asked_at: Timestamp,
 }
 

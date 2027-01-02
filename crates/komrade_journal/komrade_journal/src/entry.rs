@@ -142,6 +142,7 @@ pub enum Kind {
     MessageSent {
         to: Address,
         of: MessageKind,
+        replies_to: RepliesTo,
     },
     MessageHandedOver {
         to: Address,
@@ -155,6 +156,40 @@ pub enum Kind {
     EventsMissed {
         events: u64,
     },
+}
+
+/// What tells a reader the two sorts of kinds apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Something that someone did, or that became of something.
+    Fact,
+    /// Komrade's own chatter.
+    Traffic,
+}
+
+impl Kind {
+    pub fn class(&self) -> Class {
+        match self {
+            Self::ForgeAsked { .. } | Self::MessageHandedOver { .. } => Class::Traffic,
+            Self::ChangeAppeared
+            | Self::ChangeMoved { .. }
+            | Self::ChangeLeft
+            | Self::VerdictGiven { .. }
+            | Self::PullRequestChanged { .. }
+            | Self::WorkspacePlaced
+            | Self::WorkspaceAdopted
+            | Self::WorkspaceArchived
+            | Self::WorkspaceRemoved
+            | Self::WorkspaceWithdrawn
+            | Self::SessionStarted
+            | Self::SessionEnded
+            | Self::MainSessionNamed
+            | Self::SessionStatusChanged { .. }
+            | Self::MessageSent { .. }
+            | Self::DaemonStarted { .. }
+            | Self::EventsMissed { .. } => Class::Fact,
+        }
+    }
 }
 
 /// What the agent of a session does.
@@ -286,6 +321,15 @@ pub enum Verdict {
     Comment,
     Approve,
     RequestChanges,
+}
+
+/// Which message a message replies to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepliesTo {
+    Message(MessageId),
+    Nothing,
+    /// The entry is from before entries said it.
+    NotKnown,
 }
 
 /// What a message is.

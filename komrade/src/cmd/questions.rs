@@ -15,10 +15,10 @@ use komrade_control_api::StreamMessage;
 use komrade_control_client::{LiveStream, SendError, StreamError};
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
-    Advice, Answer, AnswerError, Answered, AnsweredWhere, Asked, Asker, Facts, How, InTerminal,
-    Keeping, LogPage, OneQuestion, OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick,
-    Question, QuestionId, QuestionText, Questions, QuestionsChange, Standing, StandsStillOn,
-    Terminals, Timestamp, Undoing,
+    Advice, Answer, AnswerError, Answered, AnsweredWhere, Asked, Asker, CodeFrom, CodeLines,
+    CodePiece, CodeShown, Facts, How, InTerminal, Keeping, LogPage, OneQuestion, OpenQuestion,
+    OpenQuestions, Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText, Questions,
+    QuestionsChange, Standing, StandsStillOn, Terminals, Timestamp, Undoing,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -187,6 +187,9 @@ async fn answered(
         )),
     }
 }
+
+/// How many characters of a commit are printed.
+const SHORT_COMMIT: usize = 7;
 
 /// How many characters of an ID have to be typed, without its `q-`. A slip of the finger answers no question.
 const TYPED_AT_LEAST: usize = 4;
@@ -579,6 +582,7 @@ fn question_lines(open: &OpenQuestion, now: Timestamp, lines: &mut Vec<String>) 
         }
     }
     fact_lines(&question.facts, lines);
+    code_lines(&question.code, lines);
     if let Some(sent) = &open.sent {
         lines.push(format!(
             "  You answered {}, and its agent does not have it yet.",
@@ -613,6 +617,52 @@ fn fact_lines(facts: &Facts, lines: &mut Vec<String>) {
         };
         format!("  {undoing}")
     }));
+}
+
+/// Where the code of a question is. The lines themselves are in the JSON.
+fn code_lines(code: &[CodePiece], lines: &mut Vec<String>) {
+    if !code.is_empty() {
+        lines.push("  It is about this code:".to_owned());
+    }
+    for CodePiece {
+        place,
+        lines: of_it,
+    } in code
+    {
+        let (count, shown) = match of_it {
+            CodeLines::Here { text, shown } => (Some(text.len()), *shown),
+            // Whether they are as in the file is told with the lines.
+            CodeLines::LeftOut { count } => (Some(*count), CodeShown::Unknown),
+            CodeLines::Unknown => (None, CodeShown::Unknown),
+        };
+        let first = place.first.get() as usize;
+        let to = match count {
+            Some(0 | 1) => String::new(),
+            Some(count) => format!("-{}", first + count - 1),
+            None => " and on".to_owned(),
+        };
+        let from = match &place.from {
+            CodeFrom::Commit { commit } => {
+                let short: String = commit.as_str().chars().take(SHORT_COMMIT).collect();
+                format!("at {short}")
+            }
+            CodeFrom::NotCommitted => "not committed".to_owned(),
+            CodeFrom::Unknown => "and where it was read this komrade does not know".to_owned(),
+        };
+        let repository = place.repository.as_ref();
+        let repository = repository.map_or_else(String::new, |it| format!(", in {it}"));
+        lines.push(quoted(
+            "  ",
+            &format!("{}:{first}{to}, {from}{repository}", place.path),
+        ));
+        match shown {
+            CodeShown::AsRead | CodeShown::Unknown => {}
+            CodeShown::Cleaned => lines.push(
+                "  The file has characters there that cannot be shown, and its lines are without them."
+                    .to_owned(),
+            ),
+        }
+    }
 }
 
 fn part_lines(part: &Part, (number, of): (usize, usize), lines: &mut Vec<String>) {
@@ -832,6 +882,20 @@ mod tests {
         }
     }
 
+    fn code() -> core::Code {
+        let piece = |path, from, lines: &[&str]| {
+            let (path, first) = (core::CodePath::new(path).unwrap(), 88.try_into().unwrap());
+            let repository = Some("github.com/acme/widgets".parse().unwrap());
+            core::CodePiece::new(repository, path, from, first, lines.iter().copied()).unwrap()
+        };
+        let commit = "4f2c1e9a0b3d5c7e9f1a2b4c6d8e0f1a3b5c7d9e".parse().unwrap();
+        core::Code::new(vec![
+            piece("src/sync.rs", core::CodeFrom::Commit(commit), &["a", "b"]),
+            piece("src/lock.rs", core::CodeFrom::NotCommitted, &["c\u{202e}"]),
+        ])
+        .unwrap()
+    }
+
     /// A daemon with nothing but one question.
     async fn daemon_at(socket: &Path) -> Daemon {
         let config = core::QuestionsConfig {
@@ -857,7 +921,7 @@ mod tests {
             ),
             asked_at: Utc::now(),
             answered: core::AnsweredWhere::Here,
-            code: None,
+            code: Some(code()),
             ticket: None,
         };
         questions.take(ask).unwrap();
@@ -905,6 +969,10 @@ q-4k2m9x7a  claude@kp/api  now
   Without an answer:
   > I build the passkey.
   Its agent says that it cannot be undone.
+  It is about this code:
+  > src/sync.rs:88-89, at 4f2c1e9, in github.com/acme/widgets
+  > src/lock.rs:88, not committed, in github.com/acme/widgets
+  The file has characters there that cannot be shown, and its lines are without them.
 
 Answer with `komrade answer q-4k2m9x7a 1`:";
         assert!(printed.starts_with(expected), "{printed}");

@@ -11,14 +11,14 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_kernel::{QuestionId, QuestionIdError};
 pub use komrade_questions_api::{
-    Advice, Answer, AnswerError, Answered, AnsweredWhere, Ask, AskError, Asked, Asker, Change,
-    Choice, DialogEnded, DialogError, DialogOpened, EndedWith, Facts, FindQuestion,
-    FindQuestionError, Found, How, InTerminal, Keeping, LeftDialog, LogPage, OneQuestion,
-    OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef,
-    QuestionText, Questions, QuestionsChange, Reached, ReadLog, ReadLogError, ReadQuestion,
-    ReadQuestionError, Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp, TookAnswer,
-    TookAnswerError, Undoing, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited,
-    Waiting, question_of_dialog,
+    Advice, Answer, AnswerError, Answered, AnsweredWhere, Ask, AskError, Asked, AskedCode, Asker,
+    Change, Choice, CodeFrom, CodeLines, CodePiece, CodePlace, CodeShown, DialogEnded, DialogError,
+    DialogOpened, EndedWith, Facts, FindQuestion, FindQuestionError, Found, How, InTerminal,
+    Keeping, LeftDialog, LogPage, OneQuestion, OpenQuestion, OpenQuestions, Opened, Over, Part,
+    PartGiven, Pick, Question, QuestionRef, QuestionText, Questions, QuestionsChange, Reached,
+    ReadLog, ReadLogError, ReadQuestion, ReadQuestionError, Sent, Speaker, Standing, StandsStillOn,
+    Terminals, Timestamp, TookAnswer, TookAnswerError, Undoing, UnreadableQuestion, WaitForAnswer,
+    WaitForAnswerError, Waited, Waiting, question_of_dialog,
 };
 
 /// A client of the questions, over a client of the control plane. A clone shares its connections.

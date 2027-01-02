@@ -274,6 +274,7 @@ impl HqWindow {
         };
         let inbox = InboxPane::new(window, cx);
         let mail = MailPane::new(window, cx);
+        let journal = JournalPane::new(window, cx);
         let questions = QuestionsPane::new(window, cx);
         let change = ChangePane::new(window, cx);
         let palette = PalettePane::new(window, cx);
@@ -288,6 +289,7 @@ impl HqWindow {
             cx.subscribe_in(inbox.field(), window, Self::search_changed),
             cx.subscribe_in(mail.field(), window, Self::mail_search_changed),
             cx.subscribe_in(mail.reply_field(), window, Self::mail_reply_changed),
+            cx.subscribe_in(journal.field(), window, Self::words_of_the_journal_changed),
             cx.subscribe_in(questions.field(), window, Self::own_words_changed),
             cx.subscribe_in(change.field(), window, Self::words_on_the_code_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
@@ -365,7 +367,7 @@ impl HqWindow {
             },
             inbox,
             mail,
-            journal: JournalPane::default(),
+            journal,
             questions,
             change,
             terminal: TerminalPane::new(native_key::typed_now, window, cx),
@@ -689,7 +691,7 @@ impl HqWindow {
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
         self.mail.show(view.mail, window, cx);
-        self.journal.show(view.journal);
+        self.journal.show(view.journal, window, cx);
         self.questions.show(view.questions, window, cx);
         let review = view.finishing.as_ref();
         self.change
@@ -727,6 +729,11 @@ impl HqWindow {
             Focus::TextInPlace if view.front == Screen::Workspace => {
                 if !self.change.has_the_keys(window) {
                     self.change.take_the_keys(window, cx);
+                }
+            }
+            Focus::TextInPlace if view.front == Screen::Journal => {
+                if !self.journal.has_the_keys(window, cx) {
+                    self.journal.take_the_keys(window, cx);
                 }
             }
             Focus::TextInPlace if !self.mail.has_the_keys(view.mail, window, cx) => {
@@ -898,9 +905,31 @@ impl HqWindow {
         if view.focus == Focus::Menu {
             return;
         }
-        let command = self.mail.command_of(event, view.mail, view.focus, cx);
+        let command = self
+            .mail
+            .command_of(event, view.mail, view.focus, window, cx);
         if let Some(command) = command {
             self.command(Command::Mail(command), window, cx);
+        }
+    }
+
+    /// The field of the words of the journal changed, or the keys came to it or left it.
+    fn words_of_the_journal_changed(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.hq.view();
+        if view.focus == Focus::Menu {
+            return;
+        }
+        let command = self
+            .journal
+            .command_of(event, view.journal, view.focus, window, cx);
+        if let Some(command) = command {
+            self.command(Command::Journal(command), window, cx);
         }
     }
 
@@ -2473,12 +2502,12 @@ mod tests {
         assert_eq!(cx.debug_bounds("open-entry"), None);
         let row = cx.debug_bounds(NEWEST_FACT).expect("the newest is drawn");
         click(&mut cx, row.center(), 1);
-        assert!(journal(&hq, &mut cx).open.is_some());
+        assert!(journal(&hq, &mut cx).open().is_some());
         let open = cx.debug_bounds("open-entry").expect("it is drawn");
         let row = cx.debug_bounds(NEWEST_FACT).expect("the list stays");
         assert!(row.right() <= open.left(), "{row:?} {open:?}");
         click(&mut cx, row.center(), 1);
-        assert!(journal(&hq, &mut cx).open.is_none());
+        assert!(journal(&hq, &mut cx).open().is_none());
     }
 
     #[gpui::test]
@@ -2543,6 +2572,74 @@ mod tests {
                 }
             }
             assert_eq!(in_sight > 0, width >= 1200., "at {width}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_journal_is_filtered_in_its_field_and_by_the_columns(cx: &mut TestAppContext) {
+        use komrade_hq_journal::{Choice, Column, Topic};
+
+        let (hq, mut cx) = at_the_journal(cx);
+        let count =
+            |cx: &mut VisualTestContext| journal(&hq, cx).entries.expect("the fixtures").len();
+        let all = count(&mut cx);
+        cx.simulate_keystrokes("/");
+        cx.simulate_input("sent a");
+        cx.run_until_parked();
+        assert_eq!(journal(&hq, &mut cx).filter.words, "sent a");
+        assert!(count(&mut cx) < all);
+        cx.simulate_keystrokes("escape escape");
+        assert_eq!(count(&mut cx), all);
+        cx.update(|_, cx| assert_eq!(hq.read(cx).hq.focus(), Focus::Tab));
+
+        for width in [1000., 1440.] {
+            cx.simulate_resize(size(px(width), px(600.)));
+            cx.run_until_parked();
+            for name in ["column:Who", "column:What", "column:Where"] {
+                let column = cx.debug_bounds(name).expect("it is drawn");
+                click(&mut cx, column.center(), 1);
+                let line = cx.debug_bounds("drop-down-line:1").expect("it is open");
+                assert!(line.top() > column.top(), "{name} at {width}");
+                assert!(line.right() <= px(width), "{name} at {width}: {line:?}");
+                // A press beside it closes it, and does nothing else.
+                click(&mut cx, column.center(), 1);
+                assert_eq!(
+                    cx.debug_bounds("drop-down-line:1"),
+                    None,
+                    "{name} at {width}"
+                );
+            }
+        }
+
+        let column = cx.debug_bounds("column:What").expect("it is drawn");
+        click(&mut cx, column.center(), 1);
+        let line = cx.debug_bounds("drop-down-line:1").expect("it is open");
+        click(&mut cx, line.center(), 1);
+        let chosen = journal(&hq, &mut cx).filter.chosen(Column::What);
+        assert_eq!(chosen, Some(Choice::What(Topic::Agents)));
+        assert!(count(&mut cx) < all);
+        let everything = cx.debug_bounds("shown:Everything").expect("it is drawn");
+        click(&mut cx, everything.center(), 1);
+        cx.simulate_keystrokes("escape");
+        assert!(count(&mut cx) > all);
+    }
+
+    #[gpui::test]
+    fn a_field_of_a_place_keeps_the_keys_while_another_window_is_in_front(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        for screen in [Screen::Journal, Screen::WalkieTalkie] {
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    hq.command(Command::Shell(ShellCommand::Show(screen)), window, cx);
+                });
+            });
+            cx.simulate_keystrokes("/");
+            cx.simulate_input("a");
+            cx.deactivate_window();
+            cx.run_until_parked();
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+            cx.update(|_, cx| assert_eq!(hq.read(cx).hq.focus(), Focus::TextInPlace, "{screen:?}"));
         }
     }
 
@@ -2696,6 +2793,71 @@ mod tests {
 
         assert!(taken_in.get().is_some_and(|taken| taken <= 1));
         assert_eq!(waiting.available_permits(), BATCHES, "all came in time");
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_session_in_its_card_opens_it_again_after_i_closed_its_tab(
+        cx: &mut TestAppContext,
+    ) {
+        for adoption in [None, Some(komrade_review_client::Adoption::NotAdopted)] {
+            let (effects, _asked) = Effects::held();
+            let (_to_the_window, inputs) = futures::channel::mpsc::unbounded();
+            let feed = Feed::Review {
+                socket: "/run/daemon.sock".into(),
+                effects,
+                inputs,
+            };
+            let (hq, mut cx) = window_over(feed, KeptIn::Nowhere, cx);
+            let InboxMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
+                panic!("the fixtures are a snapshot");
+            };
+            let first = fixtures::first_session();
+            let mut rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
+            let row = rows.find(|row| {
+                row.attachments.iter().any(|it| {
+                    matches!(it, komrade_review_client::Attachment::Session { id, .. } if *id == first)
+                })
+            });
+            let row = row.expect("a workspace has it");
+            // Without an address the window lays its tabs out by itself, and waits for no daemon.
+            row.full_title = None;
+            row.adoption = adoption.clone();
+            let another = komrade_kernel::SessionId::from("b2c3d4e5");
+            row.attachments
+                .push(komrade_review_client::Attachment::Session {
+                    id: another.clone(),
+                    name: Some("another".to_owned()),
+                });
+            // A card has a line for each once the daemon said its sessions, also one that these do not name.
+            let mut sessions = fixtures::sessions_at(Utc::now());
+            if let komrade_control_api::StreamMessage::Snapshot(said) = &mut sessions {
+                said.state.sessions.clear();
+            }
+            let inbox = Input::Review(InboxMessage::Snapshot(snapshot));
+            for input in [Input::Sessions(sessions), inbox] {
+                cx.update(|window, cx| {
+                    hq.update(cx, |hq, cx| hq.arrive(input, Utc::now(), window, cx));
+                });
+            }
+            cx.run_until_parked();
+            cx.simulate_keystrokes("cmd-w cmd-w");
+            cx.run_until_parked();
+            let front = |cx: &mut VisualTestContext| {
+                cx.update(|_, cx| {
+                    let view = hq.read(cx).hq.view();
+                    (view.tabs.front().cloned(), view.focus)
+                })
+            };
+            assert_eq!(front(&mut cx).0, None, "{adoption:?}");
+
+            for session in [another, first] {
+                let line: &'static str = format!("session:{session}").leak();
+                let line = cx.debug_bounds(line).expect("its card has it").center();
+                click(&mut cx, line, 1);
+                let tab = Some(Tab::Session(session));
+                assert_eq!(front(&mut cx), (tab, Focus::Session), "{adoption:?}");
+            }
+        }
     }
 
     #[gpui::test]

@@ -11,6 +11,7 @@ use komrade_journal_api::{
 };
 use komrade_kernel::{Address, WorkspaceAddress};
 
+use crate::filter::{Choice, Column, Filter, Shown, Topic, Within};
 use crate::lines::Line;
 use crate::state::{Kept, Older, OpenView};
 
@@ -136,6 +137,23 @@ pub fn place(entry: &Entry) -> Option<Place> {
 }
 
 pub fn says(entry: &Entry, clock: Clock) -> Says {
+    said(entry, &|at| clock.moment(at))
+}
+
+/// What the row of an entry says, as what its words are looked for in. No moment is in it, because those are written by a
+/// clock.
+pub(crate) fn line(entry: &Entry) -> String {
+    let says = said(entry, &|_| String::new());
+    let who = match who(entry.actor.as_ref()) {
+        Who::NotSaid => None,
+        who => Some(who_in_a_row(&who).to_owned()),
+    };
+    let place = place(entry).map(|it| it.within + &it.name);
+    let parts = [who, Some(says.what), says.branch, says.pull_request, place];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+fn said(entry: &Entry, moment: &dyn Fn(Timestamp) -> String) -> Says {
     let branch = match &entry.subject {
         Some(Subject::Change { branch, .. }) => Some(name(branch)),
         _ => None,
@@ -223,7 +241,7 @@ pub fn says(entry: &Entry, clock: Clock) -> Says {
             let (sign, what) = became(*to);
             done(sign, upper(&what), format!("{} {what}", upper(&session)))
         }
-        Kind::MessageSent { to, of } => {
+        Kind::MessageSent { to, of, .. } => {
             let what = format!("Sent {} to {}", message_kind(*of), recipient(to));
             plain(Sign::Message, what)
         }
@@ -235,7 +253,7 @@ pub fn says(entry: &Entry, clock: Clock) -> Says {
             Sign::Daemon,
             match last_entry_at {
                 None => "Started".to_owned(),
-                Some(at) => format!("Started. Nothing was recorded since {}", clock.moment(*at)),
+                Some(at) => format!("Started. Nothing was recorded since {}", moment(*at)),
             },
         ),
         Kind::EventsMissed { events: 1 } => plain(
@@ -491,6 +509,64 @@ pub fn time(at: Timestamp, zone: Zone) -> String {
     zone.at(at).format("%H:%M:%S").to_string()
 }
 
+pub fn shown(shown: Shown) -> &'static str {
+    match shown {
+        Shown::Facts => "Facts",
+        Shown::Everything => "Everything",
+    }
+}
+
+pub fn column(column: Column) -> &'static str {
+    match column {
+        Column::Who => "Who",
+        Column::What => "What",
+        Column::Where => "Where",
+    }
+}
+
+/// The line of a menu that leaves nothing out.
+pub const ANY: &str = "Everything";
+
+pub fn choice(choice: &Choice) -> String {
+    match choice {
+        Choice::Who(who) => who_in_a_row(who).to_owned(),
+        Choice::What(topic) => self::topic(*topic).to_owned(),
+        Choice::Where(Within::Project(project)) => project.to_string(),
+        Choice::Where(Within::Repository(repository)) => {
+            format!("{}/{}", name(repository.owner()), name(repository.name()))
+        }
+    }
+}
+
+pub fn topic(topic: Topic) -> &'static str {
+    match topic {
+        Topic::Agents => "Agents",
+        Topic::Sessions => "Sessions",
+        Topic::Messages => "Messages",
+        Topic::Workspaces => "Workspaces",
+        Topic::Branches => "Branches",
+        Topic::PullRequests => "Pull requests",
+        Topic::Reviews => "Reviews",
+        Topic::Daemon => "The daemon",
+        Topic::HandedOver => "Messages handed over",
+        Topic::Forges => "Calls to forges",
+    }
+}
+
+pub fn sign_of(topic: Topic) -> Sign {
+    match topic {
+        Topic::Agents => Sign::Waits,
+        Topic::Sessions => Sign::Session,
+        Topic::Messages | Topic::HandedOver => Sign::Message,
+        Topic::Workspaces => Sign::Workspace,
+        Topic::Branches => Sign::Branch,
+        Topic::PullRequests => Sign::PullRequest,
+        Topic::Reviews => Sign::Review,
+        Topic::Daemon => Sign::Daemon,
+        Topic::Forges => Sign::Forge,
+    }
+}
+
 /// What the line says that lists what came while I read.
 pub fn came(count: usize) -> String {
     format!("{count} new")
@@ -505,15 +581,24 @@ pub fn older(older: Older) -> Option<&'static str> {
 }
 
 /// Why no entry is listed, and what helps, or nothing when nothing does.
-pub fn no_entry(connection: Connection, older: Older) -> (&'static str, &'static str) {
+pub fn no_entry(
+    connection: Connection,
+    older: Older,
+    filter: &Filter,
+) -> (&'static str, &'static str) {
     match connection {
-        Connection::Live => match older {
-            Older::None => ("Nothing happened yet, Komrade.", ""),
-            Older::NotListed => (
-                "No fact is among the last entries.",
-                "Older entries are not listed here.",
-            ),
-        },
+        Connection::Live => {
+            let line = match (filter.is_narrowed(), older) {
+                (true, _) => "No entry has all of this.",
+                (false, Older::None) => "Nothing happened yet, Komrade.",
+                (false, Older::NotListed) => "No fact is among the last entries.",
+            };
+            let under = match older {
+                Older::None => "",
+                Older::NotListed => "Older entries are not listed here.",
+            };
+            (line, under)
+        }
         Connection::Connecting => ("Reading the journal…", ""),
         Connection::NoDaemon => (
             "No daemon answers.",
@@ -567,6 +652,7 @@ mod tests {
 
     use super::*;
     use crate::fixtures::entries_at;
+    use komrade_journal_api::Class;
 
     fn clock() -> Clock {
         Clock {
@@ -581,6 +667,7 @@ mod tests {
             at: clock().now,
             actor,
             subject,
+            class: Class::Fact,
             kind,
         }
     }
@@ -712,14 +799,25 @@ mod tests {
 
     #[test]
     fn a_tail_of_traffic_alone_is_not_said_to_be_nothing() {
-        let (nothing, _) = no_entry(Connection::Live, Older::None);
+        let (nothing, _) = no_entry(Connection::Live, Older::None, &Filter::default());
         assert_eq!(nothing, "Nothing happened yet, Komrade.");
-        let of_traffic = no_entry(Connection::Live, Older::NotListed);
+        let of_traffic = no_entry(Connection::Live, Older::NotListed, &Filter::default());
         let expected = (
             "No fact is among the last entries.",
             "Older entries are not listed here.",
         );
         assert_eq!(of_traffic, expected);
+        let narrowed = Filter {
+            words: "links".to_owned(),
+            ..Filter::default()
+        };
+        let why = |older| no_entry(Connection::Live, older, &narrowed);
+        assert_eq!(why(Older::None), ("No entry has all of this.", ""));
+        let expected = (
+            "No entry has all of this.",
+            "Older entries are not listed here.",
+        );
+        assert_eq!(why(Older::NotListed), expected);
     }
 
     #[test]

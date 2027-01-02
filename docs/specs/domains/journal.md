@@ -6,8 +6,9 @@ I read it from a number onward and miss nothing, in HQ's journal place and with 
 It is [for me alone](#who-reads-it): no agent and no Komrade reads it.
 
 *Built today*, in [steps C1 and C3](../plan.md#c1-the-first-slice): the daemon records what review, the workspaces, the sessions and the Walkie Talkie of one machine say, [keeps it](#how-an-entry-is-kept), and `komrade journal` prints the last entries or those since one of them, and follows them.
-In HQ the [facts of the tail](#what-is-built-of-it) are a place.
-The filters, the totals and the journal of the fleet are the target, and [the plan](../plan.md) builds them in phase C and later.
+The live state says what is left at each forge.
+In HQ the [last entries](#what-is-built-of-it) are a place, with a filter.
+A filter of the CLI and of the daemon, the totals and the journal of the fleet are the target, and [the plan](../plan.md) builds them in phase C and later.
 The design was first written as [issue #111](https://github.com/cruxy-eu/komrade/issues/111), which asked how many calls komrade makes to GitHub and where to see them.
 
 ## Entry
@@ -20,6 +21,7 @@ An entry is one fact, in komrade's words.
 | Machine | The machine whose daemon kept it. With the number, it identifies the entry. | `minipc` |
 | When | The moment its daemon heard of it, by the clock of that machine. A merge and what an agent became may be heard of later, so their kinds say when they happened. | `2026-12-11T13:58:02Z` |
 | Actor | Who did it. See [actor](#actor). | `claude@komrade/fix-inbox` |
+| Class | Whether it is a [fact or traffic](#facts-and-traffic), which its kind says. | `fact` |
 | Kind | What happened, from a closed set, with the fields of that kind. See [kinds](#kinds). | `message-sent` |
 | Subject | What it happened to, when it has one: a workspace, a session, a change, a task, a machine, a forge. | `komrade/fix-inbox` |
 | Conversation | What the entries of one exchange share, when there is one: the safehouse of a message, the dispatch of a worker. | the safehouse `kafka-4` |
@@ -62,6 +64,8 @@ Every kind is of one of two classes, by which a reader tells them apart.
 - **A fact is something someone did**: an operation, a review, a session that started, a message, a pairing.
 - **Traffic is komrade's own chatter**: a call to a forge, a delivery of a source, a message handed to another machine.
 
+The daemon sends the class with each entry, so a reader also knows it of a kind that it does not know.
+It follows from the kind and is not kept.
 Both are kept for as long: see [retention](#retention).
 
 ## Kinds
@@ -83,7 +87,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `session-started`, `session-ended` | fact | The session, its agent CLI and model when it has one | `komrade_session`, on the machine |
 | `main-session-named` | fact | The session that I named the main one of its workspace | `komrade_session`, on the machine |
 | `session-status-changed` | fact | The session, the status it left, the status it took, what it waits for when it is blocked, and when it became so, as the agent said it | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done, failed or none |
-| `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse | `komrade_walkie_talkie`, at the sender's side |
+| `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse, and the message that it replies to, when it replies to one | `komrade_walkie_talkie`, at the sender's side |
 | `message-handed-over` | traffic | The message's id, the address it was handed to | `komrade_walkie_talkie` |
 | `task-ready` | fact | The task, its mission, its project and its factory | `komrade_orchestration`, at the hub |
 | `task-dispatched` | fact | The task, the dispatch, its attempt, the worker's session | `komrade_orchestration`, at the hub |
@@ -98,7 +102,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 
 - **The fields of a kind stand next to those that every entry has**, so none has the name of one of them.
 - **A kind that a reader does not know reads as unknown.**
-  An older HQ shows such an entry by its number, its time, its actor and its subject, and skips its fields.
+  An older HQ shows such an entry by its number, its time, its class, its actor and its subject, and skips its fields.
 - **What is left of a budget can go up from one entry to the next.**
   GitHub counts one login in several windows at once, each with its own reset, and an entry says what is left in the one that its question was counted in.
 - **Not every status is an entry.**
@@ -120,8 +124,10 @@ Each kind has its own fields, and the feature that states it is the one that did
 - **The newest entry of a session is not its status.**
   An agent that is done has its entry also while a helper of it waits for me, and [the card](sessions.md#status) shows the helper.
 - **The text of a message is never an entry.**
-  `message-sent` says that a message went from whom to whom, of which type, in which safehouse.
+  `message-sent` says that a message went from whom to whom, of which type, in which safehouse, and which message it replies to.
   What it said is in [the Walkie Talkie](walkie-talkie.md).
+- **A message that replies to none says so, and an entry from before entries said it does not.**
+  Of such an entry it is not known whether the message is a reply, and a reader says that, and never that it is none.
 
 ## How an entry gets there
 
@@ -212,12 +218,33 @@ flowchart LR
   An answer says whether its entries are kept, and `komrade journal` names none of them while they are not.
 - **The tail is live state.**
   The journal's live stream sends the last entries, then each new one as it is kept, as every feature of the control plane does.
-  With it come the totals per kind and hour, and the last budget of each forge.
+  With it come the [last budget of each forge](#the-budget-of-a-forge) and until when it refuses, and in the target the totals per kind and hour.
 - **A reader filters.**
   By kind, actor, machine, subject, conversation, and words in any order.
   A filter is the reader's own: the journal keeps everything and sends what is asked.
 
-The feature `journal` serves this on the control plane: the operation `read` (the entries after one of them; by a filter in the target) and the live state (`tail`, `totals`, `budgets`).
+### The budget of a forge
+
+- **The live state says what each forge said last of its budget**: what was left, out of how much, when it is full again, and when it said so.
+  The daemon takes it from the `forge-asked` entries as it shows them, and sends it right after the entry.
+- **It stays when its entry leaves the tail**, for as long as the daemon runs.
+- **An answer that does not say what is left changes nothing in the budget**, and neither does a forge that refuses or cannot be reached.
+  What it said before is still the last that is known.
+  An answer that is of no use and still says what is left does count, because the question may have cost points.
+- **The live state also says until when a forge refuses**, as it said last.
+  What was left says nothing of that: `gh` or an agent can use up the same login.
+  The refusal stays until the forge answers, or its moment is over, which whoever shows it can tell by a clock.
+  A question that got no answer does not end it.
+- **A forge that never says it has none.**
+- **After a restart it is what the tail says**, the last [`journal.tail`](#retention) entries.
+  A forge that said it only before those has none until it is asked again and says so.
+  *Assumed*: the daemon does not search the whole archive for it, because a budget that old was full again long ago.
+- **It is never counted on.**
+  Once the moment at which it is full again is over, it is full, and the daemon sends nothing then: whoever shows it has a clock.
+- **Where a forge counts me in several budgets, it is the one of the last question.**
+  So what is left can go up, as it can [from one entry to the next](#kinds).
+
+The feature `journal` serves this on the control plane: the operation `read` (the entries after one of them; by a filter in the target) and the live state (`tail`, `totals`, `budgets`, `refusals`).
 `komrade journal` prints the tail and follows it, for me and for my scripts.
 
 ### Who reads it
@@ -300,11 +327,19 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
 ### What is built of it
 
 - **The place lists the facts of the tail**, by day and the newest on top: when, who, what and where.
-  What a forge was asked is traffic, and is not listed yet.
+  `A` lists the traffic too, and then the facts alone again.
+- **I filter in HQ, and the daemon sends what it always does.**
+  `/` goes to the words, and an entry has each of them, in any order, in what its line says or in its topic.
+  Who, What and Where each drop their choices: who did something in the tail, the topics, and the projects.
+  All of it holds together, and `esc` ends it once I am at no entry.
+  The filter stays as it is while I am in another place, and is gone with the window.
+- **A topic is some kinds that I look for together**: agents, sessions, messages, workspaces, branches, pull requests, reviews and the daemon, and with the traffic also messages that were handed over and calls to forges.
+- **An entry of a branch or a pull request has a repository and no project**, because it names no workspace.
+  Where has the repositories next to the projects for that.
 - **An entry opens next to the list**, with what it holds.
   `G` `W` goes to its workspace, where it names one.
 - **Nothing moves while I read.**
-  While I am at an entry or further down, what comes waits, and a button says how many came and goes to them.
+  While I am at an entry, further down or in a menu, what comes waits, and a button says how many came that the filter lets in, and goes to them.
 - **The journal is followed only while its place is in front.**
   Once I leave it, HQ lets go of the entries.
 - **What is older than the tail is not listed**, and the last line says so.
