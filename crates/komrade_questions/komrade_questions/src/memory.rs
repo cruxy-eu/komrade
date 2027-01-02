@@ -37,7 +37,7 @@ impl MemoryQuestionStore {
 
     /// Has everything that is asked of it fail for `reason`, until it [works again](Self::works_again).
     pub fn fails(&self, reason: &str) {
-        self.held().fails = Some(QuestionStoreError {
+        self.held().fails = Some(QuestionStoreError::Unavailable {
             reason: reason.to_owned(),
         });
     }

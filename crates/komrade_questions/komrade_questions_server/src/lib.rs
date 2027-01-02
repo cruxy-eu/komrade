@@ -369,7 +369,7 @@ impl QuestionsServer {
             Ok(Some(LogRow::Unreadable { reason, .. })) => Err(not_read(reason)),
             // Whoever takes the answer says that there is none.
             Ok(None) => Ok(()),
-            Err(error) => Err(not_read(error.reason)),
+            Err(error) => Err(not_read(error.into_reason())),
         }
     }
 
@@ -383,7 +383,7 @@ impl QuestionsServer {
         }
         let read = self.log.one(id.clone()).await;
         let read = read.map_err(|error| api::ReadQuestionError::NotRead {
-            reason: error.reason,
+            reason: error.into_reason(),
         })?;
         match read {
             Some(row) => Ok(wire::one_of_the_log(row)),
@@ -409,7 +409,7 @@ impl QuestionsServer {
         let api::ReadLog { before } = read;
         let page = self.log.read(before.clone()).await;
         let page = page.map_err(|error| api::ReadLogError::NotRead {
-            reason: error.reason,
+            reason: error.into_reason(),
         })?;
         let keeping = wire::keeping(self.shared.held().questions.keeping());
         match (page, before) {

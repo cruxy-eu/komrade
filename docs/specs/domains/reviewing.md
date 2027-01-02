@@ -766,7 +766,7 @@ No `archive.db` may stay then: a later komrade that finds one never looks at `wo
 - **Damage elsewhere is met by whoever reads there**, who hears that the file is damaged.
   The rest of the archive goes on.
 - **What is damaged is not asked for again and again.**
-  A [wait for mail](walkie-talkie.md#waiting-for-mail) ends and says why, and the journal is not tried again.
+  A [wait for mail](walkie-talkie.md#waiting-for-mail) ends and says why, the journal is not tried again, and [a question](questions.md#what-is-kept) only when it changed.
   When an archive is only not available now, each goes on trying.
 - **A message that is sent again while the file is damaged is not said to have been sent before.**
   Nobody can know.

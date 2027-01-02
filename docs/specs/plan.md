@@ -785,7 +785,7 @@ Delivers:
 - **Whoever waits is woken by the holder of what arrived**, before many agents wait at once.
   Built: a message has only those look again [whose mail it is](domains/walkie-talkie.md#waiting-for-mail).
 - **An archive that is damaged for good is told from one that cannot be read now.**
-  Until then every error of the database counts as the second, so a wait asks again for as long as it lasts.
+  Built for the mail, the journal and the questions: [none of them asks a damaged archive again and again](domains/reviewing.md#an-archive-that-is-damaged).
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
   Built, with `komrade session main <session>`: an older session that runs its first agent takes over nothing.
 - **What a feature does after the bus of the daemon dropped events** is one question for all of them.

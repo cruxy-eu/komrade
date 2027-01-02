@@ -318,6 +318,7 @@ A question is told to other features by its ID and its session: that it was aske
   When the archive fails, or takes longer than two seconds, the answer goes to its agent all the same.
 - **That something is not kept is said**: in the live state, by `komrade questions` and `komrade answer`, and in the log of the daemon.
   What was missed is tried again, after a second at first and once a minute at most, and is lost when the daemon stops before that.
+  Where the archive [is damaged](reviewing.md#an-archive-that-is-damaged), a question is tried again only when something changed in it, and the others are saved as before.
   What was asked in a dialog and what that ended with is not: it is still on disk, where the hooks left it, for the next daemon.
 - **An open one that cannot be read is said in the list**, as "1 question cannot be read by this komrade", until it is asked again.
 - One that is [refused](#the-states) for its size, or because its session has too many open, was never on the list and is not kept.
