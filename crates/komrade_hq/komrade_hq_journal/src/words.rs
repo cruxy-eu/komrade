@@ -592,7 +592,7 @@ pub fn no_entry(
 ) -> (&'static str, &'static str) {
     match connection {
         Connection::Live => {
-            let line = match (filter.is_narrowed(), &filter.forge, older) {
+            let line = match (filter.is_narrowed(), filter.forge(), older) {
                 (true, _, _) => "No entry has all of this.",
                 (false, Some(_), Older::None) => "This forge was asked nothing yet.",
                 (false, Some(_), Older::NotListed) => {

@@ -24,7 +24,7 @@ pub mod ui;
 pub mod words;
 
 pub use commands::{COMMANDS, FIELD_KEYS};
-pub use filter::{Choice, Column, Filter, Menu, Shown, Topic, Within};
+pub use filter::{Choice, Column, Filter, Listed, Menu, Shown, Topic, Within};
 pub use lines::{Line, lines};
 pub use state::{
     JournalCommand, JournalEvent, JournalInput, JournalMessage, JournalState, JournalView, Kept,

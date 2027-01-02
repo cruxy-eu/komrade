@@ -22,7 +22,7 @@ pub(super) fn meters(view: &JournalView, clock: Clock, theme: &Theme, run: &Run)
         0 | 1 => Length::Whole,
         _ => Length::Short,
     };
-    let listed = view.filter.forge.as_ref();
+    let listed = view.filter.forge();
     let meters = meters.into_iter().map(|it| {
         let is_listed = listed == Some(&it.host);
         meter(it, is_listed, length, clock, theme, run)
@@ -49,7 +49,7 @@ fn meter(
     let Meter { host, stands } = of;
     let (first, rest) = stands.says(length, clock);
     let colour = match stands {
-        Stands::Left { .. } | Stands::WasFull { .. } => theme.text_2,
+        Stands::Left { .. } | Stands::LeftThen { .. } | Stands::WasFull { .. } => theme.text_2,
         Stands::Refused { .. } => theme.orange,
     };
     let bar = div()

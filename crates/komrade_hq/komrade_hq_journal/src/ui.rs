@@ -276,7 +276,7 @@ impl JournalPane {
         }
         let (entries, theme, run) = (Arc::clone(entries), theme.clone(), Rc::clone(run));
         let (selected, reading_at) = (view.place(), view.reading_at);
-        let row = match view.filter.forge {
+        let row = match view.filter.forge() {
             Some(_) => asked::row,
             None => row,
         };
@@ -388,7 +388,7 @@ fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room) -> E {
 
 /// The line that says what each column has.
 fn names(pane: &JournalPane, view: &JournalView, room: Room, theme: &Theme, run: &Run) -> Div {
-    match view.filter.forge {
+    match view.filter.forge() {
         Some(_) => asked::names(room)
             .border_color(theme.line)
             .text_size(theme.small_size)

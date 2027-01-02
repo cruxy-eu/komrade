@@ -2673,7 +2673,7 @@ mod tests {
             click(&mut cx, row.origin + gpui::point(px(30.), px(10.)), 1);
             let back = cx.debug_bounds("back-to-the-journal").expect("it is drawn");
             click(&mut cx, back.center(), 1);
-            assert_eq!(journal(&hq, &mut cx).filter.forge, None);
+            assert_eq!(journal(&hq, &mut cx).filter.forge(), None);
         }
     }
 

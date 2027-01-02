@@ -339,7 +339,8 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
 - **The head has a meter for each forge**: how much is left of its budget, or until when it refuses.
   A refusal comes first, whatever was left before.
   Once the moment is over at which a budget is full again, what was left holds no longer, so the meter says "was full at 14:11" until the forge is asked again.
-  A budget that was full again before the forge said so means that the clock of this machine is off, and then no moment is shown.
+  A budget that was full again before the forge said so means that the clock of this machine is off, and then no moment is shown at which it is full again.
+  An hour after the forge said what was left, the meter then says when that was: "4 944 left at 13:00".
   *Assumed*: a forge that never said what is left and does not refuse has no meter, and next to another meter one leaves out how much there is in all.
 - **A press on the meter lists what that forge was asked**: when, what, why, how long it took, what it cost and what was left.
   A line over it says how many calls there were in the last hour, what they cost, and when the budget is full again.

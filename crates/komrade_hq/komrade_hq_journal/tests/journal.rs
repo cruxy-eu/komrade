@@ -395,7 +395,10 @@ fn a_shows_everything_and_then_the_facts_again() {
     let mut journal = over(1..=4);
     does(&mut journal, JournalCommand::Next);
     press(&mut journal, "a");
-    assert_eq!(journal.view().filter.shown, Shown::Everything);
+    assert_eq!(
+        journal.view().filter.of_the_journal(),
+        Some(Shown::Everything)
+    );
     assert_eq!(listed(journal.view()), [4, 3, 2, 1]);
     assert_eq!(selected(journal.view()), None, "it begins at the newest");
 
@@ -629,6 +632,30 @@ fn a_meter_lists_what_its_forge_was_asked_and_then_the_journal_again() {
     does(&mut journal, github());
     does(&mut journal, JournalCommand::Show(Shown::Everything));
     assert_eq!(listed(journal.view()), [5, 4, 3, 2]);
+}
+
+#[test]
+fn what_ends_a_filter_or_leads_back_is_offered_in_the_journal_alone() {
+    let words = JournalCommand::FilterByWords("titles".to_owned());
+    for (filtered_by, ends_it) in [
+        (words, JournalCommand::Widen),
+        (
+            JournalCommand::ShowNextForge,
+            JournalCommand::BackToTheJournal,
+        ),
+    ] {
+        let mut journal = over_two_forges();
+        does(&mut journal, filtered_by);
+        let is_offered = |journal: &JournalState| {
+            let mut offers = journal.commands().into_iter();
+            offers.any(|it| it.command == ends_it)
+        };
+        assert!(is_offered(&journal), "{ends_it:?}");
+
+        journal.handle(JournalInput::InSight(Sight::Away));
+
+        assert!(!is_offered(&journal), "{ends_it:?}");
+    }
 }
 
 #[test]

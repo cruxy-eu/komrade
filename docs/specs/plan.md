@@ -958,8 +958,7 @@ Delivers:
   2. The [filter](domains/journal.md#what-is-built-of-it), in HQ alone.
      Built.
   3. The [budget of each forge](domains/journal.md#the-budget-of-a-forge).
-     The live state of the journal says it.
-     In HQ it is still to come.
+     Built: the live state of the journal says it, and the head of the place has a meter for each forge.
   4. The conversation: which message an entry replies to is kept, and drawn as a thread.
      Built: an entry of a message keeps and says which one it replies to, and `komrade journal` prints it.
      Not yet: the thread in HQ.

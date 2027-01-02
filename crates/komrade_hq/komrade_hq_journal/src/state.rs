@@ -165,7 +165,7 @@ impl JournalView {
 
     /// What the forge was asked lately whose questions are listed.
     pub fn lately(&self, now: Timestamp) -> Option<Lately> {
-        let host = self.filter.forge.as_ref()?;
+        let host = self.filter.forge()?;
         Some(Lately::at(host, self.tail.as_deref()?, now))
     }
 }
@@ -435,11 +435,7 @@ impl JournalState {
             }),
             JournalCommand::PressMeter(host) => self.filters(|filter| {
                 let pressed = Some(host);
-                filter.goes_to(if filter.forge == pressed {
-                    None
-                } else {
-                    pressed
-                });
+                filter.goes_to(pressed.filter(|it| filter.forge() != Some(it)));
             }),
             JournalCommand::ShowNextForge => {
                 let next = self.next_forge();
@@ -448,7 +444,7 @@ impl JournalState {
             JournalCommand::BackToTheJournal => self.filters(|filter| filter.goes_to(None)),
             JournalCommand::ShowTheOther => self.filters(|filter| {
                 filter.goes_to(None);
-                filter.shows(match filter.shown {
+                filter.shows(match filter.shown() {
                     Shown::Facts => Shown::Everything,
                     Shown::Everything => Shown::Facts,
                 });
@@ -517,7 +513,7 @@ impl JournalState {
     fn next_forge(&self) -> Option<ForgeHost> {
         let (_, tail) = self.said.as_ref()?;
         let mut forges = forges(tail).into_iter();
-        let listed = self.view.filter.forge.as_ref();
+        let listed = self.view.filter.forge();
         let next = forges.find(|it| listed.is_none_or(|listed| *it > listed));
         next.cloned()
     }
@@ -566,7 +562,7 @@ impl JournalState {
     }
 
     pub(crate) fn lists_a_forge(&self) -> bool {
-        self.view.filter.forge.is_some()
+        self.view.filter.forge().is_some()
     }
 
     /// Whether Who, What and Where are there to choose from. The list of a forge has other columns.

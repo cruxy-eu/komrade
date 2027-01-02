@@ -24,6 +24,12 @@ pub enum Stands {
         remaining: u32,
         limit: u32,
     },
+    /// So much was left then. It is not known when the budget is full again, and it may have been since.
+    LeftThen {
+        remaining: u32,
+        limit: u32,
+        at: Timestamp,
+    },
     /// The budget was full then, and nobody asked since. What was left before holds no longer, and somebody else may have
     /// used some of it.
     WasFull {
@@ -38,7 +44,7 @@ pub enum Stands {
 impl Meter {
     /// The forges that said what is left or that refuse now, by the names of their hosts.
     pub fn of_each(tail: &Tail, now: Timestamp) -> Vec<Self> {
-        let meters = forges(tail).into_iter().filter_map(|host| {
+        let meters = with_a_say(tail).into_iter().filter_map(|host| {
             let stands = Stands::at(host, tail, now)?;
             let host = host.clone();
             Some(Self { host, stands })
@@ -47,11 +53,21 @@ impl Meter {
     }
 }
 
+/// The forges that said what is left or that refused, by the names of their hosts. It is asked for each time the head is
+/// drawn, so it does not go through the entries.
+fn with_a_say(tail: &Tail) -> Vec<&ForgeHost> {
+    let budgets = tail.budgets.iter().map(|it| &it.host);
+    each(budgets.chain(tail.refusals.iter().map(|it| &it.host)))
+}
+
 /// The forges that the journal knows of, by the names of their hosts.
 pub(crate) fn forges(tail: &Tail) -> Vec<&ForgeHost> {
-    let mut hosts: Vec<&ForgeHost> = tail.budgets.iter().map(|it| &it.host).collect();
-    hosts.extend(tail.refusals.iter().map(|it| &it.host));
-    hosts.extend(tail.entries.iter().filter_map(asked_of));
+    let asked = tail.entries.iter().filter_map(asked_of);
+    each(with_a_say(tail).into_iter().chain(asked))
+}
+
+fn each<'a>(hosts: impl Iterator<Item = &'a ForgeHost>) -> Vec<&'a ForgeHost> {
+    let mut hosts: Vec<&ForgeHost> = hosts.collect();
     hosts.sort_unstable();
     hosts.dedup();
     hosts
@@ -64,6 +80,9 @@ pub enum Length {
     /// Without how much there is in all, for when several stand next to each other.
     Short,
 }
+
+/// A budget is full again an hour after it was begun, so what was left is not true for longer.
+const HOLDS_FOR: TimeDelta = TimeDelta::hours(1);
 
 impl Stands {
     /// What the meter says: what matters of it, and the rest of the sentence.
@@ -81,6 +100,10 @@ impl Stands {
                 };
                 (number(remaining.into()), rest)
             }
+            Self::LeftThen { remaining, at, .. } => (
+                number(remaining.into()),
+                format!("left at {}", moment(at, clock)),
+            ),
         }
     }
 
@@ -92,22 +115,30 @@ impl Stands {
             });
         }
         let budget = budget_of(host, tail)?;
+        let (remaining, limit) = (budget.remaining, budget.limit);
         Some(match FullAgain::of(budget, now) {
             Some(FullAgain::Was(at)) => Self::WasFull { at },
-            Some(FullAgain::At(_)) | None => Self::Left {
-                remaining: budget.remaining,
-                limit: budget.limit,
+            None if now - budget.said_at > HOLDS_FOR => Self::LeftThen {
+                remaining,
+                limit,
+                at: budget.said_at,
             },
+            Some(FullAgain::At(_)) | None => Self::Left { remaining, limit },
         })
     }
 
     /// How much of the meter is filled, from 0 to 1. Nothing is while the forge refuses.
     pub fn filled(self) -> f32 {
         match self {
-            Self::Refused { .. } | Self::Left { limit: 0, .. } => 0.,
+            Self::Refused { .. }
+            | Self::Left { limit: 0, .. }
+            | Self::LeftThen { limit: 0, .. } => 0.,
             Self::WasFull { .. } => 1.,
             #[expect(clippy::cast_precision_loss, reason = "it is drawn")]
-            Self::Left { remaining, limit } => (remaining as f32 / limit as f32).min(1.),
+            Self::Left { remaining, limit }
+            | Self::LeftThen {
+                remaining, limit, ..
+            } => (remaining as f32 / limit as f32).min(1.),
         }
     }
 }
@@ -538,7 +569,6 @@ mod tests {
     fn no_moment_is_shown_when_the_budget_was_full_before_the_forge_said_so() {
         // It was said at 13:00.
         let tail = tail(vec![], vec![budget(GITHUB, 4944, "12:59:59")]);
-        assert_eq!(stands(&tail), [(GITHUB.to_owned(), left(4944))]);
         let lately = Lately::at(&host(GITHUB), &tail, clock().now);
         assert_eq!(lately.says(clock()), "0 calls in the last hour.");
 
@@ -546,6 +576,19 @@ mod tests {
         let fields = fields(&late, clock()).into_iter().map(|(label, _)| label);
         let fields: Vec<&str> = fields.collect();
         assert_eq!(fields, ["Asked", "Because", "Took", "Cost", "Left"]);
+    }
+
+    #[test]
+    fn with_a_clock_that_is_off_what_is_left_says_after_an_hour_when_it_was_said() {
+        // It was said at 13:00.
+        let tail = tail(vec![], vec![budget(GITHUB, 4944, "12:59:59")]);
+        let says = |now| {
+            let meters = Meter::of_each(&tail, now);
+            let (first, rest) = meters[0].stands.says(Length::Whole, clock());
+            format!("{first} {rest}").replace('\u{a0}', " ")
+        };
+        assert_eq!(says(at("14:00:00")), "4 944 of 5 000 left");
+        assert_eq!(says(at("14:00:01")), "4 944 left at 13:00");
     }
 
     #[test]

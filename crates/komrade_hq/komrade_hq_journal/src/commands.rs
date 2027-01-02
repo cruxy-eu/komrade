@@ -113,7 +113,9 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         Group::Journal,
         Kind::Moves,
         JournalCommand::Widen,
-        |journal: &JournalState| journal.is_narrowed() && !journal.is_at_an_entry(),
+        |journal: &JournalState| {
+            journal.is_in_front() && journal.is_narrowed() && !journal.is_at_an_entry()
+        },
     )
     .with_symbol(Symbol::Filter)
     .with_keys("esc", &["escape"]),
@@ -123,7 +125,10 @@ pub const COMMANDS: &[Named<JournalCommand, JournalState>] = &[
         Kind::Moves,
         JournalCommand::BackToTheJournal,
         |journal: &JournalState| {
-            journal.lists_a_forge() && !journal.is_narrowed() && !journal.is_at_an_entry()
+            journal.is_in_front()
+                && journal.lists_a_forge()
+                && !journal.is_narrowed()
+                && !journal.is_at_an_entry()
         },
     )
     .with_keys("esc", &["escape"]),
