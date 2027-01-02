@@ -362,7 +362,8 @@ fn leads_to(choice: &DialogChoice) -> Option<QuestionText> {
 /// A preview as its dialog shows it, in letters of one width. One that has a block of code says itself what is code.
 fn as_code(preview: &str) -> String {
     const FENCE: &str = "```";
-    match preview.contains(FENCE) {
+    // Only at the beginning of a line do the marks open a block of code, or close the one that stands around it.
+    match preview.lines().any(|it| it.trim_start().starts_with(FENCE)) {
         true => preview.to_owned(),
         false => format!("{FENCE}\n{}\n{FENCE}", preview.trim_end()),
     }
@@ -746,5 +747,8 @@ mod tests {
         assert_eq!(of(None, None), None);
         let fenced = Some("So:\n```rust\nlet a;\n```");
         assert_eq!(of(None, fenced).as_deref(), fenced);
+        let inside = "// it opens with ```\nlet a;";
+        let all = format!("```\n{inside}\n```");
+        assert_eq!(of(None, Some(inside)).as_deref(), Some(all.as_str()));
     }
 }

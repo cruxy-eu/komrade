@@ -717,7 +717,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 17 | [The diffs that my reviews name](#kept-diff). Nothing that is there changes. |
 | 18 | When the first agent ran in [a session](sessions.md#session) and when I named it the main one, in the document of its record, and an entry of the journal for the second. No table changed, for the same reason as 15. |
 | 19 | [Finished reviews](#review-log), in the document of a review log, and the number of the last one that set the seen mark, in the document of the marks. And the word of the journal for a verdict. No table changed: a build from before cannot read such a log or entry, and would write the marks back without the number. |
-| 20 | [The code that a question is about](questions.md#the-code-it-is-about), in the document of that question. No table changed: a build from before cannot read such a question. |
+| 20 | [The code that a question is about](questions.md#the-code-it-is-about), in the document of that question. No table changed: a build from before cannot read such a question. Since then what an answer leads to and why one is recommended have several lines too, which needs no version of its own: the form is the same, and a build from before shows them as one line. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.

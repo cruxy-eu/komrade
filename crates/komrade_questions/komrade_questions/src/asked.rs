@@ -129,11 +129,12 @@ impl Advice {
     }
 }
 
-/// `text` with its lines, when it says something.
+/// `text` with its lines, when it says something. Its first line keeps its indent, which may be that of code.
 fn said_in_lines(text: &str, most: usize) -> Option<Line> {
     let text = several_lines(text);
-    let text = text.trim();
-    (!text.is_empty()).then(|| Line::cut(text.to_owned(), most))
+    let says = text.find(|it: char| !it.is_whitespace())?;
+    let start = text[..says].rfind('\n').map_or(0, |at| at + 1);
+    Some(Line::cut(text[start..].trim_end().to_owned(), most))
 }
 
 /// `text` in one line, when it says something.
@@ -238,10 +239,8 @@ impl Part {
 
     /// The same with what is good to know for it. A dialog has none.
     pub fn with_background(self, background: &str) -> Self {
-        let background = several_lines(background).trim().to_owned();
         Self {
-            background: (!background.is_empty())
-                .then(|| Line::cut(background, Self::BACKGROUND_LONGEST)),
+            background: said_in_lines(background, Self::BACKGROUND_LONGEST),
             ..self
         }
     }
@@ -394,6 +393,13 @@ mod tests {
             panic!("it recommends one")
         };
         assert_eq!(why.unwrap().as_str(), SKETCH);
+
+        let code = "    let a;\n    let b;";
+        let typed = format!(" \n{code}\n\n");
+        let choice = Choice::new("the reader", Some(&typed));
+        assert_eq!(choice.leads_to().unwrap().as_str(), code);
+        let with = part("Which one?").with_background(&typed);
+        assert_eq!(with.background().unwrap().as_str(), code);
 
         let long = Choice::new(
             "the reader",
