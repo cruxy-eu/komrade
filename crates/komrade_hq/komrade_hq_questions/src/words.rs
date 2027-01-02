@@ -183,14 +183,14 @@ pub fn in_its_terminal(question: &Question) -> &'static str {
     }
 }
 
-/// What an agent wrote, as it is drawn.
-pub fn written(text: &QuestionText) -> Vec<Block> {
-    komrade_hq_prose::read_every_word(text.as_str(), &Limits::default())
+/// What an agent wrote, as it is drawn with what is `left` for its question.
+pub fn written(text: &QuestionText, left: &mut Limits) -> Vec<Block> {
+    komrade_hq_prose::read_every_word(text.as_str(), left)
 }
 
 /// What is asked, as it is drawn: all of it is as large as a title, so a heading in it is none.
-pub fn written_as_a_title(text: &QuestionText) -> Vec<Block> {
-    let blocks = written(text).into_iter();
+pub fn written_as_a_title(text: &QuestionText, left: &mut Limits) -> Vec<Block> {
+    let blocks = written(text, left).into_iter();
     let blocks = blocks.map(|it| match it.what {
         What::Heading(text) => Block {
             what: What::Text(text),
@@ -212,13 +212,13 @@ pub fn without_marks(text: &QuestionText) -> String {
 }
 
 /// Why its agent recommends an answer.
-pub fn because(why: &QuestionText) -> Vec<Block> {
-    komrade_hq_prose::led_by("Because ", written(why))
+pub fn because(why: &QuestionText, left: &mut Limits) -> Vec<Block> {
+    komrade_hq_prose::led_by("Because ", written(why, left))
 }
 
 /// Why its agent recommends none.
-pub fn recommends_nothing(why: &QuestionText) -> Vec<Block> {
-    komrade_hq_prose::led_by("It recommends nothing: ", written(why))
+pub fn recommends_nothing(why: &QuestionText, left: &mut Limits) -> Vec<Block> {
+    komrade_hq_prose::led_by("It recommends nothing: ", written(why, left))
 }
 
 /// It says how it was then: an agent that started there since may have read it.

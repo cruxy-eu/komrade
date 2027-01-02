@@ -932,11 +932,17 @@ The Briefing is a [place](#places) without any list, so one question has the win
 - **A key that I hold brings the next question only when the one before is there.**
 - **Nothing moves by itself.**
   A question that comes joins at the end with a bar of its own, and one that waits no more stays and says so.
-- **What an agent wrote is drawn as Markdown**: the question, its background, each answer with what it leads to, and why it recommends one.
+- **What an agent wrote is drawn as Markdown**: the question, its background, a plan in its box, each answer with what it leads to, and why it recommends one.
   It is read as in [the overview](#the-overview): a link opens only when it goes to `http` or `https`, no image is loaded, and code is never wrapped.
   A tag of HTML is no tag there but words, because an agent asks about a `Vec<Order>` without marking it as code.
   A line such as `[port]: 9100`, which Markdown takes for the address of a link and draws nowhere, is shown as it was written.
-- *Assumed*: **of one text 200 blocks and 600 cells of tables are drawn**, because all of it is drawn in every frame, and what is past that is plain text.
+  So is a row of a table that has more cells than there are columns, and what stands behind the marks that open a block of code when it is more than the name of a language.
+  So is a link that goes to no page of the web, such as `[the cleanup](scripts/drop-tables.sh)`, and the title of one that does stands behind its words.
+  What stands between single stars or underscores is slanted and keeps them, so that none is lost of a path, a glob or a product.
+  What stands between double stars is strong without them when it begins and ends as words do and touches no other word, and otherwise they are shown.
+  Two underscores are always shown, and so is a backslash in a path.
+  The steps of a list keep the numbers that they were written with, those that are tasks too.
+- *Assumed*: **of all texts of a question together 200 blocks and 600 cells of tables are drawn**, because all of it is drawn in every frame, and what is past that is plain text.
 - **A character that nobody sees, or that turns the writing round, is in no text and in no address**, also where Markdown spells it, as in `&#x202e;`.
   A link with one goes nowhere.
 - **Over a block of code in such a text stands "Sketch"**, in quiet letters: its agent wrote it, and it is in no file.
@@ -1607,7 +1613,7 @@ Until I can, only resolving the stamp clears "answered" and takes it out of the 
   When it opens, it comes into sight with its line, and what I look at stays where it is when one above it opens or closes.
 - **It has all that was said, the first thing first**, each with who said it and when.
   *Assumed*: an agent has the name of its workspace while it is the only one there, and otherwise the name of its session, and is "An agent" when that session is not known.
-  Its Markdown is drawn as in [the overview](#the-overview), and a link opens its page.
+  Its Markdown is drawn as that of [a question](#the-briefing), which leaves out nothing that was written, and a link opens its page.
 - **A word that comes while it is open is added to it.**
 - **It closes when its stamp is resolved**, or when I go to another workspace.
   While the code does not show its line it is out of sight, and it is there again with the line.

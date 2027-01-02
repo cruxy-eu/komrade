@@ -5,6 +5,7 @@ use std::sync::Arc;
 use komrade_hq_change::{
     AnswerCommand, ListCommand, OpenAnswer, RowStands, SaidBy, Strength, Talk, words,
 };
+use komrade_hq_prose::What;
 use komrade_kernel::SessionId;
 use komrade_review_api::{Reply, ReplyBy, ReplyStands, ResolvedBy, Verdict};
 
@@ -239,6 +240,24 @@ fn an_open_answer_says_what_comes_and_is_not_made_again_for_anything_else() {
     let says = &open(&hq).expect("it is still open").says;
     assert_eq!(says.len(), 2);
     assert_eq!(says[1].by, SaidBy::Somebody);
+}
+
+#[test]
+fn an_answer_leaves_out_no_word_that_the_agent_wrote() {
+    let mut thread = sent(2, new(lines(5, 1)));
+    let text = "Return Vec<Order>.\n\n[port]: 9100";
+    thread.thread.replies.push(says(102, by_the_agent(), text));
+    let mut hq = with(&[thread]);
+    toggles(&mut hq, 2);
+    let said = &open(&hq).expect("it is open").says[0].text;
+    let words: Vec<String> = said
+        .iter()
+        .map(|block| match &block.what {
+            What::Text(spans) => spans.iter().map(|it| it.text.as_str()).collect(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(words, ["Return Vec<Order>.", "[port]: 9100"]);
 }
 
 #[test]

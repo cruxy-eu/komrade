@@ -4,8 +4,8 @@
 //! is never more than its words, and a link goes to a page of the web or nowhere. The blocks hold no blocks: one says how
 //! far it is set in, so no text can nest deeper than whoever draws it can follow.
 //!
-//! A text of a forge is read as the forge shows it, by [`read`]. One that an agent wrote for komrade is read by
-//! [`read_every_word`], which leaves nothing out.
+//! A text of a forge is read as the forge shows it, by [`read`]. One that was written for komrade, by an agent or by me,
+//! is read by [`read_every_word`], which leaves nothing out.
 //!
 //! It is read where the window is drawn, so what it costs has to grow with the length of the text and no faster, whatever
 //! that text is. The `work` of a reader counts it, and the tests hold it down for the worst texts.
@@ -19,6 +19,7 @@ pub mod ui;
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::iter::Peekable;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -182,16 +183,17 @@ pub struct Style {
     pub code: bool,
 }
 
-/// How much of one text is drawn as Markdown. What is past it is plain text, as it was written.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// How much is drawn as Markdown of texts that are shown together. Each that is read takes its part of it, and what is past
+/// it is plain text, as it was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub blocks: usize,
-    /// Of all its tables together.
+    /// Of all tables together.
     pub cells: usize,
 }
 
 impl Default for Limits {
-    /// More than a question needs, and little enough to draw in every frame.
+    /// More than anybody reads at once, and little enough to draw in every frame.
     fn default() -> Self {
         Self {
             blocks: 200,
@@ -202,26 +204,37 @@ impl Default for Limits {
 
 /// What a text is read as.
 #[derive(Debug, Clone, Copy)]
-enum Reads<'l> {
+enum Reads {
     /// As on a forge: HTML leaves the text that it stands around, and the address of a link stands nowhere.
     AsAForge,
     /// HTML was meant as words, as the `<Order>` in `Vec<Order>` is, and so is a line that only looks like an address.
-    EveryWord(&'l Limits),
+    EveryWord(Limits),
 }
 
 /// Reads `text` of a forge, in which a number is one of `numbers`.
 pub fn read(text: &str, numbers: &Numbers) -> Vec<Block> {
-    read_and_count(text, numbers, Reads::AsAForge).0
+    read_all(text, numbers, Reads::AsAForge).blocks
 }
 
-/// Reads `text` that an agent wrote, and leaves nothing out.
-pub fn read_every_word(text: &str, limits: &Limits) -> Vec<Block> {
-    read_and_count(text, &Numbers::default(), Reads::EveryWord(limits)).0
+/// Reads `text` that was written for komrade, and leaves nothing out. It takes what it drew from what is `left`.
+///
+/// Plans have paths, globs and products in them, and Markdown takes their stars for marks. So what stands between single
+/// marks is slanted and keeps them: `*so*`. What stands between double ones is strong without them only when it begins and
+/// ends as words do and touches no other word. Two underscores and a single `~` are never marks, for they are of names and
+/// numbers: `__init__`.
+pub fn read_every_word(text: &str, left: &mut Limits) -> Vec<Block> {
+    let numbers = Numbers::default();
+    let Reader {
+        blocks, cells_read, ..
+    } = read_all(text, &numbers, Reads::EveryWord(*left));
+    left.blocks = left.blocks.saturating_sub(blocks.len());
+    left.cells = left.cells.saturating_sub(cells_read);
+    blocks
 }
 
 /// The words of `text` on one line, without its marks. Its code is left out, unless it says nothing else.
 pub fn on_one_line(text: &str) -> String {
-    let blocks = read_every_word(text, &Limits::default());
+    let blocks = read_every_word(text, &mut Limits::default());
     let mut said: Vec<String> = blocks.iter().filter_map(words_of).collect();
     if said.iter().all(|it| it.trim().is_empty()) {
         said = blocks.iter().filter_map(code_of).collect();
@@ -278,55 +291,207 @@ pub fn led_by(before: &str, mut blocks: Vec<Block>) -> Vec<Block> {
     blocks
 }
 
-/// The blocks of `text`, and how much work it was to read them.
-fn read_and_count(text: &str, numbers: &Numbers, reads: Reads<'_>) -> (Vec<Block>, usize) {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let parser = Parser::new_ext(text, options);
-    let addresses = match reads {
+fn read_all<'n>(text: &str, numbers: &'n Numbers, reads: Reads) -> Reader<'n> {
+    let hidden = match reads {
         Reads::AsAForge => Vec::new(),
-        Reads::EveryWord(_) => Address::all_in(&parser),
+        Reads::EveryWord(_) => addresses_in_use(text),
     };
+    let mut hidden = hidden.into_iter().peekable();
     let mut reader = Reader::new(numbers, reads);
-    let mut between = Vec::new();
-    let (mut depth, mut read_to) = (0_usize, 0);
-    let mut rest = text.len();
-    for (event, at) in TextMergeWithOffset::new(parser.into_offset_iter()) {
+    // Markdown says nothing of a line that is the address of a link. It is in none of the events, so it is what stands
+    // between them, next to the marks of a list or a quote.
+    let mut read_to = 0;
+    let mut links = Vec::new();
+    // Where the words of a link end, and the rest of it begins.
+    let mut words_to = 0;
+    for (event, at) in events_of(text, reads) {
+        let until = match &event {
+            Event::End(_) => at.end,
+            _ => at.start,
+        };
+        if read_to < until {
+            reader.show_left_out(&without(&mut hidden, text, read_to..until));
+            read_to = until;
+        }
+        if !holds_blocks(&event) {
+            read_to = read_to.max(at.end);
+        }
         if begins_a_block(&event) && reader.is_full() {
-            rest = at.start;
-            break;
+            reader.show_the_rest(&text[at.start..]);
+            return reader;
         }
-        if depth == 0 {
-            between.push(Between {
-                blocks: reader.blocks.len(),
-                text: read_to..at.start,
-            });
-            read_to = at.end;
+        if let Event::Start(Tag::TableRow) = &event {
+            reader.row = text[at.clone()].to_owned();
         }
-        match &event {
-            Event::Start(_) => depth += 1,
-            Event::End(_) => depth = depth.saturating_sub(1),
-            _ => {}
+        match reads {
+            Reads::AsAForge => {}
+            Reads::EveryWord(_) => {
+                let whole = &text[at.clone()];
+                let after = words_to..at.end;
+                words_to = match &event {
+                    Event::Start(_) => at.start,
+                    _ => at.end,
+                };
+                match &event {
+                    Event::Start(
+                        tag @ (Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }),
+                    ) => {
+                        let opens = match tag {
+                            Tag::Image { .. } => 2,
+                            _ => 1,
+                        };
+                        words_to = at.start + opens;
+                        let goes_to = match WebPage::new(dest_url) {
+                            Some(_) => GoesTo::APage,
+                            None => GoesTo::NoPage,
+                        };
+                        links.push(goes_to);
+                        match goes_to {
+                            GoesTo::APage => {}
+                            GoesTo::NoPage => {
+                                reader.push_as_written(&whole[..opens]);
+                                continue;
+                            }
+                        }
+                    }
+                    Event::End(TagEnd::Link | TagEnd::Image) => match links.pop() {
+                        Some(GoesTo::NoPage) => {
+                            reader.push_as_written(text.get(after).unwrap_or_default());
+                            continue;
+                        }
+                        Some(GoesTo::APage) | None => {}
+                    },
+                    Event::Start(Tag::Item) => reader.written = number_of(whole),
+                    // A command that goes on in the next line.
+                    Event::HardBreak if whole.starts_with('\\') => reader.words("\\"),
+                    _ => {}
+                }
+                match MarksAre::of(text, &event, &at) {
+                    None | Some(MarksAre::Drawn) => {}
+                    Some(MarksAre::Shown(mark)) => {
+                        reader.words(mark);
+                        continue;
+                    }
+                    Some(MarksAre::Both(mark)) => {
+                        match event {
+                            Event::End(_) => {
+                                reader.words(mark);
+                                reader.take(event);
+                            }
+                            _ => {
+                                reader.take(event);
+                                reader.words(mark);
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
         }
         reader.take(event);
     }
+    reader.show_left_out(&without(&mut hidden, text, read_to..text.len()));
     reader.end_the_block(What::Text);
     match reads {
         Reads::AsAForge => {}
-        Reads::EveryWord(_) => {
-            between.push(Between {
-                blocks: reader.blocks.len(),
-                text: read_to.min(rest)..rest,
-            });
-            reader.show_what_was_left_out(text, &between, &addresses);
-            reader.show_plain(&text[rest..]);
-            // Some marks say nothing that is drawn.
-            if reader.blocks.is_empty() {
-                reader.show_plain(text);
+        // Some marks say nothing that is drawn.
+        Reads::EveryWord(_) if reader.blocks.is_empty() => reader.show_plain(text),
+        Reads::EveryWord(_) => {}
+    }
+    reader
+}
+
+/// Where a link or an image goes.
+#[derive(Clone, Copy)]
+enum GoesTo {
+    APage,
+    /// It is shown as it was written: a file, a pattern, or the name of a container.
+    NoPage,
+}
+
+const OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS);
+
+fn events_of(text: &str, reads: Reads) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    let mut read_to = 0;
+    let events = Parser::new_ext(text, OPTIONS).into_offset_iter();
+    TextMergeWithOffset::new(events.map(move |(event, at)| match (reads, event) {
+        (Reads::EveryWord(_), Event::Text(words)) => {
+            let before = at.start.checked_sub(1).filter(|it| *it >= read_to);
+            let shown = before.filter(|it| is_a_backslash_of_the_words(text, *it));
+            read_to = at.end;
+            match shown {
+                Some(start) => (Event::Text(format!("\\{words}").into()), start..at.end),
+                None => (Event::Text(words), at),
             }
         }
+        (Reads::EveryWord(_) | Reads::AsAForge, event) => (event, at),
+    }))
+}
+
+/// Whether the backslash at `at`, which Markdown takes for the sign that no mark follows, is part of a path or a pattern.
+fn is_a_backslash_of_the_words(text: &str, at: usize) -> bool {
+    let Some(after) = text[at..].strip_prefix('\\') else {
+        return false;
+    };
+    let before = text[..at].chars().next_back();
+    let begins_a_word = before.is_none_or(|it| it.is_whitespace() || "([{<|\"'".contains(it));
+    !begins_a_word || !after.starts_with(|it| "*_~#[]<>|`".contains(it))
+}
+
+/// What becomes of the marks around words that are strong, slanted or struck.
+enum MarksAre<'t> {
+    Drawn,
+    /// They are no marks, but a part of the words.
+    Shown(&'t str),
+    /// The words are drawn as they say, and they are shown too.
+    Both(&'t str),
+}
+
+impl<'t> MarksAre<'t> {
+    /// Of the one that `event` stands for, which begins or ends what is `at` there.
+    fn of(text: &'t str, event: &Event<'_>, at: &Range<usize>) -> Option<Self> {
+        let whole = text.get(at.clone())?;
+        let len = match event {
+            Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => 1,
+            Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => 2,
+            Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough) => {
+                if whole.starts_with("~~") { 2 } else { 1 }
+            }
+            _ => return None,
+        };
+        let end = whole.len().checked_sub(len)?;
+        let (begins, words, ends) = (whole.get(..len)?, whole.get(len..end)?, whole.get(end..)?);
+        let mark = match event {
+            Event::End(_) => ends,
+            _ => begins,
+        };
+        Some(match begins {
+            "*" | "_" => Self::Both(mark),
+            "**" | "~~" if stands_alone(text, at) && is_of_words(words) => Self::Drawn,
+            _ => Self::Shown(mark),
+        })
     }
-    (reader.blocks, reader.work)
+}
+
+/// Whether what is `at` there touches no other word and no part of a path.
+fn stands_alone(text: &str, at: &Range<usize>) -> bool {
+    let is_of_a_word = |it: char| it.is_alphanumeric() || it == '/';
+    !text[..at.start].ends_with(is_of_a_word) && !text[at.end..].starts_with(is_of_a_word)
+}
+
+/// Whether `text` begins and ends as words do.
+fn is_of_words(text: &str) -> bool {
+    text.starts_with(|it: char| it.is_alphanumeric() || "([{<".contains(it))
+        && text.ends_with(|it: char| it.is_alphanumeric() || ")]}>!?%.,:;".contains(it))
+}
+
+/// The number that `item` of a list was written with.
+fn number_of(item: &str) -> Option<u64> {
+    let item = item.trim_start();
+    let digits = item.bytes().take(10).take_while(u8::is_ascii_digit).count();
+    item[..digits].parse().ok()
 }
 
 fn begins_a_block(event: &Event<'_>) -> bool {
@@ -348,33 +513,48 @@ fn begins_a_block(event: &Event<'_>) -> bool {
     }
 }
 
-/// What stands between two blocks that are in no other one. Markdown draws none of it.
-struct Between {
-    /// How many blocks come before it.
-    blocks: usize,
-    text: Range<usize>,
+/// Whether `event` is an end of something that has blocks in it.
+fn holds_blocks(event: &Event<'_>) -> bool {
+    matches!(
+        event,
+        Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item)
+            | Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item)
+    )
 }
 
-/// A line such as `[docs]: https://example.com`, which says where the links with that name go.
-struct Address {
-    name: String,
-    at: Range<usize>,
-    is_a_page: bool,
+/// Where `text` says to which page a link in it goes, as in `[docs]: https://example.com`. In the order of the text.
+fn addresses_in_use(text: &str) -> Vec<Range<usize>> {
+    let parser = Parser::new_ext(text, OPTIONS);
+    let all = parser.reference_definitions().iter();
+    let pages = all.filter(|(_, it)| WebPage::new(&it.dest).is_some());
+    let pages: Vec<_> = pages
+        .map(|(name, it)| (as_a_name(name), it.span.clone()))
+        .collect();
+    if pages.is_empty() {
+        return Vec::new();
+    }
+    let named: BTreeSet<_> = parser.filter_map(name_of_the_address).collect();
+    let in_use = pages.into_iter().filter(|(name, _)| named.contains(name));
+    let mut in_use: Vec<_> = in_use.map(|(_, at)| at).collect();
+    in_use.sort_by_key(|it| it.start);
+    in_use
 }
 
-impl Address {
-    /// In the order of the text.
-    fn all_in(parser: &Parser<'_>) -> Vec<Self> {
-        let all = parser.reference_definitions().iter();
-        let mut all: Vec<_> = all
-            .map(|(name, it)| Self {
-                name: as_a_name(name),
-                at: it.span.clone(),
-                is_a_page: WebPage::new(&it.dest).is_some(),
-            })
-            .collect();
-        all.sort_by_key(|it| it.at.start);
-        all
+/// The name of the address that a link goes to, when the link does not say it itself.
+fn name_of_the_address(event: Event<'_>) -> Option<String> {
+    let Event::Start(Tag::Link { link_type, id, .. } | Tag::Image { link_type, id, .. }) = event
+    else {
+        return None;
+    };
+    match link_type {
+        LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut => Some(as_a_name(&id)),
+        LinkType::Inline
+        | LinkType::ReferenceUnknown
+        | LinkType::CollapsedUnknown
+        | LinkType::ShortcutUnknown
+        | LinkType::Autolink
+        | LinkType::Email
+        | LinkType::WikiLink { .. } => None,
     }
 }
 
@@ -384,9 +564,98 @@ fn as_a_name(text: &str) -> String {
     words.join(" ").to_lowercase()
 }
 
+/// What `text` has at `at`, without what is `hidden` there.
+fn without(
+    hidden: &mut Peekable<impl Iterator<Item = Range<usize>>>,
+    text: &str,
+    at: Range<usize>,
+) -> String {
+    let mut shown = String::new();
+    let mut from = at.start;
+    while let Some(hides) = hidden.next_if(|it| it.start < at.end) {
+        shown.push_str(text.get(from..hides.start).unwrap_or_default());
+        from = from.max(hides.end);
+    }
+    shown.push_str(text.get(from..at.end).unwrap_or_default());
+    shown
+}
+
+/// `line` without the marks of the lists and quotes that it stands in, and without that of a task.
+fn without_marks(line: &str) -> &str {
+    let mut line = line.trim();
+    loop {
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+        let after = match digits {
+            0 => line.strip_prefix(['-', '*', '+']),
+            _ => line[digits..].strip_prefix(['.', ')']),
+        };
+        let after = after.filter(|it| ends_a_mark(it));
+        line = match (after, line.strip_prefix('>')) {
+            (Some(item), _) => without_the_mark_of_a_task(item.trim_start()),
+            (None, Some(quoted)) => quoted.trim_start(),
+            (None, None) => return line,
+        };
+    }
+}
+
+fn without_the_mark_of_a_task(item: &str) -> &str {
+    let marks = ["[ ]", "[x]", "[X]"];
+    let after = marks.iter().find_map(|it| item.strip_prefix(it));
+    after
+        .filter(|it| ends_a_mark(it))
+        .map_or(item, str::trim_start)
+}
+
+fn ends_a_mark(after: &str) -> bool {
+    after.is_empty() || after.starts_with(char::is_whitespace)
+}
+
+/// How many cells a `row` of a table is written with.
+fn cells_in(row: &str) -> usize {
+    let row = row.trim();
+    let row = row.strip_prefix('|').unwrap_or(row);
+    let mut cells = 1;
+    let mut is_escaped = false;
+    let mut rest = row.chars().peekable();
+    while let Some(it) = rest.next() {
+        if it == '|' && !is_escaped && rest.peek().is_some() {
+            cells += 1;
+        }
+        is_escaped = it == '\\' && !is_escaped;
+    }
+    cells
+}
+
+/// A link or an image whose words are being read.
+struct OpenLink {
+    page: Option<WebPage>,
+    /// What is said of its page, when that is shown.
+    title: String,
+    /// How many spans there were when its words began.
+    spans: usize,
+}
+
+/// The numbers of a list.
+struct Counts {
+    next: u64,
+    /// What the line before was written with.
+    written: Option<u64>,
+}
+
+impl Counts {
+    /// The number of a line that was `written` with one. Who writes the same one for each leaves the counting to Markdown.
+    fn number(&mut self, written: Option<u64>) -> u64 {
+        let own = written.filter(|_| written != self.written);
+        let number = own.unwrap_or(self.next);
+        self.written = written;
+        self.next = number.saturating_add(1);
+        number
+    }
+}
+
 struct Reader<'n> {
     numbers: &'n Numbers,
-    reads: Reads<'n>,
+    reads: Reads,
     blocks: Vec<Block>,
     /// The words of the block that is being read.
     spans: Vec<Span>,
@@ -395,10 +664,11 @@ struct Reader<'n> {
     emphasis: usize,
     struck: usize,
     quotes: usize,
-    /// Where each open link or image goes, and how many spans there were when it began.
-    links: Vec<(Option<WebPage>, usize)>,
-    /// The next number of each open list, or none for one with bullets.
-    lists: Vec<Option<u64>>,
+    links: Vec<OpenLink>,
+    /// The numbers of each open list, or none for one with bullets.
+    lists: Vec<Option<Counts>>,
+    /// The number that the line of a list was written with that begins now.
+    written: Option<u64>,
     /// The marker of a line of a list that has no block yet.
     marker: Option<Marker>,
     code: Option<String>,
@@ -408,14 +678,17 @@ struct Reader<'n> {
     cells: Vec<Vec<Span>>,
     /// How many cells all tables had until now.
     cells_read: usize,
-    /// The names of the links that were read.
-    named: BTreeSet<String>,
+    /// How many of them the row has that is being read, and the names of the columns have.
+    of_the_row: usize,
+    columns: usize,
+    /// The row that is being read, as it was written.
+    row: String,
     /// How many events it took and how many bytes it looked at or copied.
     work: usize,
 }
 
 impl<'n> Reader<'n> {
-    fn new(numbers: &'n Numbers, reads: Reads<'n>) -> Self {
+    fn new(numbers: &'n Numbers, reads: Reads) -> Self {
         Self {
             numbers,
             reads,
@@ -427,13 +700,16 @@ impl<'n> Reader<'n> {
             quotes: 0,
             links: Vec::new(),
             lists: Vec::new(),
+            written: None,
             marker: None,
             code: None,
             opens_with: String::new(),
             html: None,
             cells: Vec::new(),
             cells_read: 0,
-            named: BTreeSet::new(),
+            of_the_row: 0,
+            columns: 0,
+            row: String::new(),
             work: 0,
         }
     }
@@ -443,7 +719,7 @@ impl<'n> Reader<'n> {
         match self.reads {
             Reads::AsAForge => false,
             Reads::EveryWord(Limits { blocks, cells }) => {
-                self.blocks.len() >= *blocks || self.cells_read >= *cells
+                self.blocks.len() >= blocks || self.cells_read >= cells
             }
         }
     }
@@ -454,37 +730,27 @@ impl<'n> Reader<'n> {
         self.blocks.extend(as_written(text));
     }
 
-    /// Shows what Markdown draws nothing of, where it stands: the addresses, but for the pages that a link here names.
-    fn show_what_was_left_out(&mut self, text: &str, between: &[Between], addresses: &[Address]) {
-        let mut read = std::mem::take(&mut self.blocks).into_iter();
-        let mut addresses = addresses.iter().peekable();
-        let mut shown = 0;
-        for Between { blocks, text: gap } in between {
-            self.blocks.extend(read.by_ref().take(blocks - shown));
-            shown = *blocks;
-            let mut left_out = String::new();
-            let mut at = gap.start;
-            while let Some(address) = addresses.next_if(|it| it.at.start < gap.end) {
-                self.work += address.at.len();
-                let is_used = address.is_a_page && self.named.contains(&address.name);
-                let is_in_a_block = address.at.start < gap.start;
-                match (is_in_a_block, is_used) {
-                    (true, true) => {}
-                    (true, false) => {
-                        left_out.push_str(&text[address.at.clone()]);
-                        left_out.push('\n');
-                    }
-                    (false, true) => {
-                        left_out.push_str(text.get(at..address.at.start).unwrap_or_default());
-                        at = address.at.end;
-                    }
-                    (false, false) => {}
-                }
-            }
-            left_out.push_str(text.get(at..gap.end).unwrap_or_default());
-            self.show_plain(&left_out);
+    /// Shows the lines of `text` that Markdown draws nothing of, where they stand. What else there is are marks.
+    fn show_left_out(&mut self, text: &str) {
+        match self.reads {
+            Reads::AsAForge => return,
+            Reads::EveryWord(_) => self.work += text.len(),
         }
-        self.blocks.extend(read);
+        let lines = text.lines().map(without_marks);
+        let lines = lines.skip_while(|it| !it.starts_with('['));
+        let lines: Vec<_> = lines.filter(|it| !it.is_empty()).collect();
+        if lines.is_empty() {
+            return;
+        }
+        self.end_the_block(What::Text);
+        self.spans.push(plain(&lines.join("\n")));
+        self.end_the_block(What::Text);
+    }
+
+    /// Shows `text`, which is past the limits, as it was written.
+    fn show_the_rest(&mut self, text: &str) {
+        self.end_the_block(What::Text);
+        self.show_plain(text);
     }
 
     fn take(&mut self, event: Event<'_>) {
@@ -514,9 +780,15 @@ impl<'n> Reader<'n> {
             // A forge breaks a line where its writer did.
             Event::SoftBreak | Event::HardBreak => self.break_the_line(),
             Event::Rule => self.push_block(What::Rule),
-            Event::TaskListMarker(is_done) => {
-                self.marker = Some(if is_done { Marker::Done } else { Marker::ToDo });
-            }
+            Event::TaskListMarker(is_done) => match (self.reads, self.marker) {
+                // Somebody may speak of the step by its number.
+                (Reads::EveryWord(_), Some(Marker::Number(_))) => {
+                    self.push(if is_done { "☑ " } else { "☐ " }, Style::default(), None);
+                }
+                (Reads::EveryWord(_) | Reads::AsAForge, _) => {
+                    self.marker = Some(if is_done { Marker::Done } else { Marker::ToDo });
+                }
+            },
             // None of the options that bring these is on.
             Event::InlineMath(text) | Event::DisplayMath(text) => self.words(&text),
             Event::FootnoteReference(_) => {}
@@ -543,16 +815,17 @@ impl<'n> Reader<'n> {
             }
             Tag::List(first) => {
                 self.end_the_block(What::Text);
-                self.lists.push(first);
+                let counts = |next| Counts {
+                    next,
+                    written: None,
+                };
+                self.lists.push(first.map(counts));
             }
             Tag::Item => {
                 self.end_the_block(What::Text);
+                let written = self.written.take();
                 self.marker = Some(match self.lists.last_mut() {
-                    Some(Some(next)) => {
-                        let number = *next;
-                        *next = next.saturating_add(1);
-                        Marker::Number(number)
-                    }
+                    Some(Some(counts)) => Marker::Number(counts.number(written)),
                     Some(None) | None => Marker::Bullet,
                 });
             }
@@ -560,27 +833,18 @@ impl<'n> Reader<'n> {
             Tag::Strong => self.strong += 1,
             Tag::Strikethrough => self.struck += 1,
             Tag::Link {
-                link_type,
-                dest_url,
-                id,
-                ..
-            } => {
-                self.work += dest_url.len() + id.len();
-                self.names(link_type, &id);
-                self.links.push((WebPage::new(&dest_url), self.spans.len()));
-            }
+                dest_url, title, ..
+            } => self.open_the_link(&dest_url, &title),
             Tag::Image {
-                link_type,
-                dest_url,
-                id,
-                ..
+                dest_url, title, ..
             } => {
-                self.work += dest_url.len() + id.len();
-                self.names(link_type, &id);
-                self.links.push((WebPage::new(&dest_url), self.spans.len()));
+                self.open_the_link(&dest_url, &title);
                 // Before its words, and not once they are read: those of many pictures in each other would be moved again
                 // and again.
                 self.push(PICTURE_OF, self.style(), self.link());
+                if let Some(link) = self.links.last_mut() {
+                    link.spans = self.spans.len();
+                }
             }
             Tag::Paragraph | Tag::Heading { .. } | Tag::Table(_) => {
                 self.end_the_block(What::Text);
@@ -610,9 +874,12 @@ impl<'n> Reader<'n> {
                 let code = self.code.take().unwrap_or_default();
                 let opens_with = std::mem::take(&mut self.opens_with);
                 // A text that was made one line has all of its code behind the marks.
-                let code = match code.trim().is_empty() {
-                    true => opens_with,
-                    false => code,
+                let has_words = opens_with.split_whitespace().nth(1).is_some();
+                let code = match (code.trim().is_empty(), self.reads) {
+                    (true, _) => opens_with,
+                    // One word names the language.
+                    (false, Reads::EveryWord(_)) if has_words => format!("{opens_with}\n{code}"),
+                    (false, Reads::EveryWord(_) | Reads::AsAForge) => code,
                 };
                 self.push_block(What::Code(Words::new(code.trim_end_matches('\n'))));
             }
@@ -636,6 +903,7 @@ impl<'n> Reader<'n> {
             }
             TagEnd::TableCell => {
                 self.cells_read += 1;
+                self.of_the_row += 1;
                 let cell = trimmed(std::mem::take(&mut self.spans));
                 let columns = self.cells.len();
                 match self.cells.last_mut() {
@@ -650,28 +918,32 @@ impl<'n> Reader<'n> {
             }
             TagEnd::TableHead => {
                 let cells = std::mem::take(&mut self.cells);
+                self.columns = std::mem::take(&mut self.of_the_row);
                 self.push_block(What::Columns(cells));
             }
             TagEnd::TableRow => {
                 let cells = std::mem::take(&mut self.cells);
-                self.push_block(What::Row(cells));
+                let row = std::mem::take(&mut self.row);
+                self.of_the_row = 0;
+                self.work += row.len();
+                // Markdown drops the cells that have no column.
+                let has_more = cells_in(&row) > self.columns;
+                self.push_block(match self.reads {
+                    Reads::EveryWord(_) if has_more => What::Text(vec![plain(row.trim())]),
+                    Reads::EveryWord(_) | Reads::AsAForge => What::Row(cells),
+                });
             }
             TagEnd::Emphasis => self.emphasis = self.emphasis.saturating_sub(1),
             TagEnd::Strong => self.strong = self.strong.saturating_sub(1),
             TagEnd::Strikethrough => self.struck = self.struck.saturating_sub(1),
-            TagEnd::Link => {
-                self.links.pop();
-            }
+            TagEnd::Link => self.close_the_link(),
             TagEnd::Image => {
-                if self
-                    .links
-                    .last()
-                    .is_some_and(|(_, spans)| spans + 1 == self.spans.len())
-                {
+                let begins = self.links.last().map(|it| it.spans);
+                if begins == Some(self.spans.len()) {
                     self.spans.pop();
                     self.push(PICTURE, self.style(), self.link());
                 }
-                self.links.pop();
+                self.close_the_link();
             }
             TagEnd::Table
             | TagEnd::FootnoteDefinition
@@ -681,22 +953,6 @@ impl<'n> Reader<'n> {
             | TagEnd::Superscript
             | TagEnd::Subscript
             | TagEnd::MetadataBlock(_) => {}
-        }
-    }
-
-    /// Notes the name of a link that says elsewhere where it goes.
-    fn names(&mut self, link_type: LinkType, name: &str) {
-        match link_type {
-            LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut => {
-                self.named.insert(as_a_name(name));
-            }
-            LinkType::Inline
-            | LinkType::ReferenceUnknown
-            | LinkType::CollapsedUnknown
-            | LinkType::ShortcutUnknown
-            | LinkType::Autolink
-            | LinkType::Email
-            | LinkType::WikiLink { .. } => {}
         }
     }
 
@@ -711,7 +967,34 @@ impl<'n> Reader<'n> {
 
     /// Where the words that come now go.
     fn link(&self) -> Option<WebPage> {
-        self.links.last()?.0.clone()
+        self.links.last()?.page.clone()
+    }
+
+    fn open_the_link(&mut self, address: &str, title: &str) {
+        self.work += address.len() + title.len();
+        let title = match self.reads {
+            Reads::AsAForge => "",
+            Reads::EveryWord(_) => title,
+        };
+        self.links.push(OpenLink {
+            page: WebPage::new(address),
+            title: title.to_owned(),
+            spans: self.spans.len(),
+        });
+    }
+
+    fn close_the_link(&mut self) {
+        let title = self.links.last().map(|it| it.title.trim());
+        if let Some(title) = title.filter(|it| !it.is_empty()) {
+            let title = format!(" ({title})");
+            self.push(&title, self.style(), self.link());
+        }
+        self.links.pop();
+    }
+
+    /// Takes in `text` without looking for a link in it.
+    fn push_as_written(&mut self, text: &str) {
+        self.push(text, self.style(), self.link());
     }
 
     /// Takes in words, in which an address and a number are links unless they stand in one.
@@ -1218,8 +1501,9 @@ mod tests {
         let size = 64 * 1024;
         for text in worst(size) {
             let start: String = text.chars().take(24).collect();
-            for reads in [Reads::AsAForge, Reads::EveryWord(&Limits::default())] {
-                let (blocks, work) = read_and_count(&text, &numbers(), reads);
+            for reads in [Reads::AsAForge, Reads::EveryWord(Limits::default())] {
+                let numbers = numbers();
+                let Reader { blocks, work, .. } = read_all(&text, &numbers, reads);
                 assert!(work <= 8 * size, "{start:?} took {work}");
                 assert!(blocks.iter().all(|it| it.indent <= DEEPEST), "{start:?}");
                 assert!(blocks.len() <= size, "{start:?}");
@@ -1265,7 +1549,7 @@ mod tests {
     #[test]
     fn what_leads_a_text_stands_before_its_first_words_or_over_its_code() {
         let led = |text: &str| {
-            let blocks = led_by("Because ", read_every_word(text, &Limits::default()));
+            let blocks = led_by("Because ", read_every_word(text, &mut Limits::default()));
             blocks.iter().filter_map(words_of).collect::<Vec<_>>()
         };
         assert_eq!(led("it is **short**."), ["Because it is short."]);
@@ -1275,18 +1559,18 @@ mod tests {
     /// Each block of a text that an agent wrote, as it reads.
     fn every_word(text: &str, limits: &Limits) -> Vec<String> {
         let says = |it: &Block| words_of(it).or_else(|| code_of(it));
-        let blocks = read_every_word(text, limits);
+        let blocks = read_every_word(text, &mut Limits { ..*limits });
         blocks.iter().filter_map(says).collect()
     }
 
     #[test]
     fn what_is_past_the_limits_of_a_text_is_plain_text_and_all_there() {
         let few = |blocks, cells| Limits { blocks, cells };
-        let text = "- *one*\n- *two*\n- *three*\n\n> *four*";
+        let text = "- **one**\n- **two**\n- **three**\n\n> **four**";
         let (two, all) = (few(2, 9), few(9, 9));
         assert_eq!(
             every_word(text, &two),
-            ["one", "two", "- *three*\n> *four*"]
+            ["one", "two", "- **three**\n> **four**"]
         );
         assert_eq!(every_word(text, &all), ["one", "two", "three", "four"]);
         let table = "|a|b|\n|-|-|\n|1|2|\n|*3*|4|\n|5|6|";
@@ -1300,7 +1584,7 @@ mod tests {
             "-|".repeat(32),
             "b\n".repeat(4_000)
         );
-        let drawn = read_every_word(&wide, &Limits::default());
+        let drawn = read_every_word(&wide, &mut Limits::default());
         let of_a_row = |it: &Block| match &it.what {
             What::Columns(cells) | What::Row(cells) => cells.len(),
             _ => 0,
@@ -1313,7 +1597,7 @@ mod tests {
     fn a_character_that_markdown_spells_is_cleaned_out_of_words_and_makes_an_address_no_page() {
         let read = read_every_word(
             "a&#x202e;b `c` [d](https://example.com/&#x202e;gpj.exe)",
-            &Limits::default(),
+            &mut Limits::default(),
         );
         let [
             Block {
@@ -1324,7 +1608,10 @@ mod tests {
         else {
             panic!("one line")
         };
-        assert_eq!(words_of(&read[0]).as_deref(), Some("ab c d"));
+        assert_eq!(
+            words_of(&read[0]).as_deref(),
+            Some("ab c [d](https://example.com/&#x202e;gpj.exe)")
+        );
         assert!(spans.iter().all(|it| it.page.is_none()));
     }
 
@@ -1354,6 +1641,248 @@ mod tests {
         assert_eq!(quoted, ["a", "[port]: 9100", "b"]);
         // A forge shows none of them.
         assert_eq!(read(ports, &numbers()).len(), 2);
+    }
+
+    #[test]
+    fn a_row_with_more_cells_than_columns_is_shown_as_it_was_written() {
+        let all = Limits::default();
+        let table = "|a|b|\n|-|-|\n|x || y|2|\n|1|2|\n|x \\| y|2|\n|only|";
+        let shown = ["a b", "|x || y|2|", "1 2", "x | y 2", "only "];
+        assert_eq!(every_word(table, &all), shown);
+    }
+
+    #[test]
+    fn words_behind_the_opening_marks_are_shown_over_the_code_and_the_language_is_not() {
+        let all = Limits::default();
+        let shown = ["sh rm -rf build\nls"];
+        assert_eq!(every_word("```sh rm -rf build\nls\n```", &all), shown);
+        assert_eq!(every_word("```sh\nls\n```", &all), ["ls"]);
+        // A forge takes them for what its reader has to know.
+        let code = read("```sh title=a b\nls\n```", &numbers());
+        assert_eq!(code.iter().filter_map(code_of).collect::<Vec<_>>(), ["ls"]);
+    }
+
+    #[test]
+    fn a_name_that_is_there_twice_is_shown_twice_in_a_list_and_a_quote() {
+        let all = Limits::default();
+        let list = "- [default]: 9100\n- [default]: 9464\n- else";
+        assert_eq!(
+            every_word(list, &all),
+            ["[default]: 9100", "[default]: 9464", "else"]
+        );
+        let quote = "> [default]: 9100\n>\n> [default]: 9464";
+        assert_eq!(
+            every_word(quote, &all),
+            ["[default]: 9100\n[default]: 9464"]
+        );
+        let steps = every_word("1. a\n2. [b]: 1\n\n   c", &all);
+        assert_eq!(steps, ["1. a", "2. [b]: 1", "c"]);
+    }
+
+    #[test]
+    fn tasks_with_an_empty_line_between_them_are_drawn_without_their_marks() {
+        let drawn = |text: &str| {
+            let blocks = read_every_word(text, &mut Limits::default());
+            let lines = blocks.iter().map(|it| match &it.what {
+                What::Item { marker, .. } => (Some(*marker), words_of(it).unwrap()),
+                What::Text(_)
+                | What::Heading(_)
+                | What::Code(_)
+                | What::Columns(_)
+                | What::Row(_)
+                | What::Rule => (None, words_of(it).unwrap_or_default()),
+            });
+            lines.collect::<Vec<_>>()
+        };
+        let task = |marker, text: &str| (Some(marker), text.to_owned());
+        let both = [
+            task(Marker::ToDo, "read it"),
+            task(Marker::Done, "write it"),
+        ];
+        for text in [
+            "- [ ] read it\n- [x] write it",
+            "- [ ] read it\n\n- [x] write it",
+            "- [ ] read it\n\n- [X] write it",
+            "> - [ ] read it\n>\n> - [x] write it",
+        ] {
+            assert_eq!(drawn(text), both, "{text}");
+        }
+        for text in [
+            "1. [ ] read it\n2. [x] write it",
+            "1. [ ] read it\n\n2. [x] write it",
+        ] {
+            let both = [
+                task(Marker::Number(1), "1. ☐ read it"),
+                task(Marker::Number(2), "2. ☑ write it"),
+            ];
+            assert_eq!(drawn(text), both, "{text}");
+        }
+        // The name of an address is no mark.
+        let port = drawn("- [x]: 9100\n\n- [ ] read it");
+        assert_eq!(
+            port,
+            [
+                task(Marker::Bullet, "[x]: 9100"),
+                task(Marker::ToDo, "read it")
+            ]
+        );
+    }
+
+    #[test]
+    fn the_steps_of_a_list_keep_the_numbers_that_they_were_written_with() {
+        let all = Limits::default();
+        assert_eq!(
+            every_word("1. a\n3. b\n5. c", &all),
+            ["1. a", "3. b", "5. c"]
+        );
+        // Who writes the same one each time leaves the counting to Markdown.
+        assert_eq!(
+            every_word("1. a\n1. b\n1. c", &all),
+            ["1. a", "2. b", "3. c"]
+        );
+    }
+
+    #[test]
+    fn a_link_that_goes_to_no_page_is_shown_as_it_was_written() {
+        let all = Limits::default();
+        let as_written = [
+            "[the cleanup](scripts/drop-tables.sh) runs",
+            "[the cleanup](scripts/drop-tables.sh \"all of them\")",
+            "[drop-tables.sh](drop-tables.sh)",
+            "![plan](img/plan.png)",
+            "![](img/plan.png)",
+            "[]()",
+            "^[a-z](foo|bar)$",
+            "pull <image:tag> as <user@host>",
+        ];
+        let drawn = as_written.map(|it| every_word(it, &all));
+        assert_eq!(drawn, as_written.map(|it| [it]));
+        let strong = every_word("[**the** cleanup](drop-tables.sh)", &all);
+        assert_eq!(strong, ["[the cleanup](drop-tables.sh)"]);
+        let apart = every_word("[the cleanup][c]\n\n[c]: drop-tables.sh", &all);
+        assert_eq!(apart, ["[the cleanup][c]", "[c]: drop-tables.sh"]);
+    }
+
+    #[test]
+    fn a_link_to_a_page_is_its_words_and_its_title() {
+        let all = Limits::default();
+        let drawn = |text: &str| every_word(text, &all);
+        assert_eq!(drawn("[docs](https://example.com)"), ["docs"]);
+        assert_eq!(
+            drawn("[docs](https://example.com \"of 2026\")"),
+            ["docs (of 2026)"]
+        );
+        assert_eq!(
+            drawn("![plan](https://example.com/a.png)"),
+            ["picture: plan"]
+        );
+        assert_eq!(drawn("![](https://example.com/a.png)"), ["picture"]);
+    }
+
+    #[test]
+    fn what_a_plan_says_of_paths_and_products_is_drawn_as_it_was_written() {
+        let lines = [
+            r#""Action": "*", "Resource": "*""#,
+            r#"allow_origins=["*"], allow_methods=["*"]"#,
+            "change '*' to '*'",
+            "find . -name '*foo' -o -name '*'",
+            r#""**", "**""#,
+            "*@a.com,b@*",
+            "rm -rf *cache*",
+            "delete *foo and bar*",
+            "_slanted_ and *slanted*",
+            "rm -rf logs/*/old/*",
+            "rm -rf **/node_modules/** and dist/**/*.map",
+            "git add src/*.rs, tests/*.rs",
+            "ls *_test.go and foo_*",
+            "mv *.rs,*.md /tmp",
+            "open *:80,*:443",
+            "rm *cache.*",
+            "2*3*4 and x**2**y",
+            "__init__ and a_b_c and _private_ of __main__.py",
+            "JAVA_HOME and _JAVA_OPTIONS, __all__",
+            "git diff HEAD~1..HEAD~3",
+            "cp ~/a,~/b /tmp",
+            "it takes ~5~10 minutes",
+            r"C:\_old and C:\*.log and D:\[new]",
+            r"dir %APPDATA%\_cache",
+            r"\\server\share",
+            r"grep -E ^.*foo.*$ and \d+\.\d+\*",
+            r"sed s/[a-z]*\(x\)*/y/g",
+            "cargo test --workspace -- --nocapture",
+            "FOO=$BAR_BAZ_ ./run.sh > out.txt 2>&1",
+            "docker run \\\n-v /a:/b",
+        ];
+        let drawn = lines
+            .iter()
+            .map(|it| (*it, every_word(it, &Limits::default())));
+        let not_whole: Vec<_> = drawn.filter(|(line, drawn)| drawn != &[*line]).collect();
+        assert_eq!(not_whole, []);
+    }
+
+    #[test]
+    fn double_marks_around_words_are_drawn_and_single_ones_are_shown_too() {
+        let text =
+            "**Back up first.** Then *slowly*, (**so**) — ***both***, and ~~not~~ \"**this**\".";
+        let blocks = read_every_word(text, &mut Limits::default());
+        let [
+            Block {
+                what: What::Text(spans),
+                ..
+            },
+        ] = blocks.as_slice()
+        else {
+            panic!("{blocks:?}");
+        };
+        let of = |is: fn(&Style) -> bool| {
+            let those = spans.iter().filter(|it| is(&it.style));
+            those.map(|it| it.text.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(of(|it| it.strong), ["Back up first.", "so", "both", "this"]);
+        assert_eq!(of(|it| it.emphasis), ["*", "slowly", "*", "*", "both", "*"]);
+        assert_eq!(of(|it| it.struck), ["not"]);
+        let all: String = spans.iter().map(|it| it.text.as_str()).collect();
+        assert_eq!(
+            all,
+            "Back up first. Then *slowly*, (so) — *both*, and not \"this\"."
+        );
+        assert_eq!(
+            every_word(r"\*not a \#1", &Limits::default()),
+            ["*not a #1"]
+        );
+    }
+
+    #[test]
+    fn lines_that_are_left_out_count_and_several_texts_take_from_the_same_limits() {
+        let text = "#\n[a]: 1\n".repeat(50);
+        let mut left = Limits {
+            blocks: 4,
+            cells: 9,
+        };
+        assert_eq!(read_every_word(&text, &mut left).len(), 5);
+        assert_eq!(
+            left,
+            Limits {
+                blocks: 0,
+                cells: 9
+            }
+        );
+        let next = read_every_word("- *a*\n- *b*", &mut left);
+        let next: Vec<_> = next.iter().filter_map(words_of).collect();
+        assert_eq!(next, ["- *a*\n- *b*"]);
+
+        let mut left = Limits {
+            blocks: 9,
+            cells: 9,
+        };
+        read_every_word("|a|b|\n|-|-|\n|1|2|", &mut left);
+        assert_eq!(
+            left,
+            Limits {
+                blocks: 7,
+                cells: 5
+            }
+        );
     }
 
     #[test]
