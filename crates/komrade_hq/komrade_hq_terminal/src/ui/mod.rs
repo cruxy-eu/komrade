@@ -249,7 +249,7 @@ mod tests {
     use super::metrics::Metrics;
     use super::*;
     use crate::size::Size;
-    use crate::state::TerminalState;
+    use crate::state::{StreamSaid, TerminalConfig, TerminalEvent, TerminalState};
     use crate::view::Place;
     use typing::Typing;
 
@@ -339,26 +339,45 @@ mod tests {
         assert_eq!(*said.borrow(), [typed("é"), typed("にほ")]);
     }
 
+    /// A state with `session` in front, whose stream is open: no line lies over the last rows of its screen.
+    fn a_live_terminal(session: &str) -> TerminalState {
+        let (mut state, session) = (TerminalState::new(), SessionId::from(session));
+        let now = SystemTime::UNIX_EPOCH;
+        let resized = TerminalInput::Resized {
+            session: session.clone(),
+            size: Size::new(20, 5).unwrap(),
+        };
+        let shows = TerminalInput::Show {
+            in_sight: vec![session.clone()],
+            at: Some(session),
+        };
+        state.handle(resized, now.into());
+        state.handle(shows, now.into());
+        let attach_at = now + TerminalConfig::default().attach_after;
+        let events = state.handle(TerminalInput::Woke, attach_at.into());
+        let attach = events.iter().find_map(|event| match event {
+            TerminalEvent::Attach { attach, .. } => Some(*attach),
+            _ => None,
+        });
+        let opened = TerminalInput::Stream {
+            attach: attach.expect("the state attaches"),
+            said: StreamSaid::Opened,
+        };
+        state.handle(opened, attach_at.into());
+        state
+    }
+
     #[gpui::test]
     fn the_cells_fill_the_pane_from_its_top_left_and_a_press_lands_on_the_first_and_the_last(
         cx: &mut TestAppContext,
     ) {
         let said = Rc::new(RefCell::new(Vec::new()));
         let says = Rc::clone(&said);
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let mut state = TerminalState::new();
-            let claude = SessionId::from("claude");
-            let shows = TerminalInput::Show {
-                in_sight: vec![claude.clone()],
-                at: Some(claude),
-            };
-            state.handle(shows, SystemTime::now().into());
-            Holder {
-                state,
-                pane: TerminalPane::new(|| None, window, cx),
-                elsewhere: cx.focus_handle(),
-                run: Rc::new(move |input, _, _| says.borrow_mut().push(input)),
-            }
+        let (_, cx) = cx.add_window_view(|window, cx| Holder {
+            state: a_live_terminal("claude"),
+            pane: TerminalPane::new(|| None, window, cx),
+            elsewhere: cx.focus_handle(),
+            run: Rc::new(move |input, _, _| says.borrow_mut().push(input)),
         });
         let metrics = cx.update(|window, _| {
             let family = Theme::of_the_mockup(&[]).mono;
