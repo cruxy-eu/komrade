@@ -1,7 +1,7 @@
 //! What somebody wrote in Markdown, as blocks that a view draws one under the other.
 //!
 //! Anybody may have written it, so it is only ever text: nothing in it is loaded or run, an image is a link to it, HTML
-//! leaves what it stands around, and a link goes to a page of the web or nowhere. The blocks hold no blocks: one says how
+//! is never more than its [words](Html), and a link goes to a page of the web or nowhere. The blocks hold no blocks: one says how
 //! far it is set in, so no text can nest deeper than whoever draws it can follow.
 //!
 //! It is read where the window is drawn, so what it costs has to grow with the length of the text and no faster, whatever
@@ -171,25 +171,102 @@ pub struct Style {
     pub code: bool,
 }
 
+/// What becomes of HTML in a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Html {
+    /// It leaves the text that it stands around, as on a forge.
+    LeavesItsText,
+    /// It was meant as words, as the `<Order>` in `Vec<Order>` is.
+    IsWords,
+}
+
 /// Reads `text`, in which a number is one of `numbers`.
-pub fn read(text: &str, numbers: &Numbers) -> Vec<Block> {
-    read_and_count(text, numbers).0
+pub fn read(text: &str, numbers: &Numbers, html: Html) -> Vec<Block> {
+    read_and_count(text, numbers, html).0
+}
+
+/// The words of `text` on one line, without its marks. Its code is left out, unless it says nothing else.
+pub fn on_one_line(text: &str) -> String {
+    let blocks = read(text, &Numbers::default(), Html::IsWords);
+    let mut said: Vec<String> = blocks.iter().filter_map(words_of).collect();
+    if said.iter().all(|it| it.trim().is_empty()) {
+        said = blocks.iter().filter_map(code_of).collect();
+    }
+    let said = said.join(" ");
+    let said = if said.trim().is_empty() { text } else { &said };
+    said.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn words_of(block: &Block) -> Option<String> {
+    let words = |spans: &[Span]| spans.iter().map(|it| it.text.as_str()).collect::<String>();
+    match &block.what {
+        What::Text(text) | What::Heading(text) => Some(words(text)),
+        What::Item { marker, text } => Some(match marker {
+            Marker::Number(number) => format!("{number}. {}", words(text)),
+            Marker::Bullet | Marker::ToDo | Marker::Done => words(text),
+        }),
+        What::Columns(cells) | What::Row(cells) => {
+            let cells: Vec<_> = cells.iter().map(|it| words(it)).collect();
+            Some(cells.join(" "))
+        }
+        What::Code(_) | What::Rule => None,
+    }
+}
+
+fn code_of(block: &Block) -> Option<String> {
+    match &block.what {
+        What::Code(code) => Some(code.as_str().to_owned()),
+        What::Text(_)
+        | What::Heading(_)
+        | What::Item { .. }
+        | What::Columns(_)
+        | What::Row(_)
+        | What::Rule => None,
+    }
+}
+
+/// `blocks` with `before` in front of their first words.
+pub fn led_by(before: &str, mut blocks: Vec<Block>) -> Vec<Block> {
+    if let Some(Block {
+        what: What::Text(text),
+        ..
+    }) = blocks.first_mut()
+    {
+        text.insert(0, plain(before));
+        return blocks;
+    }
+    let leads = Block {
+        indent: 0,
+        from: From::TheWriter,
+        what: What::Text(vec![plain(before.trim_end())]),
+    };
+    blocks.insert(0, leads);
+    blocks
 }
 
 /// The blocks of `text`, and how much work it was to read them.
-fn read_and_count(text: &str, numbers: &Numbers) -> (Vec<Block>, usize) {
+fn read_and_count(text: &str, numbers: &Numbers, html: Html) -> (Vec<Block>, usize) {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let mut reader = Reader::new(numbers);
+    let mut reader = Reader::new(numbers, html);
     for event in TextMergeStream::new(Parser::new_ext(text, options)) {
         reader.take(event);
     }
     reader.end_the_block(What::Text);
+    match html {
+        Html::LeavesItsText => {}
+        // Some marks say nothing that is drawn, as the address of a link that no link names.
+        Html::IsWords if reader.blocks.is_empty() && !text.trim().is_empty() => {
+            reader.push_plain(What::Text(vec![plain(text.trim())]));
+        }
+        Html::IsWords => {}
+    }
     (reader.blocks, reader.work)
 }
 
 struct Reader<'n> {
     numbers: &'n Numbers,
+    html_is: Html,
     blocks: Vec<Block>,
     /// The words of the block that is being read.
     spans: Vec<Span>,
@@ -212,9 +289,10 @@ struct Reader<'n> {
 }
 
 impl<'n> Reader<'n> {
-    fn new(numbers: &'n Numbers) -> Self {
+    fn new(numbers: &'n Numbers, html_is: Html) -> Self {
         Self {
             numbers,
+            html_is,
             blocks: Vec::new(),
             spans: Vec::new(),
             strong: 0,
@@ -251,7 +329,10 @@ impl<'n> Reader<'n> {
                 Some(block) => block.push_str(&html),
                 None => self.html(&html),
             },
-            Event::InlineHtml(tag) => self.tag(&tag),
+            Event::InlineHtml(tag) => match self.html_is {
+                Html::LeavesItsText => self.tag(&tag),
+                Html::IsWords => self.words(&tag),
+            },
             // A forge breaks a line where its writer did.
             Event::SoftBreak | Event::HardBreak => self.break_the_line(),
             Event::Rule => self.push_block(What::Rule),
@@ -484,8 +565,13 @@ impl<'n> Reader<'n> {
     }
 
     /// Takes in what stands between the tags of `html`, without its comments. A `<` that begins no tag is a word.
+    /// Where HTML is words, all of it is taken in.
     fn html(&mut self, html: &str) {
         self.work += html.len();
+        match self.html_is {
+            Html::LeavesItsText => {}
+            Html::IsWords => return self.words(html),
+        }
         let mut rest = html;
         let mut looks_from = 0;
         while let Some(found) = rest[looks_from..].find('<') {
@@ -705,7 +791,10 @@ mod tests {
             };
             format!("{}{quoted}{says}", "  ".repeat(block.indent))
         };
-        read(text, &numbers()).into_iter().map(line).collect()
+        read(text, &numbers(), Html::LeavesItsText)
+            .into_iter()
+            .map(line)
+            .collect()
     }
 
     #[test]
@@ -774,7 +863,7 @@ mod tests {
             ),
             ["[here](https://example.com/x) file run `#107`"]
         );
-        let nowhere = read("#107", &Numbers::default());
+        let nowhere = read("#107", &Numbers::default(), Html::LeavesItsText);
         assert!(matches!(&nowhere[0].what, What::Text(text) if text[0].page.is_none()));
     }
 
@@ -822,7 +911,7 @@ mod tests {
     fn a_table_has_no_more_columns_than_can_be_drawn_and_loses_no_word() {
         let row = |cell: &str| format!("|{}\n", format!("{cell}|").repeat(MOST_COLUMNS + 2));
         let table = [row("a"), row("-"), row("1")].concat();
-        let blocks = read(&table, &numbers());
+        let blocks = read(&table, &numbers(), Html::LeavesItsText);
         let What::Row(cells) = &blocks[1].what else {
             panic!("a row");
         };
@@ -905,16 +994,67 @@ mod tests {
         let size = 64 * 1024;
         for text in worst(size) {
             let start: String = text.chars().take(24).collect();
-            let (blocks, work) = read_and_count(&text, &numbers());
-            assert!(work <= 8 * size, "{start:?} took {work}");
-            assert!(blocks.iter().all(|it| it.indent <= DEEPEST), "{start:?}");
-            assert!(blocks.len() <= size, "{start:?}");
+            for html in [Html::LeavesItsText, Html::IsWords] {
+                let (blocks, work) = read_and_count(&text, &numbers(), html);
+                assert!(work <= 8 * size, "{start:?} took {work}");
+                assert!(blocks.iter().all(|it| it.indent <= DEEPEST), "{start:?}");
+                assert!(blocks.len() <= size, "{start:?}");
+            }
         }
     }
 
     #[test]
+    fn html_that_is_meant_as_words_is_all_there() {
+        let shown = |text: &str| on_one_line(text);
+        assert_eq!(
+            shown("Return `Vec` or Vec<Order>, or a <br>?"),
+            "Return Vec or Vec<Order>, or a <br>?"
+        );
+        assert_eq!(shown("<T> or <U>"), "<T> or <U>");
+        assert_eq!(
+            shown("<div>\none\n</div>\n\n<!-- two -->"),
+            "<div> one </div> <!-- two -->"
+        );
+        assert_eq!(
+            shown("[a]: https://example.com"),
+            "[a]: https://example.com"
+        );
+    }
+
+    #[test]
+    fn a_text_on_one_line_has_no_marks_and_no_code_unless_it_is_all_code() {
+        for (text, line) in [
+            (
+                "Which of **these**\n`two`?\n\n```\nlet a;\n```",
+                "Which of these two?",
+            ),
+            ("```rust\nlet a;\nlet b;\n```", "let a; let b;"),
+            ("1. first\n2. second\n- third", "1. first 2. second third"),
+            ("| a | b |\n|---|---|\n| 1 | 2 |", "a b 1 2"),
+            ("-", "-"),
+            ("", ""),
+        ] {
+            assert_eq!(on_one_line(text), line, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn what_leads_a_text_stands_before_its_first_words_or_over_its_code() {
+        let led = |text: &str| {
+            let blocks = led_by("Because ", read(text, &numbers(), Html::IsWords));
+            blocks.iter().filter_map(words_of).collect::<Vec<_>>()
+        };
+        assert_eq!(led("it is **short**."), ["Because it is short."]);
+        assert_eq!(led("```\nlet a;\n```"), ["Because"]);
+    }
+
+    #[test]
     fn every_span_of_a_link_shares_its_address() {
-        let blocks = read("[*a* b](https://example.com/x)", &numbers());
+        let blocks = read(
+            "[*a* b](https://example.com/x)",
+            &numbers(),
+            Html::LeavesItsText,
+        );
         let What::Text(spans) = &blocks[0].what else {
             panic!("a text");
         };
@@ -927,7 +1067,7 @@ mod tests {
     #[test]
     fn debug_repeats_nothing_that_somebody_wrote() {
         let text = "secret [secret](https://example.com/secret)\n\n```\nsecret\n```";
-        let blocks = read(text, &numbers());
+        let blocks = read(text, &numbers(), Html::LeavesItsText);
         assert!(!format!("{blocks:?}").contains("secret"));
     }
 }

@@ -810,6 +810,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::TerminalAsked(session)) => {
             vec![Routed::Task(Effect::OpenSession { session })]
         }
+        Event::Questions(QuestionsEvent::PageAsked(page)) => {
+            vec![Routed::Task(Effect::OpenPage { page })]
+        }
         Event::Questions(QuestionsEvent::BriefingAsked) => {
             vec![Routed::Shell(ShellInput::Command(ShellCommand::Show(
                 Screen::Briefing,
