@@ -4,7 +4,9 @@ use crate::answers::{AnswerIs, Holds, MyAnswer};
 use komrade_hq_prose::{Block, Html, Numbers};
 use komrade_hq_shell::words::{self, moment};
 use komrade_hq_shell::{Names, Timestamp, Zone};
-use komrade_questions_api::{self as api, Over, PartGiven, QuestionText};
+use komrade_questions_api::{
+    self as api, CodeFrom, CodeLines, CodePiece, Over, PartGiven, QuestionText,
+};
 
 use crate::question::{
     Asked, Asker, Ended, How, Part, Question, Reached, Reference, Standing, Undoing,
@@ -64,6 +66,40 @@ pub const CUT: &str = "Some of it was too long, and is in its terminal alone.";
 pub const NOT_KNOWN_WITH_WHAT: &str = "You answered in its terminal, and nobody knows with what.";
 /// Over code that its agent wrote. Lines that are in a file say which one.
 pub const SKETCH: &str = "Sketch";
+pub const SHOWS_ALL: &str = "shows all";
+pub const SHOWS_THE_FIRST: &str = "shows the first lines";
+pub const CODE_NOT_SHOWN: &str = "This komrade cannot show some of these lines.";
+
+pub fn so_many_lines(count: usize) -> String {
+    format!("{count} lines,")
+}
+
+/// Which lines of its file `piece` has, as they stand after the path: `:88-120`, or `:14`.
+pub fn lines_of(piece: &CodePiece) -> String {
+    let first = piece.place.first.get();
+    let count = match &piece.lines {
+        CodeLines::Here { text, .. } => text.len(),
+        CodeLines::LeftOut { count } => *count,
+        CodeLines::Unknown => 0,
+    };
+    match u32::try_from(count) {
+        Ok(0 | 1) | Err(_) => format!(":{first}"),
+        Ok(count) => format!(":{first}-{}", first.saturating_add(count - 1)),
+    }
+}
+
+/// Where the lines of a piece were read, when that is known.
+pub fn read_from(from: &CodeFrom) -> Option<String> {
+    match from {
+        CodeFrom::Commit { commit } => Some(commit.as_str().chars().take(7).collect()),
+        CodeFrom::NotCommitted => Some("not committed".to_owned()),
+        CodeFrom::Unknown => None,
+    }
+}
+
+pub fn code_not_read(reason: &str) -> String {
+    format!("The lines could not be read: {reason}")
+}
 pub const THAT_IS_ALL: &str = "That is all";
 pub const OWN_WORDS: &str = "In your own words, or “1, but …”";
 pub const SEVERAL: &str = "Choose as many as you like.";

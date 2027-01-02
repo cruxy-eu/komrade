@@ -51,7 +51,9 @@ komrade ask 'Which branch does the fix for the lost lock go on?' \
 - **`--holds-up`** says what waits for the answer, when something does.
 - **`--without-an-answer`** says what you do when the user says nothing, when you would do something. Never something that is final.
 - **`--ticket SHOP-41`** names the ticket that you work on, by its key, when you know it.
-- **When nobody can decide it without reading the code, say so** in the body, and name the files, the lines and the commit. Otherwise the user should not have to look anything up.
+- **When nobody can decide it without reading the code, show the lines** with `--code src/sync.rs:88-120`, up to 4 times. Komrade reads them from the file and shows them under your question, so do not copy them into the body. Name the lines that it is about, and not the whole file: the user sees the first 16 at once, and 200 is the most.
+  They are those that the file has now. `--at 4f2c1e9` takes them from that commit.
+  The lines are kept with the question, so never name one with a secret in it.
 - **Background is a few sentences**, in `--body`. One with a quote in it goes over the standard input:
 
 ```bash
@@ -59,8 +61,8 @@ komrade ask 'May I drop the column "legacy_id"?' \
   --option 'drop it: 40 lines less, and a client of before 0.12 can sync no more' \
   --option 'keep it: we carry it to 1.0' \
   --no-recommendation 'I cannot see whether anybody still runs such a client' \
-  --final --body-file - <<'EOF'
-It's read in one place only, src/sync.rs:88-120 at 4f2c1e9, and written nowhere since 0.12.
+  --code src/sync.rs:88-103 --final --body-file - <<'EOF'
+It's read in this one place only, and written nowhere since 0.12.
 EOF
 ```
 

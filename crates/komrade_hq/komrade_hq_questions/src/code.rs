@@ -11,6 +11,55 @@ use crate::question::{ItemId, Question};
 /// Of so many questions the lines stay here that were read.
 const KEPT: usize = 50;
 
+/// So many lines show at first, of all pieces together, so that the answers stay near.
+pub(crate) const FIRST_LINES: usize = 16;
+
+/// How much of the code of a question shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CodeShows {
+    #[default]
+    FirstLines,
+    All,
+}
+
+/// Where the code is scrolled to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sideways {
+    Left,
+    Right,
+}
+
+/// How many lines of `piece` there are to show. One whose lines are on their way has room for them.
+fn lines_in(piece: &CodePiece, is: &CodeIs) -> usize {
+    match (&piece.lines, is) {
+        (CodeLines::Here { text, .. }, _) => text.len(),
+        (CodeLines::LeftOut { .. }, CodeIs::NotRead { .. }) | (CodeLines::Unknown, _) => 0,
+        (CodeLines::LeftOut { count }, CodeIs::Here | CodeIs::NotAsked | CodeIs::OnTheWay) => {
+            *count
+        }
+    }
+}
+
+/// How many lines show of each piece of `code`.
+pub(crate) fn lines_that_show(code: &[CodePiece], is: &CodeIs, shows: CodeShows) -> Vec<usize> {
+    let mut left = match shows {
+        CodeShows::FirstLines => FIRST_LINES,
+        CodeShows::All => usize::MAX,
+    };
+    let shown = code.iter().map(|piece| {
+        let shown = lines_in(piece, is).min(left);
+        left -= shown;
+        shown
+    });
+    shown.collect()
+}
+
+/// How many lines `code` has, when not all of them show at first.
+pub(crate) fn rest_of_the_code(code: &[CodePiece], is: &CodeIs) -> Option<usize> {
+    let all = code.iter().map(|it| lines_in(it, is)).sum();
+    (all > FIRST_LINES).then_some(all)
+}
+
 /// What came of reading the code of a question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeSaid {

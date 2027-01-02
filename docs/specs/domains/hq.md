@@ -917,7 +917,16 @@ The Briefing is a [place](#places) without any list, so one question has the win
   A tag of HTML is no tag there but words, because an agent asks about a `Vec<Order>` without marking it as code.
 - **Over a block of code in such a text stands "Sketch"**, in quiet letters: its agent wrote it, and it is in no file.
   The question next to the list is drawn in the same way.
-- **The code that a question is about comes later**, and how is [open](../open-questions.md#code-in-the-briefing).
+- **[The code that a question is about](questions.md#the-code-it-is-about) stands between its text and its answers**, here, next to the list and in `Decided`.
+  Over each piece stand its file with the lines, and the short commit, or "not committed".
+  The lines have their numbers and the colours of code, and are no diff.
+- **No line of it is ever wrapped.**
+  All pieces scroll sideways as one, and the numbers and the files stay.
+- **Its first 16 lines show**, over all pieces, so that the answers stay near, with how many there are under them (*Assumed*).
+  `Space` shows all of it, and the first ones again. What I opened stays so for as long as the window.
+  It never scrolls up and down by itself, because the wheel is for the question.
+- **Of a question that is over HQ reads the lines once I am at it.**
+  Their room is there before they are, and when they cannot be read it says why.
 
 ### The keys that answer
 
@@ -937,6 +946,8 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `T` | The session that asks |
 | `A` | What I decided, and back to what is open |
 | `C` | [Changes the answer](#taking-an-answer-back) that its agent has, at a question in `Decided` |
+| `Space` | All of [the code](#the-briefing) of the question, and back to its first lines |
+| `←` / `→` | Scrolls that code sideways, as two fingers do, and `⇧` with the wheel |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
 | `esc` | Leaves the field. Without one, leaves the answer that I am changing as it is, and otherwise goes back, from a question in the Hotline to the table |
 
@@ -961,7 +972,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 - **What nothing takes back is answered by its number or by my words alone**, never by `⏎`, and `D` does nothing there.
   The same holds when its agent says something of that which this version of HQ does not know.
   The number works once the question stood there for one second.
-- **No key and no click answers for a moment** where it could land on something else: 240 ms after a question comes into sight, by an answer, by any other key or as the screen opens, and 700 ms after the question that I am at changed by itself.
+- **No key and no click answers for a moment** where it could land on something else: 240 ms after a question comes into sight, by an answer, by any other key or as the screen opens, and after its code opens or closes, and 700 ms after the question that I am at changed by itself.
 - **A key that I hold answers once.**
 
 ### The order
@@ -2288,7 +2299,6 @@ Open:
 - [What is assumed of the Hotline and the Briefing.](../open-questions.md#what-is-assumed-of-the-hotline-and-the-briefing)
 - [One question over everything.](../open-questions.md#one-question-over-everything)
 - [Allowing a command without its terminal.](../open-questions.md#allowing-a-command-without-its-terminal)
-- [Code in the Briefing.](../open-questions.md#code-in-the-briefing)
 - [Answers as rules.](../open-questions.md#answers-as-rules)
 - [An agent that goes on by itself.](../open-questions.md#an-agent-that-goes-on-by-itself)
 - [What is assumed of the stamps.](../open-questions.md#what-is-assumed-of-the-stamps)

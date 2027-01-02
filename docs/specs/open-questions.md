@@ -165,6 +165,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | `T` opens the session of an asker that is in no workspace in my terminal. | [Questions](domains/hq.md#the-screen-of-the-questions) |
 | An answer leaves after 8 seconds, and can be taken back until then. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 | An answer that the daemon refuses puts its question back, and a toast says why. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
+| The first 16 lines of the code of a question show, and `Space` shows all. | [The Briefing](domains/hq.md#the-briefing) |
 
 #### What is assumed of the stamps
 
@@ -304,16 +305,6 @@ A hook of Claude Code can answer such a prompt, so HQ could.
 First a trial: it is not documented what the terminal shows while the hook waits, and what happens when I answer in both places.
 Then who may allow: an agent that drops its token [counts as me](architecture/agents.md#who-asks), so it could allow itself what it wants to run.
 Until then HQ shows the command, `⏎` allows nothing, and `T` goes to the terminal.
-
-#### Code in the Briefing
-
-The [Briefing](domains/hq.md#the-briefing) shows the lines that a question is about, and the files of the change.
-What draws code is the view of `komrade_hq_change`, and features never name each other.
-Either that drawing moves into a crate that both use, or the app hands the Briefing a view to place.
-The commit that a question names has to be read as well, also when the branch moved on since.
-
-**Recommendation: a crate that both use, looked at closely before it is begun.**
-It is the largest unknown of [step B5](plan.md#b5-questions-and-the-briefing), so the Briefing comes without code first, with the way to Changes.
 
 #### Answers as rules
 

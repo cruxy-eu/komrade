@@ -12,8 +12,10 @@ use komrade_hq_theme::bits::{HEAD_HEIGHT, once};
 
 use super::row::name_of;
 use super::{
-    Around, LIGHTS, Leave, Movement, OnTurn, QuestionsPane, Run, no_question, question, way_back,
+    Around, LIGHTS, Leave, Movement, OnTurn, QuestionsPane, Run, Scrolled, no_question, question,
+    way_back,
 };
+use crate::code::CodeIs;
 use crate::motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
 use crate::question::ItemId;
 use crate::state::{QuestionsCommand, QuestionsView, RowIs, RowView};
@@ -44,14 +46,22 @@ pub(super) fn screen(
     let place = view.place_of_the_selected();
     let of = place.map(|at| words::place(at, view.rows.len()));
     let height = (around.height - HEAD_HEIGHT - BARS_HEIGHT).max(0.);
-    let card = |id: Option<&ItemId>, name, scrolled: &ScrollHandle| {
+    let card = |id: Option<&ItemId>, name, scrolled: &Scrolled| {
         let row = id.and_then(|id| view.rows.iter().find(|it| it.question.id == *id));
         let shown = match row {
             Some(row) => {
                 // There is one field, and it is not for the question that leaves.
                 let is_here = view.selected.as_ref() == id;
                 let answering = pane.answering(view).filter(|_| is_here);
-                centred(row, answering.as_ref(), name, scrolled, around, theme, run)
+                let code_is = match is_here {
+                    true => &view.code_is,
+                    false => &CodeIs::Here,
+                };
+                let code = (code_is, &scrolled.code);
+                let width = around.width;
+                let answering = answering.as_ref();
+                let shown = question::question(row, answering, code, around, width, theme, run);
+                centred(name, &row.question.id, shown, &scrolled.question)
             }
             .into_any_element(),
             None => no_question(view, around, theme, run)
@@ -103,7 +113,7 @@ pub(super) fn screen(
                 .min_h_0()
                 .relative()
                 .overflow_hidden()
-                .on_scroll(turns(&pane.question, turned))
+                .on_scroll(turns(&pane.question.question, turned))
                 .children(moved(
                     match (&view.motion, around.movement) {
                         // The rest are animations, which gpui itself leaves out.
@@ -162,15 +172,11 @@ fn answered_last(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run
 
 /// The question in the middle of the height, or from its top where it is taller. The state says when it scrolls.
 fn centred(
-    row: &RowView,
-    answering: Option<&question::Answering>,
     name: &'static str,
+    id: &ItemId,
+    question: Div,
     scrolled: &ScrollHandle,
-    around: &Around,
-    theme: &Theme,
-    run: &Run,
 ) -> Stateful<Div> {
-    let question = question::question(row, answering, around, around.width, theme, run);
     div()
         .id(name)
         .size_full()
@@ -179,7 +185,7 @@ fn centred(
         .child(
             div()
                 // A sketch in it is scrolled sideways for itself, and not where the one of the question before was.
-                .id(name_of(&row.question.id))
+                .id(name_of(id))
                 .w_full()
                 .min_h_full()
                 .flex()

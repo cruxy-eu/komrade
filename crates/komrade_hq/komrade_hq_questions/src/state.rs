@@ -1,6 +1,6 @@
 //! The state of the questions in one window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
@@ -19,7 +19,9 @@ use crate::answers::{
     LookedUp, MyAnswer, MyAnswers, Stands, Was, is_the_same, is_under_way,
 };
 use crate::clock::is_over;
-use crate::code::{CodeIs, CodeSaid, ReadCode};
+use crate::code::{
+    CodeIs, CodeSaid, CodeShows, ReadCode, Sideways, lines_that_show, rest_of_the_code,
+};
 use crate::log::{Log, LogSaid};
 use crate::motion::{COMES_IN, Motion, Moving, Side};
 use crate::open::{OpenRows, Toward};
@@ -168,6 +170,9 @@ pub enum QuestionsCommand {
     GoToSession,
     /// Open a page that a text of an agent links to.
     OpenPage(WebPage),
+    /// Show all of the code of the question that I am at, or its first lines again.
+    ToggleCode,
+    ScrollCode(Sideways),
 }
 
 impl QuestionsCommand {
@@ -198,7 +203,9 @@ impl QuestionsCommand {
             | Self::TakeBackAPart(_)
             | Self::SendAllTheSame(_)
             | Self::GoToSession
-            | Self::OpenPage(_) => false,
+            | Self::OpenPage(_)
+            | Self::ToggleCode
+            | Self::ScrollCode(_) => false,
         }
     }
 }
@@ -221,6 +228,8 @@ pub enum QuestionsEvent {
     PageAsked(WebPage),
     /// I want to see the question that I am at in the Briefing.
     BriefingAsked,
+    /// The code of the question that I am at scrolls by a step.
+    CodeScrolled(Sideways),
     /// The question in the Briefing scrolls by so much.
     Scrolled(Distance),
     /// Ask the daemon to take this. What comes of it is taken in as [`QuestionsInput::Came`], always. The same answer may
@@ -420,6 +429,7 @@ pub struct RowView {
     /// The group that it is listed in. What is decided has none.
     pub section: Option<Section>,
     pub another: Another,
+    pub code_shows: CodeShows,
 }
 
 /// Whether I can give another answer to a question that is over.
@@ -480,6 +490,7 @@ impl From<&OpenQuestion> for RowView {
             ended: None,
             section: Some(Section::of(open)),
             another: Another::NotOffered,
+            code_shows: CodeShows::default(),
         }
     }
 }
@@ -497,6 +508,11 @@ impl RowView {
             }
             RowIs::Left | RowIs::Decided(_) => false,
         }
+    }
+
+    /// How many lines show of each piece of its code, which `is` there or not.
+    pub fn lines_that_show(&self, is: &CodeIs) -> Vec<usize> {
+        lines_that_show(&self.question.code, is, self.code_shows)
     }
 
     /// Whether I can answer it here.
@@ -605,6 +621,8 @@ pub struct QuestionsState {
     open: OpenRows,
     log: Log,
     code: ReadCode,
+    /// The questions of which I opened all of the code.
+    whole_code: BTreeSet<ItemId>,
     sessions: Option<SessionList>,
     shown: Shown,
     briefing_begins: Begins,
@@ -685,7 +703,8 @@ impl QuestionsState {
         let (was_at, was_place) = (self.open.selected().cloned(), self.open.place());
         let (was_shown, was_field) = (self.shown, self.field);
         let (was_filter, was_look) = (self.filter, self.look);
-        let was_selected = self.view.selected.clone();
+        let was_read = self.is_read();
+        let code_was = self.view.code_is.clone();
         let had_a_line_over_it = self.view.may_be_old().is_some();
         let has_ended = matches!(&input, QuestionsInput::Said(message) if ends_something(message));
         // Only what the daemon says changes a question under me.
@@ -771,7 +790,7 @@ impl QuestionsState {
         }
         self.cut_off = self.cut_off_at(now);
         self.renew(list);
-        events.extend(self.reads_the_code(was_selected.as_ref()));
+        events.extend(self.reads_the_code(was_read.as_ref()));
         match (was_shown, self.shown) {
             (Shown::Briefing, Shown::Briefing) if self.open.selected() != was_at.as_ref() => {
                 let from = match self.open.place() > was_place {
@@ -789,6 +808,10 @@ impl QuestionsState {
         // The line moves the answers under my mouse.
         if self.view.may_be_old().is_some() != had_a_line_over_it {
             self.rests_until = Some(now + ANSWERS_REST_FOR);
+        }
+        // So does code that turns out not to come.
+        if self.view.code_is != code_was {
+            self.rests_until = self.rests_until.max(Some(now + COMES_IN));
         }
         events.extend(match (was_field, self.field) {
             (Field::HasNot, Field::HasTheKeys) => Some(QuestionsEvent::FieldEntered),
@@ -1404,6 +1427,18 @@ impl QuestionsState {
             QuestionsCommand::OpenPage(page) => {
                 return Some(Wants::Event(QuestionsEvent::PageAsked(page)));
             }
+            QuestionsCommand::ToggleCode => {
+                let id = self.has_more_code()?.question.id.clone();
+                if !self.whole_code.remove(&id) {
+                    self.whole_code.insert(id);
+                }
+                // The answers are somewhere else now.
+                self.rests_until = self.rests_until.max(Some(now + COMES_IN));
+            }
+            QuestionsCommand::ScrollCode(toward) => {
+                self.has_code()?;
+                return Some(Wants::Event(QuestionsEvent::CodeScrolled(toward)));
+            }
         }
         None
     }
@@ -1534,6 +1569,12 @@ impl QuestionsState {
             true => Look::WithTheQuestion,
             false => self.look,
         };
+        for row in &mut rows {
+            row.code_shows = match self.whole_code.contains(&row.question.id) {
+                true => CodeShows::All,
+                false => CodeShows::FirstLines,
+            };
+        }
         let here = rows
             .iter_mut()
             .find(|it| selected.as_ref() == Some(&it.question.id));
@@ -1574,10 +1615,32 @@ impl QuestionsState {
         };
     }
 
-    /// Asks for the code of the question that I am at, when it is told without.
-    fn reads_the_code(&mut self, was_selected: Option<&ItemId>) -> Option<QuestionsEvent> {
-        if self.view.selected.as_ref() != was_selected {
+    /// The question that I am at, when it is there with its code.
+    pub(crate) fn has_code(&self) -> Option<&RowView> {
+        let row = self.selected().filter(|_| self.shows_the_question())?;
+        (!row.question.code.is_empty()).then_some(row)
+    }
+
+    /// The same, when not all of that code shows at first.
+    pub(crate) fn has_more_code(&self) -> Option<&RowView> {
+        let row = self.has_code()?;
+        rest_of_the_code(&row.question.code, &self.view.code_is).map(|_| row)
+    }
+
+    /// The question that I see with its answers.
+    fn is_read(&self) -> Option<ItemId> {
+        let row = self.selected().filter(|_| self.shows_the_question())?;
+        Some(row.question.id.clone())
+    }
+
+    /// Asks for the code of the question that I am at, when it is told without. What was not read before is tried again when
+    /// I come to it.
+    fn reads_the_code(&mut self, was_read: Option<&ItemId>) -> Option<QuestionsEvent> {
+        if self.is_read().as_ref() != was_read {
             self.code.tries_again();
+            if let CodeIs::NotRead { .. } = self.view.code_is {
+                self.view.code_is = CodeIs::NotAsked;
+            }
         }
         match self.view.code_is {
             CodeIs::NotAsked => {}
@@ -1791,6 +1854,7 @@ impl From<DecidedQuestion> for RowView {
             ended: None,
             section: None,
             another: Another::NotOffered,
+            code_shows: CodeShows::default(),
         }
     }
 }

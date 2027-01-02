@@ -12,7 +12,7 @@ use komrade_questions_api::{CodePiece, PartGiven, QuestionText};
 use crate::writing::Saying;
 
 /// What names one thing on the list.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ItemId {
     Question(QuestionId),
     /// Whatever this session waits for in its terminal, or a helper of its agent.

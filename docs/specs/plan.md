@@ -857,15 +857,14 @@ Delivers:
    What is decided comes from the [decision log](#questions).
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet, as a step of the [undo history](#20-undo-and-redo).
-3. The Briefing, as a second view of the same crate, without code.
+3. The Briefing, as a second view of the same crate.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
    What an agent wrote is [drawn as Markdown](domains/hq.md#the-briefing), with its sketches of code.
 4. To change an answer that left, with "Change": built.
 5. The command that a session wants to run, on its row and in the Briefing: built.
    `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
-6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
-   Built: a question can have [its code](domains/questions.md#the-code-it-is-about), the archive keeps it, it travels to a client, `komrade ask` takes it, and HQ reads it.
-   Not yet: that HQ shows it, and that a skill tells agents of it.
+6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](domains/hq.md#the-briefing): built.
+   A question can have [its code](domains/questions.md#the-code-it-is-about), the archive keeps it, `komrade ask` takes it, HQ shows it, and the skill `ask-user` tells agents of it.
 
 Later:
 
