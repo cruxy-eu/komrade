@@ -125,25 +125,6 @@ impl Topic {
             Kind::Unknown => return None,
         })
     }
-
-    /// Whether there are entries of it among those that are `shown`.
-    fn is_in(self, shown: Shown) -> bool {
-        match (self, shown) {
-            (Self::HandedOver | Self::Forges, Shown::Facts) => false,
-            (_, Shown::Everything)
-            | (
-                Self::Agents
-                | Self::Sessions
-                | Self::Messages
-                | Self::Workspaces
-                | Self::Branches
-                | Self::PullRequests
-                | Self::Reviews
-                | Self::Daemon,
-                Shown::Facts,
-            ) => true,
-        }
-    }
 }
 
 impl Within {
@@ -263,9 +244,15 @@ impl Filter {
         }
     }
 
-    pub(crate) fn shows(&mut self, shown: Shown) {
+    /// Lists those that are `shown`. What I chose of the traffic goes with the traffic, as `entries` say.
+    pub(crate) fn shows<'a>(&mut self, shown: Shown, entries: impl Iterator<Item = &'a Entry>) {
         self.listed = Listed::Journal(shown);
-        self.what.take_if(|topic| !topic.is_in(shown));
+        self.what.take_if(|topic| {
+            let mut of_it = entries
+                .filter(|it| Topic::of(&it.kind) == Some(*topic))
+                .peekable();
+            of_it.peek().is_some() && !of_it.any(|it| shown.has(it))
+        });
     }
 
     /// What I chose of `column`.
@@ -300,11 +287,11 @@ impl Filter {
         let entries = entries.filter(|it| self.shown().has(it));
         let chosen = self.chosen(column);
         let mut choices: Vec<Choice> = match column {
-            Column::What => Topic::ALL
-                .into_iter()
-                .filter(|it| it.is_in(self.shown()))
-                .map(Choice::What)
-                .collect(),
+            Column::What => {
+                let listed = each(entries.filter_map(|it| Topic::of(&it.kind)));
+                let topics = Topic::ALL.into_iter().filter(|it| listed.contains(it));
+                topics.map(Choice::What).collect()
+            }
             Column::Who => each(
                 entries.filter_map(|it| match words::who(it.actor.as_ref()) {
                     Who::NotSaid => None,
@@ -334,7 +321,7 @@ impl Filter {
     }
 }
 
-fn each(choices: impl Iterator<Item = Choice>) -> Vec<Choice> {
+fn each<T: PartialEq>(choices: impl Iterator<Item = T>) -> Vec<T> {
     choices.fold(Vec::new(), |mut all, it| {
         if !all.contains(&it) {
             all.push(it);

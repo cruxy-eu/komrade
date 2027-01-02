@@ -478,10 +478,7 @@ impl JournalState {
             }
             JournalCommand::GoTo(way) => return self.leads(way),
             JournalCommand::Scrolled(reading_at) => self.view.reading_at = reading_at,
-            JournalCommand::Show(shown) => self.filters(|filter| {
-                filter.goes_to(None);
-                filter.shows(shown);
-            }),
+            JournalCommand::Show(shown) => self.shows(shown),
             JournalCommand::PressMeter(host) => self.filters(|filter| {
                 let pressed = Some(host);
                 filter.goes_to(pressed.filter(|it| filter.forge() != Some(it)));
@@ -491,12 +488,9 @@ impl JournalState {
                 self.filters(|filter| filter.goes_to(next));
             }
             JournalCommand::BackToTheJournal => self.filters(|filter| filter.goes_to(None)),
-            JournalCommand::ShowTheOther => self.filters(|filter| {
-                filter.goes_to(None);
-                filter.shows(match filter.shown() {
-                    Shown::Facts => Shown::Everything,
-                    Shown::Everything => Shown::Facts,
-                });
+            JournalCommand::ShowTheOther => self.shows(match self.view.filter.shown() {
+                Shown::Facts => Shown::Everything,
+                Shown::Everything => Shown::Facts,
             }),
             JournalCommand::GoToWords => {
                 self.view.menu = None;
@@ -537,6 +531,13 @@ impl JournalState {
         None
     }
 
+    fn shows(&mut self, shown: Shown) {
+        let entries = self.said.iter().flat_map(|(_, tail)| &tail.entries);
+        self.view.filter.goes_to(None);
+        self.view.filter.shows(shown, entries);
+        self.filters(|_| {});
+    }
+
     /// Filters by something else, which lists the newest of it.
     fn filters(&mut self, change: impl FnOnce(&mut Filter)) {
         change(&mut self.view.filter);
@@ -551,7 +552,7 @@ impl JournalState {
             *filter = filter.widened();
         }
         if !filter.lets_in(entry) {
-            filter.shows(Shown::Everything);
+            filter.shows(Shown::Everything, [entry].into_iter());
         }
         self.holds_at = self.holds_at.map(|at| at.max(entry.number.get()));
     }

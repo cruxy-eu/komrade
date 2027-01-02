@@ -800,6 +800,11 @@ fn who_what_and_where_each_leave_out_what_is_not_chosen() {
     let mut journal = over_the_fixtures();
     let all = listed(journal.view());
     let agents = Choice::What(Topic::Agents);
+    does(&mut journal, JournalCommand::OpenMenu(Column::What));
+    press(&mut journal, "j");
+    press(&mut journal, "enter");
+    let by_key = journal.view().filter.chosen(Column::What);
+    assert_eq!(by_key.as_ref(), Some(&agents), "the first one");
     let of_agents = chooses(&mut journal, Column::What, &agents);
     assert_eq!(of_agents.len(), 4);
     assert_eq!(journal.view().filter.chosen(Column::What), Some(agents));
@@ -857,6 +862,20 @@ fn what_is_chosen_of_the_traffic_goes_with_it() {
     assert_eq!(chooses(&mut journal, Column::What, &forges).len(), 3);
     press(&mut journal, "a");
     assert_eq!(listed(journal.view()), all);
+}
+
+#[test]
+fn only_what_is_listed_can_be_chosen() {
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::OpenMenu(Column::What));
+    let menu = journal.view().menu.clone().expect("it is open");
+    assert_eq!(menu.lines, [None, Some(Choice::What(Topic::Daemon))]);
+
+    does(&mut journal, JournalCommand::CloseMenu);
+    press(&mut journal, "a");
+    does(&mut journal, JournalCommand::OpenMenu(Column::What));
+    let menu = journal.view().menu.clone().expect("it is open");
+    assert_eq!(menu.lines.len(), 3, "the traffic too");
 }
 
 #[test]
@@ -983,6 +1002,25 @@ fn a_meter_lists_what_its_forge_was_asked_and_then_the_journal_again() {
 }
 
 #[test]
+fn words_that_narrow_the_list_of_a_forge_are_said_there_too() {
+    let mut journal = over_two_forges();
+    let press = JournalCommand::PressMeter("github.com".parse().unwrap());
+    does(&mut journal, press);
+    let last_line = |journal: &JournalState| words::older(Older::NotListed, &journal.view().filter);
+    assert_eq!(
+        last_line(&journal),
+        Some("Older entries are not listed here.")
+    );
+
+    let titles = JournalCommand::FilterByWords("titles".to_owned());
+    does(&mut journal, titles);
+
+    assert_eq!(listed(journal.view()), [5]);
+    let searched = "Only the last entries are searched, and no older ones.";
+    assert_eq!(last_line(&journal), Some(searched));
+}
+
+#[test]
 fn what_ends_a_filter_or_leads_back_is_offered_in_the_journal_alone() {
     let words = JournalCommand::FilterByWords("titles".to_owned());
     for (filtered_by, ends_it) in [
@@ -1015,7 +1053,7 @@ fn the_list_of_a_forge_has_no_menus_and_what_i_chose_in_them_ends_there() {
     };
     assert!(offers_a_menu(&journal));
     does(&mut journal, JournalCommand::Show(Shown::Everything));
-    chooses(&mut journal, Column::What, &Choice::What(Topic::Sessions));
+    chooses(&mut journal, Column::What, &Choice::What(Topic::Daemon));
 
     does(&mut journal, JournalCommand::ShowNextForge);
 
