@@ -26,8 +26,8 @@ use super::tabs::{Agents, agent_of};
 /// How far the mouse goes before a press on a tab is no click any more.
 const DRAGS_FROM: f64 = 6.;
 
-/// How far beside a line the mouse still has it.
-const BESIDE_A_LINE: f32 = 4.;
+/// How far beside a line the mouse still has it. The cells of a terminal begin right there, and most of each stays theirs.
+const BESIDE_A_LINE: f32 = 2.;
 
 /// What the mouse holds in the main area, and where the tabs were drawn last.
 #[derive(Default)]

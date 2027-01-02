@@ -188,6 +188,9 @@ impl TerminalPane {
 /// How high the line is that says how the stream stands.
 const STAND_HEIGHT: f32 = 34.;
 
+/// The room at the sides of what that line says.
+const STAND_ROOM: f32 = 24.;
+
 /// The line over the end of the screen that says why the terminal is not live. It lies over the grid, which keeps its
 /// size: another one would have the session drawn anew for a stream that is back in a moment.
 fn stand(shown: &ShownTerminal, theme: &Theme, run: &Run) -> Option<AnyElement> {
@@ -219,7 +222,7 @@ fn stand(shown: &ShownTerminal, theme: &Theme, run: &Run) -> Option<AnyElement> 
         .right_0()
         .bottom_0()
         .h(px(STAND_HEIGHT))
-        .px(px(grid::ROOM_AT_THE_SIDES))
+        .px(px(STAND_ROOM))
         .flex()
         .items_center()
         .gap(px(12.))
@@ -238,10 +241,16 @@ fn stand(shown: &ShownTerminal, theme: &Theme, run: &Run) -> Option<AnyElement> 
 mod tests {
     use std::time::SystemTime;
 
-    use gpui::{Context, InputHandler, Render, TestAppContext};
+    use gpui::{
+        Context, InputHandler, Modifiers, MouseButton, Render, TestAppContext, point, size,
+    };
+    use komrade_hq_shell::Zoom;
 
+    use super::metrics::Metrics;
     use super::*;
+    use crate::size::Size;
     use crate::state::TerminalState;
+    use crate::view::Place;
     use typing::Typing;
 
     /// A window with a terminal, and with something else that takes the keys.
@@ -249,14 +258,16 @@ mod tests {
         state: TerminalState,
         pane: TerminalPane,
         elsewhere: FocusHandle,
+        run: Run,
     }
 
     impl Render for Holder {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let run: Run = Rc::new(|_, _, _| {});
             let (terminals, theme) = (self.state.view(), Theme::of_the_mockup(&[]));
-            let terminal =
-                |it: &ShownTerminal| self.pane.terminal(&it.session, terminals, &theme, &run);
+            let terminal = |it: &ShownTerminal| {
+                self.pane
+                    .terminal(&it.session, terminals, &theme, &self.run)
+            };
             div()
                 .size_full()
                 .children(terminals.in_sight.iter().filter_map(terminal))
@@ -280,6 +291,7 @@ mod tests {
                 state,
                 pane: TerminalPane::new(|| None, window, cx),
                 elsewhere: cx.focus_handle(),
+                run: Rc::new(|_, _, _| {}),
             }
         });
         let composing = cx.update(|window, cx| {
@@ -325,6 +337,58 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(shown(), None);
         assert_eq!(*said.borrow(), [typed("é"), typed("にほ")]);
+    }
+
+    #[gpui::test]
+    fn the_cells_fill_the_pane_from_its_top_left_and_a_press_lands_on_the_first_and_the_last(
+        cx: &mut TestAppContext,
+    ) {
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let says = Rc::clone(&said);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let mut state = TerminalState::new();
+            let claude = SessionId::from("claude");
+            let shows = TerminalInput::Show {
+                in_sight: vec![claude.clone()],
+                at: Some(claude),
+            };
+            state.handle(shows, SystemTime::now().into());
+            Holder {
+                state,
+                pane: TerminalPane::new(|| None, window, cx),
+                elsewhere: cx.focus_handle(),
+                run: Rc::new(move |input, _, _| says.borrow_mut().push(input)),
+            }
+        });
+        let metrics = cx.update(|window, _| {
+            let family = Theme::of_the_mockup(&[]).mono;
+            Metrics::of(&family, None, Zoom::default(), window).unwrap()
+        });
+        // Ten columns and five rows, and a part of a cell in both directions.
+        let (left_over, below) = (metrics.column * 0.7, metrics.row * 0.6);
+        let pane = size(metrics.x(10) + left_over, metrics.y(5) + below);
+        said.borrow_mut().clear();
+
+        cx.simulate_resize(pane);
+        cx.run_until_parked();
+        let told = said.borrow().iter().rev().find_map(|input| match input {
+            TerminalInput::Resized { size, .. } => Some(*size),
+            _ => None,
+        });
+        assert_eq!(told, Size::new(10, 5).ok());
+
+        for (at, row, column) in [
+            (point(px(0.5), px(0.5)), 0, 0),
+            (point(metrics.x(10) - px(0.5), metrics.y(5) - px(0.5)), 4, 9),
+        ] {
+            said.borrow_mut().clear();
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+            let pressed = said.borrow().iter().find_map(|input| match input {
+                TerminalInput::Mouse { did, .. } => Some(did.at.place),
+                _ => None,
+            });
+            assert_eq!(pressed, Some(Place { row, column }));
+        }
     }
 
     #[test]
