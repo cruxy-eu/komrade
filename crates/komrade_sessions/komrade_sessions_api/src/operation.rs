@@ -77,8 +77,8 @@ pub struct StartSession {
     /// What it is started for, in my words. It is kept with the session, and nothing runs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
-    /// What my shell runs first, as if I typed it. The shell stays when it ends. It is not kept: a session that is
-    /// down starts again with my shell alone.
+    /// What my shell runs first, with its configuration. The shell stays when it ends. It is not kept: a session that
+    /// is down starts again with my shell alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<CommandLine>,
 }
@@ -330,16 +330,9 @@ pub enum StartSessionError {
     #[error("the session did not start: {reason}")]
     NotStarted { reason: String },
     /// tmux did not say in time whether it started its tmux session. The session is kept, and is on the list. When it
-    /// started, my shell runs in it alone, without the command or the agent that I asked for.
+    /// started, the command that I asked for runs in it, and the agent does not: what that starts with is gone.
     #[error("whether the session started is not known: {reason}")]
     NotKnown { reason: String },
-    /// The session `id` is there with my shell in it, and its command was not typed there.
-    #[error("the session runs, and its command was not started: {reason}")]
-    CommandNotStarted { id: SessionId, reason: String },
-    /// The session `id` is there with my shell in it, and tmux did not say in time whether the command was typed there.
-    /// It may run, so typing it again may run it twice.
-    #[error("the session runs, and whether its command started is not known: {reason}")]
-    CommandNotKnown { id: SessionId, reason: String },
     /// The session `id` is there with my shell in it, and its agent did not start there.
     #[error("the session runs, and its agent did not start: {reason}")]
     AgentNotStarted { id: SessionId, reason: String },

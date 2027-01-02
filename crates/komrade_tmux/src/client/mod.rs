@@ -76,6 +76,7 @@ pub trait Operations<B: Backend> {
     fn is_available(&self) -> bool;
     fn attach_session(&self, target: &str) -> AttachSession<'_, B>;
     fn capture_pane(&self, target: &str) -> CapturePane<'_, B>;
+    fn default_shell(&self) -> AskDefaultShell<'_, B>;
     fn display_message(&self, message: &str) -> DisplayMessage<'_, B>;
     fn display_popup(&self, command: &str) -> DisplayPopup<'_, B>;
     fn find_window(&self, match_string: &str) -> FindWindow<'_, B>;
@@ -91,8 +92,6 @@ pub trait Operations<B: Backend> {
     fn rename_session(&self, new_name: &str) -> RenameSession<'_, B>;
     fn rename_window(&self, new_name: &str) -> RenameWindow<'_, B>;
     fn respawn_pane(&self, target: WindowId) -> RespawnPane<'_, B>;
-    fn run_later(&self, delay: Duration, command: &str) -> RunLater<'_, B>;
-    fn select_pane(&self, input: PaneInput) -> SelectPane<'_, B>;
     fn select_window(&self) -> SelectWindow<'_, B>;
     fn send_keys(&self) -> SendKeys<'_, B>;
     fn sequence(&self) -> Sequence<'_, B>;
@@ -115,6 +114,10 @@ impl<B: Backend> Client<B> {
 impl<B: Backend> Operations<B> for Client<B> {
     fn attach_session(&self, target: &str) -> AttachSession<'_, B> {
         AttachSession::new(&self.backend, target)
+    }
+
+    fn default_shell(&self) -> AskDefaultShell<'_, B> {
+        AskDefaultShell::new(&self.backend)
     }
 
     fn display_message(&self, message: &str) -> DisplayMessage<'_, B> {
@@ -179,14 +182,6 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn respawn_pane(&self, target: WindowId) -> RespawnPane<'_, B> {
         RespawnPane::new(&self.backend, target)
-    }
-
-    fn run_later(&self, delay: Duration, command: &str) -> RunLater<'_, B> {
-        RunLater::new(&self.backend, delay, command)
-    }
-
-    fn select_pane(&self, input: PaneInput) -> SelectPane<'_, B> {
-        SelectPane::new(&self.backend, input)
     }
 
     fn select_window(&self) -> SelectWindow<'_, B> {

@@ -1,56 +1,24 @@
-use std::ffi::OsStr;
 use std::fmt;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::sync::Arc;
 
-use exn::bail;
 use komrade_pty::{
     AliveError, KillError, Pty, PtyName, PtySize, PtyWindow, RenameError, ScreenError, Sizing,
-    StreamError, TypeError, WindowError, WindowState,
+    StreamError, WindowError, WindowState,
 };
 use komrade_session::SeatError;
 
-use crate::client::{Backend as _, Client, Execute, Operations, PaneInput, Sequence, literal};
+use crate::client::{Client, Execute, Operations, Sequence};
 use crate::{CarriedOut, Context, TmuxError, WindowId};
 
 use super::clients::Draws;
-use super::in_front::{InFront, InFrontError, in_front};
-use super::tty::{self, Reads};
 use super::{TmuxSession, TmuxStream, clients, exact};
-
-/// How long a program that the shell runs in its own group is taken for one that asks something. After that it is
-/// taken for one in the background, which may run for ever.
-const CHILD_MAY_ASK_FOR: Duration = Duration::from_secs(2);
-
-/// When tmux itself lets keys into a pane again that they were kept out of: whoever kept them out may be gone.
-const KEYS_KEPT_OUT_FOR: Duration = Duration::from_secs(15);
 
 /// Handle to a komrade session running as a tmux session.
 pub struct TmuxPty<C: Context> {
     name: PtyName,
     target: String,
-    /// Where a line is typed, once one was. It stays that pane, whatever I do in the session.
-    typed_in: OnceLock<Pane>,
-    /// Says who is in front in a terminal with this shell: [`in_front`], but in a test.
-    in_front: fn(&Path, u32) -> Result<InFront, InFrontError>,
-    /// Since when nothing but a child of the shell, which may ask something, has kept a line from being typed.
-    child_since: Mutex<Option<Instant>>,
-    /// How long that keeps it: [`CHILD_MAY_ASK_FOR`], but in a test.
-    child_may_ask_for: Duration,
-    /// Set once the status line of the session says why no key reaches the pane.
-    says_why: OnceLock<()>,
     ctx: Arc<C>,
-}
-
-/// A pane of a session.
-struct Pane {
-    /// As `%3`, which no other pane has while the server runs.
-    id: String,
-    /// The terminal that its shell reads.
-    tty: PathBuf,
-    /// The process that tmux started in it.
-    shell: u32,
 }
 
 impl<C: Context> TmuxPty<C> {
@@ -58,11 +26,6 @@ impl<C: Context> TmuxPty<C> {
     pub(super) fn called(name: PtyName, ctx: Arc<C>) -> Self {
         Self {
             target: exact(&name),
-            typed_in: OnceLock::new(),
-            in_front,
-            child_since: Mutex::default(),
-            child_may_ask_for: CHILD_MAY_ASK_FOR,
-            says_why: OnceLock::new(),
             name,
             ctx,
         }
@@ -73,11 +36,6 @@ impl<C: Context> TmuxPty<C> {
         Self {
             name: PtyName::new(&listed.name),
             target: listed.target(),
-            typed_in: OnceLock::new(),
-            in_front,
-            child_since: Mutex::default(),
-            child_may_ask_for: CHILD_MAY_ASK_FOR,
-            says_why: OnceLock::new(),
             ctx,
         }
     }
@@ -86,84 +44,9 @@ impl<C: Context> TmuxPty<C> {
         Client::with_backend(self.ctx.backend())
     }
 
-    /// The commands that let keys into `pane` again, and give the session back the status line that I configured.
-    fn keys_in(&self, pane: &str) -> Sequence<'_, C::Backend> {
-        let client = Client::with_backend(self.ctx.backend());
-        let sequence = Sequence::new(self.ctx.backend());
-        let sequence = sequence.then(&client.select_pane(PaneInput::On).target(pane));
-        if self.says_why.get().is_none() {
-            return sequence;
-        }
-        let as_configured = |option| client.set_option(option).unset().target(pane);
-        sequence
-            .then(&as_configured("status"))
-            .then(&as_configured("status-format"))
-    }
-
-    /// Whether the session has a status line of its own, which a hook of mine may have given it.
-    fn has_its_own_status(&self) -> Result<bool, TmuxError> {
-        let own = self
-            .client()
-            .show_options()
-            .target(&self.target)
-            .execute()?;
-        Ok(own.lines.iter().any(|line| line.starts_with("status")))
-    }
-
     /// What the active pane of its current window shows.
     pub(super) fn capture(&self) -> Result<String, TmuxError> {
         self.client().capture_pane(&self.target).execute()
-    }
-
-    /// The pane to type in: the active one of its current window when it is first asked for.
-    fn pane(&self) -> Result<&Pane, TypeError> {
-        if let Some(pane) = self.typed_in.get() {
-            return Ok(pane);
-        }
-        let said = self
-            .client()
-            .display_message("#{pane_id}\t#{pane_tty}\t#{pane_pid}")
-            .target(&self.target)
-            .execute()
-            .map_err(not_typed)?;
-        let pane = parse_pane(&said).ok_or_else(|| TypeError::NotTyped {
-            reason: format!("tmux does not say which pane it has: {said:?}"),
-        })?;
-        Ok(self.typed_in.get_or_init(|| pane))
-    }
-
-    /// Whether what is typed in `pane` now reaches the shell of it, in its line editor.
-    fn is_ready(&self, pane: &Pane) -> Result<bool, TypeError> {
-        let in_front = self.takes_keys(pane)?;
-        let mut child_since = self
-            .child_since
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if in_front != Some(InFront::ShellOrChild) {
-            *child_since = None;
-            return Ok(in_front == Some(InFront::Shell));
-        }
-        let since = child_since.get_or_insert_with(Instant::now);
-        Ok(since.elapsed() >= self.child_may_ask_for)
-    }
-
-    /// Who takes each key that is typed in `pane` now. None when nobody does.
-    fn takes_keys(&self, pane: &Pane) -> Result<Option<InFront>, TypeError> {
-        if tty::reads(&pane.tty).map_err(not_typed)? == Reads::WholeLines {
-            return Ok(None);
-        }
-        let in_front = (self.in_front)(&pane.tty, pane.shell).map_err(not_typed)?;
-        if in_front == InFront::Another {
-            return Ok(None);
-        }
-        // While I scroll back in it, tmux takes the keys itself.
-        let in_mode = self
-            .client()
-            .display_message("#{pane_in_mode}")
-            .target(&pane.id)
-            .execute()
-            .map_err(not_typed)?;
-        Ok((in_mode.trim() == "0").then_some(in_front))
     }
 
     /// The tmux ids and states of this session's windows, keyed by name.
@@ -187,53 +70,9 @@ impl<C: Context> TmuxPty<C> {
     }
 }
 
-fn not_typed(error: impl fmt::Display) -> TypeError {
-    TypeError::NotTyped {
-        reason: error.to_string(),
-    }
-}
-
-/// The line of `sh` with which the server runs `commands` by the program `tmux`, when `pane` takes no keys by then. It
-/// says nothing, because tmux would show me that.
-fn if_still_kept_out(tmux: &Path, pane: &str, commands: &str) -> String {
-    let tmux = tmux.to_string_lossy().replace('\'', r"'\''");
-    let tmux = literal(&tmux);
-    format!(
-        "'{tmux}' -S #{{q:socket_path}} if-shell -F -t '{pane}' '##{{pane_input_off}}' '{commands}' >/dev/null 2>&1 || :"
-    )
-}
-
 /// The first line of a status line that says `line`.
 fn stressed(line: &str) -> String {
     format!("#[reverse,bold] {} #[default]", line.replace('#', "##"))
-}
-
-/// Where `program` is, for a server that may have another `PATH`.
-fn on_the_path(program: &OsStr) -> PathBuf {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .map(|directory| directory.join(program))
-        .find(|file| file.is_file())
-        .unwrap_or_else(|| program.into())
-}
-
-/// `text` as tmux reads it back. A `;` at the end of an argument ends a tmux command, unless a `\` is before it.
-fn as_one_argument(text: &str) -> String {
-    match text.strip_suffix(';') {
-        Some(rest) => format!("{rest}\\;"),
-        None => text.to_owned(),
-    }
-}
-
-/// Reads the id of a pane, its terminal and its process.
-fn parse_pane(said: &str) -> Option<Pane> {
-    let mut fields = said.trim_end().split('\t');
-    let (id, tty, shell) = (fields.next()?, fields.next()?, fields.next()?);
-    Some(Pane {
-        id: id.to_owned(),
-        tty: tty.into(),
-        shell: shell.parse().ok()?,
-    })
 }
 
 /// Whether tmux failed because it has no session that is called or numbered so: `set-option` says `no such session`, and
@@ -396,59 +235,6 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         Ok(screen)
     }
 
-    fn type_line(&self, line: &str) -> exn::Result<(), TypeError> {
-        let pane = self.pane()?;
-        if !self.is_ready(pane)? {
-            bail!(TypeError::NotReady);
-        }
-        let client = self.client();
-        let text = client.send_keys().target(&pane.id).literal();
-        self.keys_in(&pane.id)
-            .then(&text.key(&as_one_argument(line)))
-            .then(&client.send_keys().target(&pane.id).key("Enter"))
-            .execute()
-            .map_err(|error| match error.carried_out() {
-                CarriedOut::NotKnown => TypeError::NotKnown {
-                    reason: error.to_string(),
-                },
-                CarriedOut::No => not_typed(error),
-            })?;
-        Ok(())
-    }
-
-    fn keep_keys_out(&self, why: &str) -> exn::Result<(), TypeError> {
-        let pane = &self.pane()?.id;
-        if !self.has_its_own_status().map_err(not_typed)? {
-            let _ = self.says_why.set(());
-        }
-        let keys_in = self.keys_in(pane);
-        let commands: Vec<String> = keys_in.args().to_vec();
-        let tmux = self.ctx.backend().command(&keys_in);
-        let tmux = on_the_path(tmux.get_program());
-        let forgotten = if_still_kept_out(&tmux, pane, &commands.join(" "));
-        let client = self.client();
-        // No key is kept out unless the server is sure to let them in again.
-        let mut commands = Sequence::new(self.ctx.backend())
-            .then(&client.run_later(KEYS_KEPT_OUT_FOR, &forgotten));
-        if self.says_why.get().is_some() {
-            let status = |option| client.set_option(option).target(pane);
-            commands = commands
-                .then(&status("status").value("on"))
-                .then(&status("status-format[0]").value(&stressed(why)));
-        }
-        commands
-            .then(&client.select_pane(PaneInput::Off).target(pane))
-            .execute()
-            .map_err(not_typed)?;
-        Ok(())
-    }
-
-    fn let_keys_in(&self) -> exn::Result<(), TypeError> {
-        let pane = &self.pane()?.id;
-        self.keys_in(pane).execute().map_err(not_typed)?;
-        Ok(())
-    }
-
     fn rename(&self, to: &PtyName, whom: &str) -> exn::Result<(), RenameError> {
         let client = self.client();
         let says_whom = client.set_option(TmuxSession::RENAMED_FOR).value(whom);
@@ -568,7 +354,6 @@ mod tests {
     use super::*;
     use crate::MockContext;
     use crate::client::test_helpers::MockBackend;
-    use crate::pty::tty::test_helpers::TestTty;
 
     fn mock_pty() -> TmuxPty<MockContext> {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout("")));
@@ -632,141 +417,6 @@ mod tests {
         );
     }
 
-    /// A session whose pane is `%3` on the terminal `shell`.
-    fn pty_on(shell: &TestTty) -> TmuxPty<MockContext> {
-        pty_saying(shell, &["0\n", "", ""])
-    }
-
-    /// The same, with what tmux says once its pane is known.
-    fn pty_saying(shell: &TestTty, said: &[&str]) -> TmuxPty<MockContext> {
-        let pane = format!("%3\t{}\t40\n", shell.path().display());
-        let mut responses = vec![pane.as_str()];
-        responses.extend(said);
-        let ctx = Arc::new(MockContext::new(
-            MockBackend::new().with_responses(responses),
-        ));
-        TmuxPty {
-            in_front: |_, _| Ok(InFront::Shell),
-            ..TmuxPty::called(PtyName::new("fix-login"), ctx)
-        }
-    }
-
-    #[test]
-    fn a_line_is_typed_as_it_is_in_its_pane_and_then_enter_is_pressed() {
-        for (line, sent) in [
-            ("npm run dev", "npm run dev"),
-            ("Enter", "Enter"),
-            ("-v; Enter", "-v; Enter"),
-            ("ls;", "ls\\;"),
-            ("find . -exec ls {} \\;", "find . -exec ls {} \\\\;"),
-        ] {
-            let shell = TestTty::new();
-            shell.reads_each_key();
-            let pty = pty_on(&shell);
-
-            pty.type_line(line).unwrap();
-
-            let format = "#{pane_id}\t#{pane_tty}\t#{pane_pid}";
-            assert_eq!(
-                pty.ctx.backend().all_args(),
-                vec![
-                    vec!["display-message", "-p", "-t", "=fix-login:", format],
-                    vec!["display-message", "-p", "-t", "%3", "#{pane_in_mode}"],
-                    [
-                        &["select-pane", "-e", "-t", "%3", ";"][..],
-                        &["send-keys", "-l", "-t", "%3", "--", sent, ";"],
-                        &["send-keys", "-t", "%3", "Enter"],
-                    ]
-                    .concat(),
-                ]
-            );
-        }
-    }
-
-    #[test]
-    fn nothing_is_typed_until_its_shell_reads_and_then_it_is_once_in_the_same_pane() {
-        let shell = TestTty::new();
-        let pty = pty_on(&shell);
-
-        for _ in 0..2 {
-            let error = pty.type_line("npm run dev").unwrap_err();
-            assert!(matches!(*error, TypeError::NotReady), "{error}");
-        }
-        assert_eq!(pty.ctx.backend().all_args().len(), 1, "its pane is known");
-
-        shell.reads_each_key();
-        pty.type_line("npm run dev").unwrap();
-        let calls = pty.ctx.backend().all_args();
-        assert_eq!(calls.len(), 3);
-        assert_eq!(calls[2][..4], ["select-pane", "-e", "-t", "%3"]);
-    }
-
-    #[test]
-    fn keys_are_kept_out_of_its_pane_until_it_is_let_go_of_or_forgotten() {
-        let shell = TestTty::new();
-        let mine = "select-pane -e -t %3";
-        let and_its_status =
-            "select-pane -e -t %3 ; set-option -u -t %3 status ; set-option -u -t %3 status-format";
-        // What the session has of its own stays.
-        for (own, lets_in) in [
-            ("@komrade_started session\n", and_its_status),
-            ("status off\n", mine),
-            ("status-format[0] mine\n", mine),
-        ] {
-            let pty = pty_saying(&shell, &[own, "", ""]);
-
-            pty.keep_keys_out("#1 starts").unwrap();
-            pty.let_keys_in().unwrap();
-
-            let calls = pty.ctx.backend().all_args();
-            let [.., out, let_in] = &calls[..] else {
-                panic!("{calls:?}");
-            };
-            assert_eq!(out[..4], ["run-shell", "-b", "-d", "15"]);
-            assert!(out[4].contains(&format!("'{lets_in}'")), "{out:?}");
-            let says = out.contains(&"#[reverse,bold] ##1 starts #[default]".to_owned());
-            assert_eq!(says, lets_in == and_its_status, "{out:?}");
-            let last = &out[out.len() - 5..];
-            assert_eq!(last, [";", "select-pane", "-d", "-t", "%3"]);
-            assert_eq!(let_in.join(" "), lets_in);
-        }
-    }
-
-    #[test]
-    fn the_server_lets_the_keys_in_with_the_same_tmux_on_its_own_socket() {
-        assert_eq!(
-            if_still_kept_out(Path::new("/it's #1/tmux"), "%3", "select-pane -e"),
-            r"'/it'\''s ##1/tmux' -S #{q:socket_path} if-shell -F -t '%3' '##{pane_input_off}' 'select-pane -e' >/dev/null 2>&1 || :"
-        );
-        assert!(on_the_path(OsStr::new("sh")).is_absolute());
-        let missing = OsStr::new("no-such-program");
-        assert_eq!(on_the_path(missing), Path::new(missing));
-    }
-
-    #[test]
-    fn a_line_whose_answer_was_not_read_may_have_been_typed() {
-        let shell = TestTty::new();
-        shell.reads_each_key();
-        let pane = format!("%3\t{}\t40\n", shell.path().display());
-        let backend = MockBackend::new()
-            .with_responses(vec![&pane, "0\n"])
-            .with_unread_answer_to(&["select-pane"]);
-        let pty = TmuxPty {
-            in_front: |_, _| Ok(InFront::Shell),
-            ..TmuxPty::called(
-                PtyName::new("fix-login"),
-                Arc::new(MockContext::new(backend)),
-            )
-        };
-
-        let not_read = pty.type_line("just deploy").unwrap_err();
-
-        assert!(
-            matches!(*not_read, TypeError::NotKnown { .. }),
-            "{not_read}"
-        );
-    }
-
     #[test]
     fn a_rename_that_tmux_did_not_answer_may_have_renamed_it() {
         let hangs = MockBackend::new().with_no_answer_to(&["set-option"]);
@@ -782,96 +432,6 @@ mod tests {
         }
         let refused = rename(refuses);
         assert!(matches!(*refused, RenameError::Failed(_)), "{refused}");
-    }
-
-    #[test]
-    fn nothing_is_typed_while_i_scroll_back_in_the_pane() {
-        let shell = TestTty::new();
-        shell.reads_each_key();
-        let pty = pty_saying(&shell, &["1\n", "0\n", "", ""]);
-
-        let error = pty.type_line("npm run dev").unwrap_err();
-        assert!(matches!(*error, TypeError::NotReady), "{error}");
-        pty.type_line("npm run dev").unwrap();
-
-        let calls = pty.ctx.backend().all_args();
-        let sent = calls.iter().filter(|call| call[0] == "select-pane");
-        assert_eq!(sent.count(), 1);
-    }
-
-    #[test]
-    fn nothing_is_typed_to_a_program_that_the_shell_runs() {
-        let shell = TestTty::new();
-        shell.reads_each_key();
-        let pty = TmuxPty {
-            in_front: |_, _| Ok(InFront::Another),
-            ..pty_on(&shell)
-        };
-
-        let error = pty.type_line("yarn dev").unwrap_err();
-
-        assert!(matches!(*error, TypeError::NotReady), "{error}");
-        assert_eq!(pty.ctx.backend().all_args().len(), 1, "its pane is known");
-    }
-
-    /// Whose shell started a job in the background, or runs a program that asks something.
-    fn pty_with_a_child(
-        shell: &TestTty,
-        may_ask_for: Duration,
-        said: &[&str],
-    ) -> TmuxPty<MockContext> {
-        TmuxPty {
-            in_front: |_, _| Ok(InFront::ShellOrChild),
-            child_may_ask_for: may_ask_for,
-            ..pty_saying(shell, said)
-        }
-    }
-
-    #[test]
-    fn a_job_in_the_background_only_delays_the_line() {
-        let shell = TestTty::new();
-        shell.reads_each_key();
-        let wait = Duration::from_millis(50);
-        let pty = pty_with_a_child(&shell, wait, &["0\n", "0\n", "", ""]);
-
-        let error = pty.type_line("npm run dev").unwrap_err();
-        assert!(matches!(*error, TypeError::NotReady), "{error}");
-        std::thread::sleep(wait);
-        pty.type_line("npm run dev").unwrap();
-
-        let calls = pty.ctx.backend().all_args();
-        let sent = calls.iter().filter(|call| call[0] == "select-pane");
-        assert_eq!(sent.count(), 1);
-    }
-
-    #[test]
-    fn the_delay_begins_again_once_something_else_was_in_the_way() {
-        let shell = TestTty::new();
-        shell.reads_each_key();
-        let long = Duration::from_secs(3600);
-        let pty = pty_with_a_child(&shell, long, &["0\n", "1\n"]);
-
-        pty.type_line("npm run dev").unwrap_err();
-        assert!(pty.child_since.lock().unwrap().is_some());
-        pty.type_line("npm run dev").unwrap_err();
-        assert_eq!(*pty.child_since.lock().unwrap(), None, "I scroll back");
-    }
-
-    #[test]
-    fn a_pane_that_is_gone_or_not_known_gets_nothing() {
-        for (said, reason) in [
-            ("%3\t/dev/no-such-tty\t40\n", "no-such-tty"),
-            ("%3\t/dev/no-such-tty\n", "which pane"),
-            ("", "which pane"),
-        ] {
-            let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout(said)));
-            let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
-
-            let error = pty.type_line("npm run dev").unwrap_err().to_string();
-
-            assert!(error.contains(reason), "{error}");
-            assert_eq!(pty.ctx.backend().all_args().len(), 1);
-        }
     }
 
     #[test]

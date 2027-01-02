@@ -56,16 +56,6 @@ pub enum ScreenError {
 }
 
 #[derive(Error, Debug)]
-pub enum TypeError {
-    #[error("the shell in it does not read what is typed yet")]
-    NotReady,
-    #[error("nothing could be typed in it: {reason}")]
-    NotTyped { reason: String },
-    #[error("whether it was typed is not known: {reason}")]
-    NotKnown { reason: String },
-}
-
-#[derive(Error, Debug)]
 pub enum RenameError {
     #[error("failed to rename the session to '{0}'")]
     Failed(PtyName),
@@ -168,6 +158,15 @@ pub trait PtyBackend: Debug + Send + Sync {
     /// returning a handle. The backend decides which shell that is.
     fn spawn_shell(&self, name: &PtyName, cwd: &Path) -> Result<Self::Pty, SpawnError>;
 
+    /// The same, and have that shell run `line` first, as it is, once it read its configuration. The shell stays when the
+    /// line ends. Nothing is typed, so it does not matter what the shell does while it starts.
+    fn spawn_shell_after(
+        &self,
+        line: &str,
+        name: &PtyName,
+        cwd: &Path,
+    ) -> Result<Self::Pty, SpawnError>;
+
     /// Reconnect to an existing PTY session by name.
     fn connect(&self, name: &PtyName) -> Result<Self::Pty, ConnectError>;
 
@@ -185,20 +184,6 @@ pub trait Pty: Debug {
 
     /// What is on the screen of its current window now, as text.
     fn screen(&self) -> Result<String, ScreenError>;
-
-    /// Type `line` as it is, and press Enter, in the pane that was its active one when this was first asked of the
-    /// handle. Nothing is typed while no shell reads there, which is [`TypeError::NotReady`]: the shell would show the
-    /// line twice or lose it, or something else would take it.
-    /// The keys that were [kept out](Self::keep_keys_out) come in again with the line, and not before it.
-    fn type_line(&self, line: &str) -> Result<(), TypeError>;
-
-    /// Let no key into the pane that [`type_line`](Self::type_line) types in, so that nothing I type meanwhile is in
-    /// front of the line. They are lost, and the status line says `why`, unless the session has one of its own. They come
-    /// in again after some seconds, also when this program ends, and the status line is as it was.
-    fn keep_keys_out(&self, why: &str) -> Result<(), TypeError>;
-
-    /// Let the keys in again that were kept out.
-    fn let_keys_in(&self) -> Result<(), TypeError>;
 
     /// Call this session `to`, and have it say that this was for `whom`. It never has the new name without saying so.
     /// What runs in it and the clients that show it stay. This handle has the old name.
