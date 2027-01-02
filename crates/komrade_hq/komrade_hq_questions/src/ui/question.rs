@@ -86,9 +86,15 @@ pub(super) fn question(
                     let steps = several.then(|| steps(parts, at, Some(it.writing), theme, run));
                     div().children(steps).child(field_of(Some(it), None, theme))
                 })),
-            Asked::Plan { title: says, plan } => it
-                .child(writes.title("plan", says))
-                .child(boxed(plan, theme)),
+            Asked::Plan { title: says, plan } => {
+                it.child(writes.title("plan", says))
+                    .child(boxed(theme).child(writes.text(
+                        "steps",
+                        words::written,
+                        plan,
+                        theme.text_2,
+                    )))
+            }
             Asked::Alarm { title: says, more } => {
                 it.child(writes.title("alarm", says))
                     .children(more.as_ref().map(|it| {
@@ -99,7 +105,8 @@ pub(super) fn question(
             Asked::Permission { wants } => it
                 .child(heading(words::title(&row.question), theme))
                 .children(wants.as_ref().map(|wants| {
-                    boxed(wants, theme)
+                    boxed(theme)
+                        .child(wants.as_str().to_owned())
                         .font_family(theme.mono.clone())
                         .text_size(theme.code_size)
                 })),
@@ -254,13 +261,12 @@ fn heading(says: String, theme: &Theme) -> Div {
 }
 
 /// A text of more than a line that is not mine and not its question.
-fn boxed(says: &QuestionText, theme: &Theme) -> Div {
+fn boxed(theme: &Theme) -> Div {
     div()
         .p(px(12.))
         .rounded(px(8.))
         .bg(theme.panel_2)
         .text_color(theme.text_2)
-        .child(says.as_str().to_owned())
 }
 
 /// The question while I can answer it: one part, with what I have for it, and under it what I can say else.
@@ -496,7 +502,8 @@ fn part_of(
         .children(nothing_recommended.filter(|_| given.is_none()))
         .children(part.is_cut.then(|| quiet(words::CUT.to_owned())))
         .children(words.map(|it| {
-            boxed(it, theme)
+            boxed(theme)
+                .child(it.as_str().to_owned())
                 .border_1()
                 .border_color(theme.green)
                 .text_color(theme.text)

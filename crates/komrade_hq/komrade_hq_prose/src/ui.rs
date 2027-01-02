@@ -156,12 +156,21 @@ impl Sides {
     }
 }
 
-fn sign(marker: Marker) -> String {
+/// What stands before a line of a list. A number has the room of two digits, whatever the letters are, so that the words
+/// of a list begin under each other.
+fn sign(marker: Marker) -> Div {
     match marker {
-        Marker::Bullet => "•".to_owned(),
-        Marker::Number(number) => format!("{number}."),
-        Marker::ToDo => "☐".to_owned(),
-        Marker::Done => "☑".to_owned(),
+        Marker::Bullet => div().child("•"),
+        Marker::Number(number) => {
+            let number = format!("{number}.");
+            let room = "0".repeat((number.len() - 1).max(2)) + ".";
+            div()
+                .relative()
+                .child(div().invisible().child(room))
+                .child(div().absolute().top_0().right_0().child(number))
+        }
+        Marker::ToDo => div().child("☐"),
+        Marker::Done => div().child("☑"),
     }
 }
 

@@ -1726,6 +1726,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_plan_is_drawn_as_markdown_and_the_words_of_its_steps_begin_under_each_other(
+        cx: &mut TestAppContext,
+    ) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        let named = ItemId::Question(komrade_hq_questions::fixtures::id_of("plan"));
+        let open = komrade_hq_questions::fixtures::open_at(Utc::now());
+        let mut plan = open.into_iter().find(|it| it.question.id == named).unwrap();
+        let steps: String = (1..=10).map(|it| format!("{it}. Read **it**\n")).collect();
+        plan.question.asked = komrade_hq_questions::Asked::Plan {
+            title: komrade_hq_questions::QuestionText::new("Read it"),
+            plan: komrade_hq_questions::QuestionText::new(steps),
+        };
+        cx.update(|_, cx| {
+            hq.update(cx, |hq, cx| {
+                let open = QuestionsInput::Open(vec![plan]);
+                hq.hq.handle(Input::Questions(open), Utc::now());
+                cx.notify();
+            });
+        });
+        cx.simulate_keystrokes("g b");
+        cx.run_until_parked();
+        let names = [
+            "steps-0-words",
+            "steps-1-words",
+            "steps-8-words",
+            "steps-9-words",
+        ];
+        let left = names.map(|it| cx.debug_bounds(it).expect("a step of the plan").left());
+        assert_eq!(left, [left[0]; 4]);
+    }
+
+    #[gpui::test]
     fn the_texts_of_a_question_share_what_is_drawn_of_them_as_markdown(cx: &mut TestAppContext) {
         let mut shows = |background: String| {
             let scene = fixtures::QuestionsScene::EachKind;

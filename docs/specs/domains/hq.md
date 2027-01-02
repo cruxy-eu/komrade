@@ -918,7 +918,7 @@ The Briefing is a [place](#places) without any list, so one question has the win
 - **A key that I hold brings the next question only when the one before is there.**
 - **Nothing moves by itself.**
   A question that comes joins at the end with a bar of its own, and one that waits no more stays and says so.
-- **What an agent wrote is drawn as Markdown**: the question, its background, each answer with what it leads to, and why it recommends one.
+- **What an agent wrote is drawn as Markdown**: the question, its background, a plan in its box, each answer with what it leads to, and why it recommends one.
   It is read as in [the overview](#the-overview): a link opens only when it goes to `http` or `https`, no image is loaded, and code is never wrapped.
   A tag of HTML is no tag there but words, because an agent asks about a `Vec<Order>` without marking it as code.
   A line such as `[port]: 9100`, which Markdown takes for the address of a link and draws nowhere, is shown as it was written.
