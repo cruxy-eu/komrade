@@ -483,6 +483,12 @@ fn part_of(
             .child(says)
     };
     let name = part.title.as_ref().filter(|_| is_one_of_several);
+    let words = given.flatten().and_then(|it| it.words.as_ref());
+    let choices = part.choices.iter().zip(1..);
+    let choices: Vec<_> = choices
+        .map(|(choice, number)| choice_of(nth, choice, number, given, here, writes))
+        .collect();
+    // It stands under the choices, so it takes of the limits after them.
     let nothing_recommended = match &part.advice {
         Some(Advice::Nothing { why }) => {
             let id = format!("nothing:{at}");
@@ -491,11 +497,6 @@ fn part_of(
         }
         Some(Advice::Recommends { .. } | Advice::Unknown) | None => None,
     };
-    let words = given.flatten().and_then(|it| it.words.as_ref());
-    let choices = part.choices.iter().zip(1..);
-    let choices: Vec<_> = choices
-        .map(|(choice, number)| choice_of(nth, choice, number, given, here, writes))
-        .collect();
     div()
         .flex()
         .flex_col()

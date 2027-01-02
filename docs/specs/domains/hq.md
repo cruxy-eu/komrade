@@ -926,6 +926,9 @@ The Briefing is a [place](#places) without any list, so one question has the win
   It is read as in [the overview](#the-overview): a link opens only when it goes to `http` or `https`, no image is loaded, and code is never wrapped.
   A tag of HTML is no tag there but words, because an agent asks about a `Vec<Order>` without marking it as code.
   A line such as `[port]: 9100`, which Markdown takes for the address of a link and draws nowhere, is shown as it was written.
+  The address of a link that is no page of the web stands in brackets behind its words.
+  Stars, underscores and backslashes in paths, globs, products and names are shown: a star is a mark only around whole words, and an underscore never is.
+  The steps of a list keep the numbers that they were written with, those that are tasks too.
   So is a row of a table that has more cells than there are columns, and what stands behind the marks that open a block of code when it is more than the name of a language.
 - *Assumed*: **of all texts of a question together 200 blocks and 600 cells of tables are drawn**, because all of it is drawn in every frame, and what is past that is plain text.
 - **A character that nobody sees, or that turns the writing round, is in no text and in no address**, also where Markdown spells it, as in `&#x202e;`.
