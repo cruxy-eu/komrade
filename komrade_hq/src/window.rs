@@ -2705,6 +2705,33 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_choice_of_where_is_seen_and_ended_next_to_an_open_entry(cx: &mut TestAppContext) {
+        use komrade_hq_journal::Column;
+
+        let (hq, mut cx) = at_the_journal(cx);
+        let chosen =
+            |cx: &mut VisualTestContext| journal(&hq, cx).filter.chosen(Column::Where).is_some();
+        for width in [1000., 1440.] {
+            cx.simulate_resize(size(px(width), px(600.)));
+            cx.run_until_parked();
+            let column = cx.debug_bounds("column:Where").expect("it is drawn");
+            click(&mut cx, column.center(), 1);
+            let line = cx.debug_bounds("drop-down-line:1").expect("it is open");
+            click(&mut cx, line.center(), 1);
+            assert!(chosen(&mut cx));
+
+            cx.simulate_keystrokes("j enter");
+            let open = cx.debug_bounds("open-entry").expect("it is open");
+            let column = cx.debug_bounds("column:Where").expect("it is drawn");
+            assert!(column.right() <= open.left(), "{column:?} at {width}");
+            click(&mut cx, column.center(), 1);
+            let any = cx.debug_bounds("drop-down-line:0").expect("it is open");
+            click(&mut cx, any.center(), 1);
+            assert!(!chosen(&mut cx), "at {width}");
+        }
+    }
+
+    #[gpui::test]
     fn a_field_of_a_place_keeps_the_keys_while_another_window_is_in_front(cx: &mut TestAppContext) {
         let (hq, mut cx) = window(cx);
         for screen in [Screen::Journal, Screen::WalkieTalkie] {

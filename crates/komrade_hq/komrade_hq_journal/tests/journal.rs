@@ -790,6 +790,11 @@ fn who_what_and_where_each_leave_out_what_is_not_chosen() {
     let mut journal = over_the_fixtures();
     let all = listed(journal.view());
     let agents = Choice::What(Topic::Agents);
+    does(&mut journal, JournalCommand::OpenMenu(Column::What));
+    press(&mut journal, "j");
+    press(&mut journal, "enter");
+    let by_key = journal.view().filter.chosen(Column::What);
+    assert_eq!(by_key.as_ref(), Some(&agents), "the first one");
     let of_agents = chooses(&mut journal, Column::What, &agents);
     assert_eq!(of_agents.len(), 4);
     assert_eq!(journal.view().filter.chosen(Column::What), Some(agents));
@@ -847,6 +852,20 @@ fn what_is_chosen_of_the_traffic_goes_with_it() {
     assert_eq!(chooses(&mut journal, Column::What, &forges).len(), 3);
     press(&mut journal, "a");
     assert_eq!(listed(journal.view()), all);
+}
+
+#[test]
+fn only_what_is_listed_can_be_chosen() {
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::OpenMenu(Column::What));
+    let menu = journal.view().menu.clone().expect("it is open");
+    assert_eq!(menu.lines, [None, Some(Choice::What(Topic::Daemon))]);
+
+    does(&mut journal, JournalCommand::CloseMenu);
+    press(&mut journal, "a");
+    does(&mut journal, JournalCommand::OpenMenu(Column::What));
+    let menu = journal.view().menu.clone().expect("it is open");
+    assert_eq!(menu.lines.len(), 3, "the traffic too");
 }
 
 #[test]

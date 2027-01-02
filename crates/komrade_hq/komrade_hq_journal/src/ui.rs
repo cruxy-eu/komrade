@@ -257,7 +257,7 @@ impl JournalPane {
         run: &Run,
     ) -> impl IntoElement + use<> {
         let lines = lines(entries, clock.now, clock.zone);
-        let older = words::older(view.older);
+        let older = words::older(view.older, &view.filter);
         let count = lines.len() + usize::from(older.is_some());
         match self.brings.take() {
             Some(Brings::TheNewest) => self.rows.scroll_to_item(0, ScrollStrategy::Top),
@@ -318,7 +318,16 @@ struct Cells {
     place: Option<Div>,
 }
 
-fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room) -> E {
+/// What becomes of Where when it has no room next to an open entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Without {
+    /// It is not seen.
+    Where,
+    /// It is under the others, and the line is as high as both.
+    Nothing,
+}
+
+fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room, without: Without) -> E {
     let Cells {
         time,
         who,
@@ -334,7 +343,11 @@ fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room) -> E {
         Room::Whole => WHO_WIDTH,
         Room::BesideAnEntry => WHO_WIDTH_BESIDE_AN_ENTRY,
     };
-    let rest = div().flex_1().min_w_0().h_full().flex().gap_x(px(GAP));
+    let rest = div().flex_1().min_w_0().flex().gap_x(px(GAP));
+    let (line, rest) = match without {
+        Without::Where => (line.h(px(LINE)), rest.h_full()),
+        Without::Nothing => (line.min_h(px(LINE)), rest),
+    };
     let rest = match room {
         Room::Whole => {
             let where_it_was = place.map(|place| {
@@ -355,7 +368,11 @@ fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room) -> E {
         // one is not seen.
         Room::BesideAnEntry => {
             let in_line = |cell: Div, least: f32| {
-                let line = div().h_full().min_w_0().flex().items_center();
+                let line = match without {
+                    Without::Where => div().h_full(),
+                    Without::Nothing => div().h(px(LINE)),
+                };
+                let line = line.min_w_0().flex().items_center();
                 line.flex_basis(px(least)).child(cell.flex_1())
             };
             rest.flex_wrap()
@@ -365,8 +382,7 @@ fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room) -> E {
                 .children(place.map(|it| in_line(it, LEAST_WHERE).flex_grow(1.)))
         }
     };
-    line.h(px(LINE))
-        .w_full()
+    line.w_full()
         .flex_none()
         .flex()
         .items_center()
@@ -491,7 +507,7 @@ fn row(
             true => it.bg(theme.select),
             false => it.hover(move |style| style.bg(hover)),
         });
-    cells(line, cells_of_it, room)
+    cells(line, cells_of_it, room, Without::Where)
 }
 
 fn pill(says: String, theme: &Theme) -> Div {

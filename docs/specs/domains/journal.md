@@ -330,7 +330,8 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
   `A` lists the traffic too, and then the facts alone again.
 - **I filter in HQ, and the daemon sends what it always does.**
   `/` goes to the words, and an entry has each of them, in any order, in what its line says or in its topic.
-  Who, What and Where each drop their choices: who did something in the tail, the topics, and the projects.
+  Who, What and Where each drop their choices: who did something in the tail, the topics that it has, and the projects.
+  Next to an open entry Where goes when the window is too small for it, but never with a choice in it: it then has a line of its own under the other columns.
   All of it holds together, and `esc` ends it once I am at no entry.
   The filter stays as it is while I am in another place, and is gone with the window.
 - **A topic is some kinds that I look for together**: agents, sessions, messages, workspaces, branches, pull requests, reviews and the daemon, and with the traffic also messages that were handed over and calls to forges.
@@ -358,6 +359,7 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
 - **The journal is followed only while its place is in front.**
   Once I leave it, HQ lets go of the entries.
 - **What is older than the tail is not listed**, and the last line says so.
+  With a filter it says that only the last entries are searched, because the filter did not leave those out.
 - **With one machine there is no column for machines.**
   It comes with the [journal of the fleet](#the-fleet).
 
