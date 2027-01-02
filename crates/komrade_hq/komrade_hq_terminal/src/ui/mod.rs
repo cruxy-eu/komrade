@@ -29,7 +29,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, FocusHandle, Hsla, IntoElement, KeyBinding, KeyDownEvent, NoAction, Rgba,
-    Subscription, Window, div, prelude::*, px,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use komrade_hq_theme::Theme;
 use komrade_kernel::SessionId;
@@ -37,7 +37,7 @@ use komrade_kernel::SessionId;
 use crate::colour::{Palette, Rgb};
 use crate::state::{TerminalCommand, TerminalInput};
 use crate::view::{ShownTerminal, Stand, TerminalsView};
-use crate::words;
+use crate::{symbols, words};
 use mouse::Pointer;
 use row::PaintedRow;
 use typing::Composing;
@@ -97,6 +97,8 @@ pub struct TerminalPane {
     /// What is kept of each terminal in sight.
     kept: RefCell<BTreeMap<SessionId, Kept>>,
     typed_now: TypedNow,
+    /// The font that draws the symbols that the font of the terminal lacks, when one is installed.
+    symbols: Option<SharedString>,
     _focus_out: Subscription,
 }
 
@@ -118,11 +120,14 @@ impl TerminalPane {
             left.borrow_mut().end();
             window.refresh();
         });
+        let installed = cx.text_system().all_font_names();
+        let symbols = symbols::family_among(&installed).map(|family| family.to_owned().into());
         Self {
             focus,
             composing,
             kept: RefCell::default(),
             typed_now,
+            symbols,
             _focus_out: focus_out,
         }
     }

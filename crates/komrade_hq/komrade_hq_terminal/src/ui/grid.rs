@@ -57,7 +57,7 @@ impl TerminalPane {
             selected: theme.selected_code,
             hollow: theme.muted,
         };
-        let family = look.family.clone();
+        let (family, symbols) = (look.family.clone(), self.symbols.clone());
         let zoom = shown.zoom;
         let (session, is_mine, told) = (shown.session.clone(), shown.is_mine, shown.room);
         let resized_session = session.clone();
@@ -68,7 +68,7 @@ impl TerminalPane {
         let run = Rc::clone(run);
         canvas(
             move |bounds, window, cx| {
-                let metrics = Metrics::of(&family, zoom, window)?;
+                let metrics = Metrics::of(&family, symbols.as_ref(), zoom, window)?;
                 let room = point(
                     px(ROOM_AT_THE_SIDES * metrics.factor),
                     px(ROOM_ABOVE_AND_BELOW * metrics.factor),
