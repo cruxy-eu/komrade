@@ -41,6 +41,8 @@ fn tail(numbers: impl IntoIterator<Item = u64>) -> Tail {
         keeping: Keeping::Kept,
         most: MOST,
         entries: numbers.into_iter().map(entry).collect(),
+        budgets: vec![],
+        refusals: vec![],
     }
 }
 

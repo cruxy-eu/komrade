@@ -41,6 +41,8 @@ pub fn tail_at(now: Timestamp) -> Tail {
         keeping: Keeping::Kept,
         most: 2000,
         entries: entries.into(),
+        budgets: vec![],
+        refusals: vec![],
     }
 }
 
