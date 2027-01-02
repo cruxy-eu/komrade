@@ -2742,6 +2742,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_meter_of_a_forge_lists_what_it_was_asked_in_a_small_window_too(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        for width in [1000., 1440.] {
+            cx.simulate_resize(size(px(width), px(600.)));
+            cx.run_until_parked();
+            let meter = cx.debug_bounds("meter:github.com").expect("it is drawn");
+            let words = cx
+                .debug_bounds("words-of-the-journal")
+                .expect("it is drawn");
+            assert!(
+                words.right() <= meter.left(),
+                "{width}: {words:?} {meter:?}"
+            );
+            assert!(meter.right() <= px(width), "{width}: {meter:?}");
+            click(&mut cx, meter.center(), 1);
+            let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
+            assert_eq!(entries.len(), 3);
+            let number = entries[0].number;
+            let mut bounds = |part: &str| {
+                let selector: &'static str = format!("{part}:{number}").leak();
+                cx.debug_bounds(selector).expect("it is drawn")
+            };
+            let (row, asked) = (bounds("entry"), bounds("asked"));
+            assert!(asked.size.width > px(100.), "{width}: {asked:?}");
+            click(&mut cx, row.center(), 1);
+            assert!(journal(&hq, &mut cx).open().is_some());
+            click(&mut cx, row.origin + gpui::point(px(30.), px(10.)), 1);
+            let back = cx.debug_bounds("back-to-the-journal").expect("it is drawn");
+            click(&mut cx, back.center(), 1);
+            assert_eq!(journal(&hq, &mut cx).filter.forge(), None);
+        }
+    }
+
+    #[gpui::test]
     fn the_keys_bring_the_last_entry_of_the_journal_in_sight(cx: &mut TestAppContext) {
         let (hq, mut cx) = at_the_journal(cx);
         let count = journal(&hq, &mut cx).entries.expect("the fixtures").len();

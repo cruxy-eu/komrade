@@ -559,6 +559,7 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
   The line between two panes covers no cell.
   *Assumed*: the mouse has that line two points beside it too, so a press on the very edge of a cell there drags the line.
 - **The lines of boxes join** from cell to cell and from row to row, light, heavy, double and dashed ones: HQ draws them, and no font does.
+- **The separators of a prompt fill their cell**, the arrows, the round ends and the slanted ones (U+E0B0 to U+E0BF, U+E0D6 and U+E0D7): HQ draws them too, so there is no step above or below one, no seam to the colour next to it, and no need of a Nerd Font.
 - **The symbols of a Nerd Font are drawn from one that is installed**, when the font of the terminal lacks them, as those in the prompts of a shell.
   One of symbols alone comes first, then one whose symbols are as wide as a letter, then any other.
   A symbol stays in its cells, and is drawn smaller when it is wider than those.
@@ -677,7 +678,7 @@ A place is a screen of its own that is about no workspace.
   The tabs are as I left them, with the keys where they were.
 - **The keys of the tabs do nothing in a place**, because the tabs are not in sight.
 - **The Hotline, the Walkie Talkie and the Journal are built**, and the others come with what they show.
-  Of the Journal the [list and its filter](journal.md#what-is-built-of-it) are built.
+  Of the Journal the [list, its filter and the meters of the forges](journal.md#what-is-built-of-it) are built.
 - **The main screen draws none of them**, and the list has no rows for them.
   The Hotline and the Briefing are [reached](#reaching-them) by one word above it.
   *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, as the Walkie Talkie and the Journal.
@@ -2228,7 +2229,7 @@ The app holds it as features, each a crate of its own that has its state and the
 | **The Hotline and the Briefing** | `komrade_hq_questions` | What agents ask me and what I decided, their order, and the one I am at. Both screens are views of it. |
 | **The board** | `komrade_hq_board` | The board of one factory, its gates, and who works it. Also the tasks of a workspace. |
 | **The Komrades** | `komrade_hq_komrades` | Each Komrade and what it is doing. |
-| **The journal** | `komrade_hq_journal` | The tail, the entry that is open, what came while I read, and the filter. |
+| **The journal** | `komrade_hq_journal` | The tail, the entry that is open, what came while I read, the filter, and what is left at each forge. |
 | **The fleet** | `komrade_hq_fleet` | Each machine, and what it last said. |
 
 What belongs to no feature is the shell, `komrade_hq_shell`: which place or workspace is in front, where the keys are, and the state of the connection of each stream.
