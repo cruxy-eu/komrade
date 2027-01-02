@@ -193,9 +193,14 @@ proc-macro2 = { version = "1", default-features = false }
 quote = { version = "1", default-features = false }
 syn = { version = "3", default-features = false, features = ["parsing"] }
 
+# The crates of komrade are not optimized: that was most of each build after a change, and of the builds of the tests.
+# What they depend on is, and is built once.
 [profile.dev]
-opt-level = 1
+opt-level = 0
 debug = false
+
+[profile.dev.package."*"]
+opt-level = 1
 
 [profile.release]
 opt-level = 3
