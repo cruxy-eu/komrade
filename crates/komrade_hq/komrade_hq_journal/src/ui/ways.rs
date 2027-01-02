@@ -27,6 +27,7 @@ pub(super) fn ways(ways: &[Way], theme: &Theme, run: &Run) -> Option<Div> {
 fn button(way: Way, theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     let (id, icon) = match way {
+        Way::Safehouse => ("go-to-the-safehouse", Icon::WalkieTalkie),
         Way::Session => ("go-to-the-session", Icon::Session),
         Way::Changes => ("go-to-the-changes", Icon::PullRequest),
         Way::Workspace => ("go-to-the-workspace", Icon::Stack),

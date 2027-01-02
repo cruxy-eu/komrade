@@ -135,11 +135,22 @@ pub struct OpenView {
     /// The reply that the field under the messages is for: the one that I am at, also while its message is on its way again,
     /// or else the one that I would go to with the key. Missing when there is no message to go to by itself.
     pub field: Option<ReplyView>,
+    pub writing: Writing,
     /// The message of that reply while I am at it.
     pub marked: Option<MessageId>,
     pub contact: Contact,
     /// Behind another window nothing is read, so what the view said to be on the screen is said again in front.
     pub window: Attention,
+}
+
+/// Whether I can write in a safehouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writing {
+    Open,
+    /// I have no part in it, and a reply of mine would give me one.
+    ReadOnly,
+    /// My mailbox is not known, so neither is whether I have a part in it. What I began goes on, and nothing new begins.
+    NotKnown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

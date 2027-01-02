@@ -6,7 +6,9 @@ use std::sync::Arc;
 use komrade_control_api::{RunId, StreamMessage};
 use komrade_hq_shell::{ChangeRef, SentBy, Timestamp};
 use komrade_journal_api::{Entry, JournalChange, Keeping, Tail};
-use komrade_kernel::{EntryId, ForgeHost, SessionAddress, SessionId, WorkspaceAddress};
+use komrade_kernel::{
+    EntryId, ForgeHost, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
+};
 
 use crate::conversation::Conversation;
 use crate::filter::{Column, Filter, Menu, Shown};
@@ -122,6 +124,8 @@ pub enum JournalEvent {
     },
     /// I want to go to whoever sent a message. Only how they were called then is known.
     SenderAsked(SessionAddress),
+    /// I want to read this safehouse.
+    SafehouseAsked(SafehouseId),
     /// I want to see this change.
     ChangesAsked(ChangeRef),
     /// I went to the field of the words.

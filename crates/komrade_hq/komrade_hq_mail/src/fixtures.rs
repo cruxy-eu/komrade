@@ -276,7 +276,11 @@ pub fn listed_at(workspace: &WorkspaceAddress, now: Timestamp) -> ListedSafehous
             of == *workspace
         }
     };
-    let talks = TALKS.iter().filter(|it| it.has(in_it));
+    listed_of(|it| it.has(in_it), now)
+}
+
+fn listed_of(is_wanted: impl Fn(&Talk) -> bool, now: Timestamp) -> ListedSafehouses {
+    let talks = TALKS.iter().filter(|it| is_wanted(it));
     ListedSafehouses {
         of: address(ME),
         safehouses: talks.map(|it| it.listed(now)).collect(),
@@ -284,6 +288,11 @@ pub fn listed_at(workspace: &WorkspaceAddress, now: Timestamp) -> ListedSafehous
         more: false,
         workspace_not_known: None,
     }
+}
+
+/// What the daemon says when it is asked for `safehouse`.
+pub fn found_at(safehouse: &SafehouseId, now: Timestamp) -> ListedSafehouses {
+    listed_of(|it| it.id() == *safehouse, now)
 }
 
 /// The messages of `safehouse`, or none for one that the fixtures do not have.

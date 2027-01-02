@@ -26,10 +26,23 @@ fn pressed(id: String, command: MailCommand, run: &Run) -> Stateful<Div> {
         .on_click(click)
 }
 
+fn no_field(says: &'static str, theme: &Theme) -> Div {
+    let says = div().text_color(theme.faint).child(says);
+    let nothing = div()
+        .id("field:none")
+        .debug_selector(|| "field:none".to_owned())
+        .px(px(10.))
+        .py(px(6.))
+        .child(says);
+    div().flex().child(edge(nothing, theme))
+}
+
 /// The field under the messages with its button, over it which message it replies to, and under it why it was not sent.
 /// `reply` is what it is for, to the one at `name`, about `title`, and never one that is on its way.
+/// Without one it says `nothing`.
 pub(super) fn field(
     reply: Option<&ReplyView>,
+    nothing: &'static str,
     name: &str,
     title: Option<&str>,
     field: &Entity<TextareaState>,
@@ -37,9 +50,7 @@ pub(super) fn field(
     run: &Run,
 ) -> Div {
     let Some(reply) = reply else {
-        let says = div().text_color(theme.faint).child(words::FOR_NOTHING);
-        let nothing = div().id("field:none").px(px(10.)).py(px(6.)).child(says);
-        return div().flex().child(edge(nothing, theme));
+        return no_field(nothing, theme);
     };
     let draft = &reply.draft;
     let id = &reply.message;

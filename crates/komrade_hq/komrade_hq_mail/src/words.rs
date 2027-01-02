@@ -1,10 +1,11 @@
 //! What the window says of the mail, in words.
 
-use komrade_hq_shell::{Connection, Timestamp, Zone, words};
+use komrade_hq_shell::{Connection, Timestamp, Toast, ToastSubject, ToastTone, Zone, words};
+use komrade_kernel::SafehouseId;
 use komrade_walkie_talkie_api::{Kind, MailText, Message};
 
 use crate::list::Filter;
-use crate::view::{Empty, Older};
+use crate::view::{Empty, Older, Writing};
 
 pub fn filter(filter: Filter) -> &'static str {
     match filter {
@@ -53,8 +54,28 @@ pub fn replies_to(title: &str) -> String {
     format!("Replies to: {title}")
 }
 
-/// What the field says while there is no message that it is for.
-pub const FOR_NOTHING: &str = "Click “Reply” at a message to write to it";
+/// What stands in place of the field while there is no message that it is for.
+pub fn no_field(writing: Writing) -> &'static str {
+    match writing {
+        Writing::Open => "Click “Reply” at a message to write to it",
+        Writing::ReadOnly => "You have no part in this safehouse. You can read it.",
+        Writing::NotKnown => "Your mail is not known now, so you can only read this.",
+    }
+}
+
+/// Why a safehouse that I went to does not open.
+pub const NOT_THERE: &str = "The daemon does not have it.";
+pub const UNREADABLE: &str = "The daemon cannot read it.";
+
+pub fn not_opened(safehouse: &SafehouseId, reason: String) -> Toast {
+    Toast {
+        about: ToastSubject::new(format!("safehouse:{safehouse}")),
+        tone: ToastTone::Warning,
+        title: format!("`{safehouse}` was not opened"),
+        reason,
+        button: None,
+    }
+}
 
 /// What is said under something that I wrote to a message and did not send.
 pub const NOT_SENT_YET: &str = "Not sent yet";

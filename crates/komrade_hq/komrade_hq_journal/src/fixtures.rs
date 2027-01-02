@@ -148,16 +148,16 @@ fn facts(now: Timestamp) -> Vec<Happened> {
             95,
             claude(FAIL_FETCH),
             "claude@platform/backup-resume",
-            813,
+            817,
             nothing.clone(),
         ),
         mailed(
             88,
             claude(BACKUP),
             "claude@platform/0.19/fail-fetch",
-            814,
+            818,
             RepliesTo::Message {
-                id: message_id(813),
+                id: message_id(817),
             },
         ),
         (
@@ -189,7 +189,7 @@ fn facts(now: Timestamp) -> Vec<Happened> {
                 verdict: Verdict::RequestChanges,
             },
         ),
-        mailed(29, me(), "claude@platform/0.19/fail-fetch", 815, nothing),
+        mailed(29, me(), "claude@platform/0.19/fail-fetch", 819, nothing),
         became(12, BACKUP, asks),
         became(3, FAIL_FETCH, AgentStatus::Done),
     ]
@@ -227,8 +227,8 @@ fn traffic(now: Timestamp) -> Vec<Happened> {
     };
     vec![
         asked(299, ForgeQuestion::PullRequests, 4998),
-        handed(95, "claude@platform/backup-resume", 813),
-        handed(88, "claude@platform/0.19/fail-fetch", 814),
+        handed(95, "claude@platform/backup-resume", 817),
+        handed(88, "claude@platform/0.19/fail-fetch", 818),
         asked(59, ForgeQuestion::Merges { branches: 24 }, 4981),
         asked(2, ForgeQuestion::PullRequests, 4944),
     ]
@@ -264,7 +264,12 @@ fn change(branch: &str) -> Option<Subject> {
 }
 
 fn message(number: u64) -> Option<Subject> {
-    let safehouse = "sh-7f3a9c-813".parse().expect("a safehouse");
+    // Those of the fixtures of the mail: one between two agents alone, and one that I am in.
+    let safehouse = match number {
+        817 | 818 => "sh-7f3a9c-817",
+        _ => "sh-7f3a9c-813",
+    };
+    let safehouse = safehouse.parse().expect("a safehouse");
     Some(Subject::Message {
         id: message_id(number),
         safehouse: Some(safehouse),

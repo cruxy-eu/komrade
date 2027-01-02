@@ -748,9 +748,18 @@ One that my mailbox does not know yet is one that I did not read.
   When the daemon is back with an archive of before, the safehouse is read from its start.
   One that the daemon does not serve is asked for again when my mailbox is back, because another daemon may serve it.
 
+- **A safehouse that I have no part in opens there too**, from an entry of the [journal](journal.md#what-is-built-of-it), and only to read.
+  It is in the list until I go to another one.
+  Nothing in it is marked as read.
+  *Assumed*: there is no field and no "Reply", because a message of mine would give me a part in it.
+  While my mailbox is not known, neither is whether I have a part in a safehouse: what I began there stays, and nothing new begins.
+  While the daemon is asked for a safehouse, the one from before stays open, and nothing in it is marked as read.
+  Once I go on there, with another safehouse, a reply, the search or a filter, the one that I asked for does not open any more.
+  One that the daemon does not have or cannot read is not opened, and a toast says why.
+
 ### Answering in a safehouse
 
-Under the messages is one field with its button, and it is always there.
+Under the messages is one field with its button, and it is always there, but for [a safehouse that I only read](#reading-a-safehouse).
 
 - **The field is for one message**: the one I am at, or else the newest message to me.
   A line over it says what it replies to before I send: "Reply to spike: Which base?".
@@ -767,7 +776,7 @@ Under the messages is one field with its button, and it is always there.
 | `⇧⏎` | Is a line break in the field. |
 | `esc` | Leaves the reply. What I wrote stays. |
 
-- **A click on "Reply" begins one to any message that I did not write**, also in mail between two agents.
+- **A click on "Reply" begins one to any message that I did not write**, and *Assumed*: also in mail between two agents in the tab of their workspace, but not in the place.
   It shows while I point at the message.
 - **`⏎` sends only while I am at the reply.**
   When I come back to one that I left, it reads the safehouse, as everywhere in the list.
