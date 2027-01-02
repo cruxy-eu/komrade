@@ -4,11 +4,12 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use komrade_control_api::{RunId, StreamMessage};
-use komrade_hq_shell::SentBy;
+use komrade_hq_shell::{SentBy, Timestamp};
 use komrade_journal_api::{Entry, JournalChange, Keeping, Tail};
-use komrade_kernel::{EntryId, WorkspaceAddress};
+use komrade_kernel::{EntryId, ForgeHost, WorkspaceAddress};
 
 use crate::filter::{Column, Filter, Menu, Shown};
+use crate::forge::{Lately, Meter, forges};
 use crate::words;
 
 /// A message of the live stream of the journal.
@@ -47,6 +48,11 @@ pub enum JournalCommand {
     Show(Shown),
     /// Shows everything in place of the facts, or the facts again.
     ShowTheOther,
+    /// I pressed the meter of this forge: what it was asked is listed, or the journal again when that is listed.
+    PressMeter(ForgeHost),
+    /// Lists what the next forge was asked, and the journal again after the last one.
+    ShowNextForge,
+    BackToTheJournal,
     /// Goes to the field of the words.
     GoToWords,
     /// These are the words in the field now.
@@ -82,6 +88,9 @@ impl JournalCommand {
             | Self::GoToWorkspace
             | Self::Show(_)
             | Self::ShowTheOther
+            | Self::PressMeter(_)
+            | Self::ShowNextForge
+            | Self::BackToTheJournal
             | Self::GoToWords
             | Self::FilterByWords(_)
             | Self::KeepWords
@@ -132,6 +141,8 @@ pub struct JournalView {
     pub older: Older,
     pub keeping: Keeping,
     pub reading_at: ReadingAt,
+    /// What the daemon said last, for [the meters](JournalView::meters).
+    pub tail: Option<Arc<Tail>>,
     /// Another number each time that the list goes to its newest entry by itself.
     pub went_to_the_newest: u64,
 }
@@ -144,6 +155,18 @@ impl JournalView {
 
     pub fn open(&self) -> Option<&OpenView> {
         self.selected.as_ref()?.open.as_ref()
+    }
+
+    /// What is left at each forge.
+    pub fn meters(&self, now: Timestamp) -> Vec<Meter> {
+        let tail = self.tail.as_deref();
+        tail.map_or_else(Vec::new, |tail| Meter::of_each(tail, now))
+    }
+
+    /// What the forge was asked lately whose questions are listed.
+    pub fn lately(&self, now: Timestamp) -> Option<Lately> {
+        let host = self.filter.forge.as_ref()?;
+        Some(Lately::at(host, self.tail.as_deref()?, now))
     }
 }
 
@@ -208,7 +231,7 @@ impl Panel {
 pub struct JournalState {
     sight: Sight,
     /// What the daemon said last, of this run of it.
-    said: Option<(RunId, Tail)>,
+    said: Option<(RunId, Arc<Tail>)>,
     /// While I read, the number of the newest entry that is listed.
     holds_at: Option<u64>,
     at: Option<At>,
@@ -226,6 +249,7 @@ impl Default for JournalView {
             older: Older::None,
             keeping: Keeping::Kept,
             reading_at: ReadingAt::TheNewest,
+            tail: None,
             went_to_the_newest: 0,
         }
     }
@@ -264,13 +288,15 @@ impl JournalState {
         match message {
             StreamMessage::Snapshot(now) | StreamMessage::Resync(now) => {
                 self.begins_again(now.run, &now.state);
-                self.said = Some((now.run, now.state));
+                self.said = Some((now.run, Arc::new(now.state)));
             }
             StreamMessage::Change(change) => {
                 let Some((_, tail)) = &mut self.said else {
                     return;
                 };
-                tail.apply(change.change);
+                // With the view's own hold on it every entry would be copied.
+                self.view.tail = None;
+                Arc::make_mut(tail).apply(change.change);
             }
         }
         self.lists();
@@ -326,6 +352,7 @@ impl JournalState {
         };
         self.view.came = let_in.len() - listed.len();
         self.view.keeping = tail.keeping.clone();
+        self.view.tail = Some(Arc::clone(tail));
         let first = tail.entries.front();
         self.view.older = match first.is_some_and(|it| it.number > NonZeroU64::MIN) {
             true => Older::NotListed,
@@ -402,8 +429,25 @@ impl JournalState {
                 return workspace.map(JournalEvent::WorkspaceAsked);
             }
             JournalCommand::Scrolled(reading_at) => self.view.reading_at = reading_at,
-            JournalCommand::Show(shown) => self.filters(|filter| filter.shows(shown)),
+            JournalCommand::Show(shown) => self.filters(|filter| {
+                filter.goes_to(None);
+                filter.shows(shown);
+            }),
+            JournalCommand::PressMeter(host) => self.filters(|filter| {
+                let pressed = Some(host);
+                filter.goes_to(if filter.forge == pressed {
+                    None
+                } else {
+                    pressed
+                });
+            }),
+            JournalCommand::ShowNextForge => {
+                let next = self.next_forge();
+                self.filters(|filter| filter.goes_to(next));
+            }
+            JournalCommand::BackToTheJournal => self.filters(|filter| filter.goes_to(None)),
             JournalCommand::ShowTheOther => self.filters(|filter| {
+                filter.goes_to(None);
                 filter.shows(match filter.shown {
                     Shown::Facts => Shown::Everything,
                     Shown::Everything => Shown::Facts,
@@ -470,6 +514,14 @@ impl JournalState {
         }
     }
 
+    fn next_forge(&self) -> Option<ForgeHost> {
+        let (_, tail) = self.said.as_ref()?;
+        let mut forges = forges(tail).into_iter();
+        let listed = self.view.filter.forge.as_ref();
+        let next = forges.find(|it| listed.is_none_or(|listed| *it > listed));
+        next.cloned()
+    }
+
     /// Goes to the entry whose place `to` makes of the one that I am at, or to the first one when I am at none.
     fn goes_by(&mut self, to: impl Fn(usize) -> usize) {
         let entries = self.view.entries.as_deref().map_or(&[][..], Vec::as_slice);
@@ -506,6 +558,20 @@ impl JournalState {
             Sight::InFront => true,
             Sight::Away => false,
         }
+    }
+
+    pub(crate) fn knows_a_forge(&self) -> bool {
+        let said = self.said.as_ref();
+        said.is_some_and(|(_, tail)| !forges(tail).is_empty())
+    }
+
+    pub(crate) fn lists_a_forge(&self) -> bool {
+        self.view.filter.forge.is_some()
+    }
+
+    /// Whether Who, What and Where are there to choose from. The list of a forge has other columns.
+    pub(crate) fn has_menus(&self) -> bool {
+        self.is_in_front() && !self.lists_a_forge()
     }
 
     pub(crate) fn is_narrowed(&self) -> bool {

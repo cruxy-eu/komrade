@@ -1,8 +1,9 @@
 //! Which entries are listed: the facts or everything, with the words in them and what I chose of a column.
 
 use komrade_journal_api::{Class, Entry, Kind, Subject};
-use komrade_kernel::{ProjectName, Repository};
+use komrade_kernel::{ForgeHost, ProjectName, Repository};
 
+use crate::forge;
 use crate::words::{self, Who};
 
 /// Which of the two sorts of entries are listed.
@@ -18,6 +19,8 @@ pub enum Shown {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
     pub shown: Shown,
+    /// Only what this forge was asked, whatever else is [shown](Shown).
+    pub forge: Option<ForgeHost>,
     /// An entry has each of them, in any order.
     pub words: String,
     pub who: Option<Who>,
@@ -156,8 +159,12 @@ impl Shown {
 
 impl Filter {
     pub(crate) fn lets_in(&self, entry: &Entry) -> bool {
+        let is_shown = match &self.forge {
+            Some(host) => forge::asked_of(entry) == Some(host),
+            None => self.shown.has(entry),
+        };
         let is_who = |who: &Who| words::who(entry.actor.as_ref()) == *who;
-        self.shown.has(entry)
+        is_shown
             && self.who.as_ref().is_none_or(is_who)
             && self
                 .what
@@ -173,8 +180,13 @@ impl Filter {
         if self.words.trim().is_empty() {
             return true;
         }
-        let topic = Topic::of(&entry.kind).map_or("", words::topic);
-        let line = format!("{} {topic}", words::line(entry)).to_lowercase();
+        // The line of a question says something else among those of its forge.
+        let of_a_question = self.forge.as_ref().and_then(|_| forge::line(entry));
+        let line = of_a_question.unwrap_or_else(|| {
+            let topic = Topic::of(&entry.kind).map_or("", words::topic);
+            format!("{} {topic}", words::line(entry))
+        });
+        let line = line.to_lowercase();
         let words = self.words.to_lowercase();
         words.split_whitespace().all(|word| line.contains(word))
     }
@@ -183,6 +195,7 @@ impl Filter {
     pub fn is_narrowed(&self) -> bool {
         let Self {
             shown: _,
+            forge: _,
             words,
             who,
             what,
@@ -191,10 +204,29 @@ impl Filter {
         !words.trim().is_empty() || who.is_some() || what.is_some() || place.is_some()
     }
 
+    /// The facts or everything, when it is that which is listed, and not what a forge was asked.
+    pub fn of_the_journal(&self) -> Option<Shown> {
+        match self.forge {
+            Some(_) => None,
+            None => Some(self.shown),
+        }
+    }
+
+    /// Goes to what `forge` was asked, or back from there. What narrowed it was meant for what was listed before.
+    pub(crate) fn goes_to(&mut self, forge: Option<ForgeHost>) {
+        if self.forge != forge {
+            *self = Self {
+                forge,
+                ..self.widened()
+            };
+        }
+    }
+
     /// Without what narrows it.
     pub(crate) fn widened(&self) -> Self {
         Self {
             shown: self.shown,
+            forge: self.forge.clone(),
             ..Self::default()
         }
     }

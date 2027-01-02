@@ -7,8 +7,9 @@ use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::Timestamp;
 use komrade_journal_api::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, Class, Entry, ForgeQuestion, Head, Keeping, Kind,
-    MessageKind, Points, PullRequestBecame, RepliesTo, Subject, Tail, Verdict, WaitsFor,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Budget, Class, Entry, ForgeQuestion, Head,
+    Keeping, Kind, MessageKind, Points, PullRequestBecame, RepliesTo, Subject, Tail, Verdict,
+    WaitsFor,
 };
 use komrade_kernel::{BranchName, CommitId, ItemNumber};
 
@@ -41,7 +42,13 @@ pub fn tail_at(now: Timestamp) -> Tail {
         keeping: Keeping::Kept,
         most: 2000,
         entries: entries.into(),
-        budgets: vec![],
+        budgets: vec![Budget {
+            host: "github.com".parse().expect("a host"),
+            said_at: now - TimeDelta::minutes(2),
+            remaining: 4944,
+            limit: 5000,
+            resets_at: now + TimeDelta::minutes(HOUR - 2),
+        }],
         refusals: vec![],
     }
 }

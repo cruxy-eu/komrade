@@ -3,8 +3,10 @@
 //! It draws what [`JournalView`] shows and decides nothing: a click runs a command of the journal, through the [`Run`]
 //! that the app hands in, and so does how far the list is scrolled.
 
+mod asked;
 mod columns;
 mod head;
+mod meter;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,7 +27,6 @@ use crate::lines::{Line, lines};
 use crate::state::{JournalCommand, JournalView, OpenView, ReadingAt};
 use crate::words::{self, Sign, Text, Who};
 
-use columns::names;
 use head::head;
 
 /// What a click of the view does: it runs a command of the journal.
@@ -218,13 +219,16 @@ impl JournalPane {
                     .child(says)
             }
         };
+        let lately = view.lately(around.clock.now);
+        let lately = lately.map(|it| asked::lately(it, around.clock, theme, run));
         let came = (view.came > 0).then(|| came(view.came, theme, run));
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(head(self, before, says, view, theme, run))
+            .child(head(self, before, says, view, around.clock, theme, run))
             .children(faults)
+            .children(lately)
             .child(
                 div()
                     .flex_1()
@@ -272,6 +276,10 @@ impl JournalPane {
         }
         let (entries, theme, run) = (Arc::clone(entries), theme.clone(), Rc::clone(run));
         let (selected, reading_at) = (view.place(), view.reading_at);
+        let row = match view.filter.forge {
+            Some(_) => asked::row,
+            None => row,
+        };
         uniform_list("entries", count, move |range, window, cx| {
             let is_at = match range.start {
                 0 => ReadingAt::TheNewest,
@@ -378,6 +386,17 @@ fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room) -> E {
         .child(rest)
 }
 
+/// The line that says what each column has.
+fn names(pane: &JournalPane, view: &JournalView, room: Room, theme: &Theme, run: &Run) -> Div {
+    match view.filter.forge {
+        Some(_) => asked::names(room)
+            .border_color(theme.line)
+            .text_size(theme.small_size)
+            .text_color(theme.faint),
+        None => columns::names(pane, view, room, theme, run),
+    }
+}
+
 fn day(day: &str, date: Option<&str>, theme: &Theme) -> Div {
     div()
         .h(px(LINE))
@@ -475,9 +494,14 @@ fn row(
                 .child(place)
         }),
     };
+    cells(pressed(entry, is_selected, theme, run), cells_of_it, room)
+}
+
+/// The line of an entry, without what is in it. A click opens the entry or closes it.
+fn pressed(entry: &Entry, is_selected: bool, theme: &Theme, run: &Run) -> Stateful<Div> {
     let number = entry.number;
     let (run, hover) = (Rc::clone(run), theme.hover);
-    let line = div()
+    div()
         .id(SharedString::from(format!("entry:{number}")))
         .debug_selector(|| format!("entry:{number}"))
         .border_color(theme.line)
@@ -488,8 +512,7 @@ fn row(
         .map(|it| match is_selected {
             true => it.bg(theme.select),
             false => it.hover(move |style| style.bg(hover)),
-        });
-    cells(line, cells_of_it, room)
+        })
 }
 
 fn pill(says: String, theme: &Theme) -> Div {

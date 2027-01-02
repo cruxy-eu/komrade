@@ -24,7 +24,12 @@ pub enum Stands {
         remaining: u32,
         limit: u32,
     },
-    /// It answers nothing until then.
+    /// The budget was full then, and nobody asked since. What was left before holds no longer, and somebody else may have
+    /// used some of it.
+    WasFull {
+        at: Timestamp,
+    },
+    /// It answers nothing until then, whatever is left.
     Refused {
         until: Timestamp,
     },
@@ -33,11 +38,7 @@ pub enum Stands {
 impl Meter {
     /// The forges that said what is left or that refuse now, by the names of their hosts.
     pub fn of_each(tail: &Tail, now: Timestamp) -> Vec<Self> {
-        let mut hosts: Vec<&ForgeHost> = tail.budgets.iter().map(|it| &it.host).collect();
-        hosts.extend(tail.entries.iter().filter_map(asked_of));
-        hosts.sort_unstable();
-        hosts.dedup();
-        let meters = hosts.into_iter().filter_map(|host| {
+        let meters = forges(tail).into_iter().filter_map(|host| {
             let stands = Stands::at(host, tail, now)?;
             let host = host.clone();
             Some(Self { host, stands })
@@ -46,21 +47,57 @@ impl Meter {
     }
 }
 
+/// The forges that the journal knows of, by the names of their hosts.
+pub(crate) fn forges(tail: &Tail) -> Vec<&ForgeHost> {
+    let mut hosts: Vec<&ForgeHost> = tail.budgets.iter().map(|it| &it.host).collect();
+    hosts.extend(tail.refusals.iter().map(|it| &it.host));
+    hosts.extend(tail.entries.iter().filter_map(asked_of));
+    hosts.sort_unstable();
+    hosts.dedup();
+    hosts
+}
+
+/// How much a meter says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Length {
+    Whole,
+    /// Without how much there is in all, for when several stand next to each other.
+    Short,
+}
+
 impl Stands {
+    /// What the meter says: what matters of it, and the rest of the sentence.
+    pub fn says(self, length: Length, clock: Clock) -> (String, String) {
+        match self {
+            Self::Refused { until } => (
+                format!("refused until {}", moment(until, clock)),
+                String::new(),
+            ),
+            Self::WasFull { at } => (format!("was full at {}", moment(at, clock)), String::new()),
+            Self::Left { remaining, limit } => {
+                let rest = match length {
+                    Length::Whole => format!("of {} left", number(limit.into())),
+                    Length::Short => "left".to_owned(),
+                };
+                (number(remaining.into()), rest)
+            }
+        }
+    }
+
     fn at(host: &ForgeHost, tail: &Tail, now: Timestamp) -> Option<Self> {
-        let mut asked = tail.entries.iter().rev();
-        let last = asked.find(|it| asked_of(it) == Some(host));
-        if let Some(until) = last.and_then(refused_until).filter(|until| *until > now) {
-            return Some(Self::Refused { until });
+        let refusal = tail.refusals.iter().find(|it| it.host == *host);
+        if let Some(refusal) = refusal.filter(|it| it.until > now) {
+            return Some(Self::Refused {
+                until: refusal.until,
+            });
         }
         let budget = budget_of(host, tail)?;
-        let remaining = match FullAgain::of(budget, now) {
-            FullAgain::At(_) => budget.remaining,
-            FullAgain::Already => budget.limit,
-        };
-        Some(Self::Left {
-            remaining,
-            limit: budget.limit,
+        Some(match FullAgain::of(budget, now) {
+            Some(FullAgain::Was(at)) => Self::WasFull { at },
+            Some(FullAgain::At(_)) | None => Self::Left {
+                remaining: budget.remaining,
+                limit: budget.limit,
+            },
         })
     }
 
@@ -68,6 +105,7 @@ impl Stands {
     pub fn filled(self) -> f32 {
         match self {
             Self::Refused { .. } | Self::Left { limit: 0, .. } => 0.,
+            Self::WasFull { .. } => 1.,
             #[expect(clippy::cast_precision_loss, reason = "it is drawn")]
             Self::Left { remaining, limit } => (remaining as f32 / limit as f32).min(1.),
         }
@@ -79,15 +117,21 @@ impl Stands {
 pub enum FullAgain {
     At(Timestamp),
     /// The moment is over, and the forge was not asked since.
-    Already,
+    Was(Timestamp),
 }
 
 impl FullAgain {
-    fn of(budget: &Budget, now: Timestamp) -> Self {
-        match budget.resets_at > now {
-            true => Self::At(budget.resets_at),
-            false => Self::Already,
+    /// `None` when it was over before the forge said so: then the clock of the machine is off, and no moment is to be
+    /// trusted.
+    fn of(budget: &Budget, now: Timestamp) -> Option<Self> {
+        let at = budget.resets_at;
+        if at < budget.said_at {
+            return None;
         }
+        Some(match at > now {
+            true => Self::At(at),
+            false => Self::Was(at),
+        })
     }
 }
 
@@ -98,7 +142,7 @@ pub struct Lately {
     pub calls: usize,
     /// What they cost, when the forge said it of one of them at least.
     pub points: Option<u64>,
-    /// Missing when the forge never said what is left.
+    /// Missing when it is not known.
     pub full_again: Option<FullAgain>,
 }
 
@@ -125,16 +169,16 @@ impl Lately {
             },
             calls: asked.len(),
             points: (!costs.is_empty()).then(|| costs.iter().sum()),
-            full_again: budget_of(host, tail).map(|it| FullAgain::of(it, now)),
+            full_again: budget_of(host, tail).and_then(|it| FullAgain::of(it, now)),
         }
     }
 
     /// The line over what the forge was asked.
-    pub fn says(self, zone: Zone) -> String {
+    pub fn says(self, clock: Clock) -> String {
         let calls = counted(self.calls, "call", "calls");
         let since = match self.since {
             Since::AnHourAgo => "in the last hour".to_owned(),
-            Since::TheOldestEntry(at) => format!("since {}", short_time(at, zone)),
+            Since::TheOldestEntry(at) => format!("since {}", moment(at, clock)),
         };
         let cost = match self.points {
             Some(1) => ", for 1 point".to_owned(),
@@ -143,9 +187,11 @@ impl Lately {
         };
         let full = match self.full_again {
             Some(FullAgain::At(at)) => {
-                format!(" The budget is full again at {}.", short_time(at, zone))
+                format!(" The budget is full again at {}.", moment(at, clock))
             }
-            Some(FullAgain::Already) => " The budget is full.".to_owned(),
+            Some(FullAgain::Was(at)) => {
+                format!(" The budget was full at {}.", moment(at, clock))
+            }
             None => String::new(),
         };
         format!("{calls} {since}{cost}.{full}")
@@ -212,6 +258,42 @@ impl Asked {
     }
 }
 
+/// What the line of a question says, as what its words are looked for in.
+pub(crate) fn line(entry: &Entry) -> Option<String> {
+    match &entry.kind {
+        Kind::ForgeAsked {
+            question, because, ..
+        } => Some(format!("{} {}", what(question), why(*because))),
+        _ => None,
+    }
+}
+
+/// What is known of a question to a forge, each with its name.
+pub(crate) fn fields(entry: &Entry, clock: Clock) -> Vec<(&'static str, String)> {
+    let Some(asked) = Asked::of(entry, clock) else {
+        return Vec::new();
+    };
+    let mut fields = vec![("Asked", asked.what), ("Because", asked.because.to_owned())];
+    match asked.ended {
+        Ended::Answered { took, .. } => fields.push(("Took", took)),
+        Ended::Not(why) => fields.push(("Answer", why)),
+    }
+    if let Some(points) = points_of(entry) {
+        let (left, limit) = (points.remaining.into(), points.limit.into());
+        let cost = match points.cost {
+            1 => "1 point".to_owned(),
+            cost => format!("{} points", number(cost.into())),
+        };
+        fields.push(("Cost", cost));
+        fields.push(("Left", format!("{} of {}", number(left), number(limit))));
+        // With a clock that is off it would be a moment before the question.
+        if points.resets_at >= entry.at {
+            fields.push(("Full again at", clock.moment(points.resets_at)));
+        }
+    }
+    fields
+}
+
 /// The forge that `entry` says was asked.
 pub fn asked_of(entry: &Entry) -> Option<&ForgeHost> {
     match (&entry.kind, &entry.subject) {
@@ -228,16 +310,6 @@ fn outcome_of(entry: &Entry) -> Option<&AskOutcome> {
     match &entry.kind {
         Kind::ForgeAsked { outcome, .. } => Some(outcome),
         _ => None,
-    }
-}
-
-fn refused_until(entry: &Entry) -> Option<Timestamp> {
-    match outcome_of(entry)? {
-        AskOutcome::MustWait { until } => Some(*until),
-        AskOutcome::Answered { .. }
-        | AskOutcome::NotSignedIn
-        | AskOutcome::Unreachable { .. }
-        | AskOutcome::Unknown => None,
     }
 }
 
@@ -284,6 +356,14 @@ fn why(because: AskedBecause) -> &'static str {
     }
 }
 
+/// `at` without its day while that is today.
+fn moment(at: Timestamp, clock: Clock) -> String {
+    match clock.zone.days_ago(at, clock.now) {
+        0 => short_time(at, clock.zone),
+        _ => clock.moment(at),
+    }
+}
+
 fn short_time(at: Timestamp, zone: Zone) -> String {
     zone.at(at).format("%H:%M").to_string()
 }
@@ -308,7 +388,7 @@ pub fn number(number: u64) -> String {
 #[cfg(test)]
 mod tests {
     use chrono::FixedOffset;
-    use komrade_journal_api::Keeping;
+    use komrade_journal_api::{Class, Keeping, Refusal};
 
     use super::*;
 
@@ -350,6 +430,7 @@ mod tests {
             at: at(time),
             actor: None,
             subject: Some(Subject::Forge { host: host(forge) }),
+            class: Class::Traffic,
             kind: Kind::ForgeAsked {
                 question: ForgeQuestion::Titles { repositories: 2 },
                 because: AskedBecause::BranchesJoined,
@@ -377,6 +458,14 @@ mod tests {
             most: 2000,
             entries: entries.into(),
             budgets,
+            refusals: vec![],
+        }
+    }
+
+    fn refusal(forge: &str, until: &str) -> Refusal {
+        Refusal {
+            host: host(forge),
+            until: at(until),
         }
     }
 
@@ -393,18 +482,77 @@ mod tests {
     }
 
     #[test]
-    fn a_meter_says_what_is_left_until_the_budget_is_full_again() {
-        let of = |resets_at| stands(&tail(vec![], vec![budget(GITHUB, 4944, resets_at)]));
-        assert_eq!(of("14:02:31"), [(GITHUB.to_owned(), left(4944))]);
-        assert_eq!(of("14:02:30"), [(GITHUB.to_owned(), left(5000))]);
+    fn a_meter_says_less_next_to_another_one() {
+        let says = |stands: Stands, length| {
+            let (first, rest) = stands.says(length, clock());
+            format!("{first} {rest}")
+        };
+        let whole = "4\u{a0}944 of 5\u{a0}000 left";
+        assert_eq!(says(left(4944), Length::Whole), whole);
+        assert_eq!(says(left(4944), Length::Short), "4\u{a0}944 left");
+        let refused = Stands::Refused {
+            until: at("14:11:00"),
+        };
+        assert_eq!(says(refused, Length::Short).trim(), "refused until 14:11");
     }
 
     #[test]
-    fn a_forge_that_refuses_says_until_when_and_then_what_is_left_again() {
-        let refused = |until| {
-            let until = at(until);
-            let refuses = asked(GITHUB, "13:58:00", AskOutcome::MustWait { until });
-            tail(vec![refuses], vec![budget(GITHUB, 12, "14:11:00")])
+    fn an_open_question_says_what_it_cost_or_why_there_is_no_answer() {
+        let of = |outcome| {
+            let fields = fields(&asked(GITHUB, "14:00:00", outcome), clock()).into_iter();
+            let fields = fields.map(|(label, says)| format!("{label}: {says}"));
+            fields.collect::<Vec<_>>()
+        };
+        let full_again = format!("Full again at: {}", clock().moment(at("14:11:00")));
+        let question = [
+            "Asked: Titles in 2 repositories",
+            "Because: there are new branches",
+        ];
+        let answer = [
+            "Took: 1\u{a0}171 ms",
+            "Cost: 1 point",
+            "Left: 4\u{a0}944 of 5\u{a0}000",
+            &full_again,
+        ];
+        assert_eq!(of(answered(1, 4944)), [&question[..], &answer[..]].concat());
+        let refused = of(AskOutcome::MustWait {
+            until: at("14:11:00"),
+        });
+        assert_eq!(refused[2..], ["Answer: refused until 14:11"]);
+    }
+
+    #[test]
+    fn a_meter_says_what_is_left_and_not_any_more_once_the_budget_was_full_again() {
+        let of = |resets_at| stands(&tail(vec![], vec![budget(GITHUB, 4944, resets_at)]));
+        assert_eq!(of("14:02:31"), [(GITHUB.to_owned(), left(4944))]);
+        let was_full = Stands::WasFull { at: at("14:02:30") };
+        assert_eq!(of("14:02:30"), [(GITHUB.to_owned(), was_full)]);
+        let (says, rest) = was_full.says(Length::Whole, clock());
+        assert_eq!((&*says, &*rest), ("was full at 14:02", ""));
+        let yesterday = at("14:02:30") - TimeDelta::days(1);
+        let (says, _) = Stands::WasFull { at: yesterday }.says(Length::Whole, clock());
+        assert_eq!(says, format!("was full at {}", clock().moment(yesterday)));
+    }
+
+    #[test]
+    fn no_moment_is_shown_when_the_budget_was_full_before_the_forge_said_so() {
+        // It was said at 13:00.
+        let tail = tail(vec![], vec![budget(GITHUB, 4944, "12:59:59")]);
+        assert_eq!(stands(&tail), [(GITHUB.to_owned(), left(4944))]);
+        let lately = Lately::at(&host(GITHUB), &tail, clock().now);
+        assert_eq!(lately.says(clock()), "0 calls in the last hour.");
+
+        let late = asked(GITHUB, "14:11:01", answered(1, 4944));
+        let fields = fields(&late, clock()).into_iter().map(|(label, _)| label);
+        let fields: Vec<&str> = fields.collect();
+        assert_eq!(fields, ["Asked", "Because", "Took", "Cost", "Left"]);
+    }
+
+    #[test]
+    fn a_forge_that_refuses_says_so_first_whatever_is_left() {
+        let refused = |until| Tail {
+            refusals: vec![refusal(GITHUB, until)],
+            ..tail(vec![], vec![budget(GITHUB, 2500, "14:11:00")])
         };
         let until = at("14:05:00");
         assert_eq!(
@@ -412,27 +560,22 @@ mod tests {
             [(GITHUB.to_owned(), Stands::Refused { until })]
         );
         assert_eq!(
-            stands(&refused("14:01:00")),
-            [(GITHUB.to_owned(), left(12))]
+            stands(&refused("14:02:30")),
+            [(GITHUB.to_owned(), left(2500))]
         );
-
-        let mut answers_again = refused("14:05:00");
-        let answer = asked(GITHUB, "14:02:00", answered(1, 11));
-        answers_again.entries.push_back(answer);
-        assert_eq!(stands(&answers_again), [(GITHUB.to_owned(), left(12))]);
     }
 
     #[test]
     fn each_forge_has_its_own_meter_and_one_that_says_nothing_has_none() {
         let says_nothing = AskOutcome::Answered { points: None };
         let until = at("15:00:00");
-        let tail = tail(
-            vec![
-                asked("codeberg.org", "13:58:00", says_nothing),
-                asked("git.acme.org", "13:59:00", AskOutcome::MustWait { until }),
-            ],
-            vec![budget(GITHUB, 4944, "14:11:00")],
-        );
+        let tail = Tail {
+            refusals: vec![refusal("git.acme.org", "15:00:00")],
+            ..tail(
+                vec![asked("codeberg.org", "13:58:00", says_nothing)],
+                vec![budget(GITHUB, 4944, "14:11:00")],
+            )
+        };
         assert_eq!(
             stands(&tail),
             [
@@ -449,13 +592,14 @@ mod tests {
         assert_eq!([filled(5, 4), filled(0, 0)], [1., 0.]);
         let until = at("15:00:00");
         assert_eq!(Stands::Refused { until }.filled(), 0.);
+        assert_eq!(Stands::WasFull { at: until }.filled(), 1.);
     }
 
     #[test]
     fn the_last_hour_has_what_this_forge_was_asked_and_what_it_cost() {
         let says = |entries, budgets| {
             let lately = Lately::at(&host(GITHUB), &tail(entries, budgets), clock().now);
-            lately.says(clock().zone)
+            lately.says(clock())
         };
         let hour = || {
             vec![
@@ -471,7 +615,7 @@ mod tests {
         );
         assert_eq!(
             says(vec![], vec![budget(GITHUB, 12, "13:11:00")]),
-            "0 calls in the last hour. The budget is full."
+            "0 calls in the last hour. The budget was full at 13:11."
         );
         assert_eq!(
             says(hour().split_off(1), vec![]),
