@@ -2158,6 +2158,7 @@ impl AgentsAsk {
                 refs: Vec::new(),
                 standing: komrade_questions_api::Standing::StandsStill,
                 facts: komrade_questions_api::Facts::default(),
+                code: vec![],
                 asked: Asked::Choice { parts: Vec::new() },
                 asked_at: nine(),
             },

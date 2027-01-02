@@ -4,9 +4,9 @@ use std::fmt;
 use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId, TicketKey};
 use serde::{Deserialize, Serialize};
 
-use crate::Timestamp;
+use crate::{CodePiece, Timestamp};
 
-/// What somebody asked or answered. With `serde` it is that text.
+/// What somebody asked or answered, or a line of the code that it is about. With `serde` it is that text.
 ///
 /// Its `Debug` says only how long it is.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +44,10 @@ pub struct Question {
     pub asked: Asked,
     #[serde(default, skip_serializing_if = "Facts::is_empty")]
     pub facts: Facts,
+    /// The code that it is about. An open question has the lines, and one that ended only when it is
+    /// [read](crate::ReadQuestion) by itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub code: Vec<CodePiece>,
     pub asked_at: Timestamp,
 }
 

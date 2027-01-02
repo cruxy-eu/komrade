@@ -48,6 +48,7 @@ fn asked(name: &str, seconds: i64) -> api::OpenQuestion {
             refs: Vec::new(),
             standing: api::Standing::StandsStill,
             facts: api::Facts::default(),
+            code: vec![],
             asked: api::Asked::Choice { parts: vec![part] },
             asked_at: at(seconds),
         },

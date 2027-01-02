@@ -229,6 +229,7 @@ mod tests {
             asked_at: "2026-06-25T13:58:02Z".parse().unwrap(),
             answered: AnsweredWhere::Here,
             facts: Facts::default(),
+            code: vec![],
             ticket: None,
         }
     }

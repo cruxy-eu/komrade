@@ -1,9 +1,10 @@
 //! What the screen says of the questions, in words.
 
 use crate::answers::{AnswerIs, Holds, MyAnswer};
+use komrade_hq_prose::{Block, Html, Numbers};
 use komrade_hq_shell::words::{self, moment};
 use komrade_hq_shell::{Names, Timestamp, Zone};
-use komrade_questions_api::{self as api, Over, PartGiven};
+use komrade_questions_api::{self as api, Over, PartGiven, QuestionText};
 
 use crate::question::{
     Asked, Asker, Ended, How, Part, Question, Reached, Reference, Standing, Undoing,
@@ -61,6 +62,8 @@ pub const BRING_BACK: &str = "Bring back now";
 pub const SENT: &str = "You answered, and its agent does not have it yet.";
 pub const CUT: &str = "Some of it was too long, and is in its terminal alone.";
 pub const NOT_KNOWN_WITH_WHAT: &str = "You answered in its terminal, and nobody knows with what.";
+/// Over code that its agent wrote. Lines that are in a file say which one.
+pub const SKETCH: &str = "Sketch";
 pub const THAT_IS_ALL: &str = "That is all";
 pub const OWN_WORDS: &str = "In your own words, or “1, but …”";
 pub const SEVERAL: &str = "Choose as many as you like.";
@@ -83,10 +86,10 @@ pub fn more_parts(question: &Question) -> Option<String> {
 pub fn asks(question: &Question) -> String {
     match &question.asked {
         Asked::Choice { parts } => {
-            let first = parts.first().map(|it| on_one_line(it.text.as_str()));
+            let first = parts.first().map(|it| without_marks(&it.text));
             first.unwrap_or_else(|| "It asks something".to_owned())
         }
-        Asked::Plan { title, .. } | Asked::Alarm { title, .. } => on_one_line(title.as_str()),
+        Asked::Plan { title, .. } | Asked::Alarm { title, .. } => without_marks(title),
         Asked::Permission { .. } => "May it run this?".to_owned(),
         Asked::SomethingElse => "It waits in its terminal".to_owned(),
     }
@@ -141,9 +144,24 @@ pub fn in_its_terminal(question: &Question) -> &'static str {
     }
 }
 
+/// What an agent wrote, as it is drawn.
+pub fn written(text: &QuestionText) -> Vec<Block> {
+    komrade_hq_prose::read(text.as_str(), &Numbers::default(), Html::IsWords)
+}
+
+/// What an agent wrote, on one line and without its marks.
+pub fn without_marks(text: &QuestionText) -> String {
+    komrade_hq_prose::on_one_line(text.as_str())
+}
+
 /// Why its agent recommends an answer.
-pub fn because(why: &str) -> String {
-    format!("Because {}", on_one_line(why))
+pub fn because(why: &QuestionText) -> Vec<Block> {
+    komrade_hq_prose::led_by("Because ", written(why))
+}
+
+/// Why its agent recommends none.
+pub fn recommends_nothing(why: &QuestionText) -> Vec<Block> {
+    komrade_hq_prose::led_by("It recommends nothing: ", written(why))
 }
 
 /// It says how it was then: an agent that started there since may have read it.
@@ -239,7 +257,7 @@ pub fn recommended(question: &Question) -> Option<String> {
     let part = question.parts().first()?;
     let (number, _) = part.recommends()?;
     let choice = part.choices.get(number.checked_sub(1)?)?;
-    Some(in_a_row(choice.answer.as_str()))
+    Some(answer_in_a_row(&choice.answer))
 }
 
 /// What waits for the answer, on its row: the number of the pull request when it begins with that and names no other, and
@@ -276,7 +294,15 @@ fn at_most(characters: usize, text: &str) -> String {
 
 /// What a line of the table says, on one line and without the full stop at its end.
 fn in_a_row(text: &str) -> String {
-    let line = on_one_line(text);
+    without_the_stop(on_one_line(text))
+}
+
+/// The same of an answer, which its agent wrote.
+fn answer_in_a_row(answer: &QuestionText) -> String {
+    without_the_stop(without_marks(answer))
+}
+
+fn without_the_stop(line: String) -> String {
     match line.strip_suffix('.') {
         Some(short) if !short.ends_with('.') => short.to_owned(),
         _ => line,
@@ -496,19 +522,19 @@ pub fn show(so_many: usize) -> &'static str {
 
 /// What I said, on one line: the answers that I took and my words, one part after the other.
 pub fn said(question: Option<&Question>, given: &[PartGiven]) -> String {
-    said_with(question, given, on_one_line, on_one_line)
+    said_with(question, given, without_marks, on_one_line)
 }
 
 /// The same on a row, which has my own words in quotation marks.
 fn said_in_a_row(question: &Question, given: &[PartGiven]) -> String {
     let quoted = |words: &str| format!("“{}”", in_a_row(words));
-    said_with(Some(question), given, in_a_row, quoted)
+    said_with(Some(question), given, answer_in_a_row, quoted)
 }
 
 fn said_with(
     question: Option<&Question>,
     given: &[PartGiven],
-    answer: impl Fn(&str) -> String,
+    answer: impl Fn(&QuestionText) -> String,
     my_words: impl Fn(&str) -> String,
 ) -> String {
     let (answer, my_words) = (&answer, &my_words);
@@ -517,10 +543,7 @@ fn said_with(
         let choices = parts.get(at).map(|it| it.choices.as_slice());
         let answers = given.answers.iter().map(move |number| {
             let choice = choices.and_then(|it| it.get(number.checked_sub(1)?));
-            choice.map_or_else(
-                || format!("answer {number}"),
-                |it| answer(it.answer.as_str()),
-            )
+            choice.map_or_else(|| format!("answer {number}"), |it| answer(&it.answer))
         });
         answers.chain(given.words.iter().map(|it| my_words(it.as_str())))
     });
@@ -599,7 +622,7 @@ pub fn leaves(leaves: &Leaves) -> String {
     said_with(
         Some(&leaves.question),
         &leaves.mine.given,
-        in_a_row,
+        answer_in_a_row,
         my_words,
     )
 }

@@ -317,6 +317,7 @@ fn ask(id: QuestionId, speaker: Speaker, asked_at: Timestamp, dialog: &Dialog) -
             parts: parts(dialog),
         },
         facts: Facts::default(),
+        code: vec![],
         asked_at,
         answered: match dialog.takes() {
             DialogTakes::Answers => AnsweredWhere::Here,

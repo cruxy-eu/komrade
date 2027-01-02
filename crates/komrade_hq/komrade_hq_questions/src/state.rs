@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
+use komrade_hq_prose::WebPage;
 use komrade_hq_shell::{
     AnswerStands, AnswerStep, Connection, Names, SessionName, Sight, Timestamp,
 };
@@ -159,6 +160,8 @@ pub enum QuestionsCommand {
     SendAllTheSame(ItemId),
     /// Go to the session that asks.
     GoToSession,
+    /// Open a page that a text of an agent links to.
+    OpenPage(WebPage),
 }
 
 impl QuestionsCommand {
@@ -188,7 +191,8 @@ impl QuestionsCommand {
             | Self::TakeBack(_)
             | Self::TakeBackAPart(_)
             | Self::SendAllTheSame(_)
-            | Self::GoToSession => false,
+            | Self::GoToSession
+            | Self::OpenPage(_) => false,
         }
     }
 }
@@ -207,6 +211,8 @@ pub enum QuestionsEvent {
     TerminalAsked(SessionName),
     /// I want to go to the session that asks, which is gone.
     SessionIsGone,
+    /// I want to see this page in my browser.
+    PageAsked(WebPage),
     /// I want to see the question that I am at in the Briefing.
     BriefingAsked,
     /// The question in the Briefing scrolls by so much.
@@ -1372,6 +1378,9 @@ impl QuestionsState {
             QuestionsCommand::TakeBack(ItemId::Terminal { .. })
             | QuestionsCommand::SendAllTheSame(ItemId::Terminal { .. }) => {}
             QuestionsCommand::GoToSession => return self.goes_to_the_session().map(Wants::Event),
+            QuestionsCommand::OpenPage(page) => {
+                return Some(Wants::Event(QuestionsEvent::PageAsked(page)));
+            }
         }
         None
     }

@@ -46,8 +46,22 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
                 ..part(
                     "Which port do the metrics use?",
                     vec![
-                        ("9100", "The usual one. Taken on the build machine."),
-                        ("9464", "Free on every machine."),
+                        (
+                            "9100",
+                            "The usual one. Taken on the build machine, so it is read there:\n\n\
+                             ```rust\n\
+                             let port = env::var(\"METRICS_PORT\").ok()\
+                             .and_then(|it| it.parse().ok()).unwrap_or(9100);\n\
+                             metrics::serve((Ipv4Addr::LOCALHOST, port))?;\n\
+                             ```",
+                        ),
+                        (
+                            "9464",
+                            "[Free](https://example.com/ports) on **every** machine:\n\n\
+                             ```rust\n\
+                             metrics::serve((Ipv4Addr::LOCALHOST, 9464))?;\n\
+                             ```",
+                        ),
                     ],
                 )
             }),
@@ -396,6 +410,7 @@ fn as_the_daemon_says(open: OpenQuestion) -> Option<api::OpenQuestion> {
                 parts: parts.collect(),
             },
             facts: question.facts,
+            code: vec![],
             asked_at: question.asked_at,
         },
         sent: open.sent,
@@ -429,6 +444,7 @@ fn decided_at(now: Timestamp) -> Vec<Over> {
                 parts: vec![asked_part(asks, choices)],
             },
             facts: Facts::default(),
+            code: vec![],
             asked_at: at - TimeDelta::minutes(12),
         },
         sent: None,
