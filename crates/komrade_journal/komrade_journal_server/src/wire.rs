@@ -71,7 +71,15 @@ pub(crate) fn entry(entry: &core::Entry) -> api::Entry {
         at: *at,
         actor: happened.actor.as_ref().map(actor),
         subject: happened.subject.as_ref().map(subject),
+        class: class(happened.kind.class()),
         kind: kind(&happened.kind),
+    }
+}
+
+fn class(class: core::Class) -> api::Class {
+    match class {
+        core::Class::Fact => api::Class::Fact,
+        core::Class::Traffic => api::Class::Traffic,
     }
 }
 
@@ -427,6 +435,43 @@ mod tests {
                     of: expected
                 }
             );
+        }
+    }
+
+    #[test]
+    fn an_entry_says_whether_it_is_a_fact_or_traffic() {
+        let asked = core::Kind::ForgeAsked {
+            question: core::ForgeQuestion::PullRequests,
+            because: core::AskedBecause::ToldToAsk,
+            took_ms: 230,
+            outcome: core::AskOutcome::NotSignedIn,
+        };
+        let to = || "tom".parse().unwrap();
+        for (kind, expected) in [
+            (asked, api::Class::Traffic),
+            (
+                core::Kind::MessageHandedOver { to: to() },
+                api::Class::Traffic,
+            ),
+            (
+                core::Kind::MessageSent {
+                    to: to(),
+                    of: core::MessageKind::Note,
+                },
+                api::Class::Fact,
+            ),
+            (core::Kind::SessionStarted, api::Class::Fact),
+        ] {
+            let kept = core::Entry {
+                number: core::EntryNumber::FIRST,
+                at: noon(),
+                happened: core::Happened {
+                    actor: None,
+                    subject: None,
+                    kind,
+                },
+            };
+            assert_eq!(entry(&kept).class, expected, "{kept:?}");
         }
     }
 

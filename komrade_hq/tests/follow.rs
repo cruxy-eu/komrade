@@ -3065,6 +3065,7 @@ fn happened(number: u64) -> Entry {
         at: nine(),
         actor: None,
         subject: None,
+        class: komrade_journal_client::Class::Fact,
         kind: komrade_journal_client::Kind::EventsMissed { events: number },
     }
 }

@@ -2377,12 +2377,12 @@ mod tests {
         assert_eq!(cx.debug_bounds("open-entry"), None);
         let row = cx.debug_bounds(NEWEST_FACT).expect("the newest is drawn");
         click(&mut cx, row.center(), 1);
-        assert!(journal(&hq, &mut cx).open.is_some());
+        assert!(journal(&hq, &mut cx).open().is_some());
         let open = cx.debug_bounds("open-entry").expect("it is drawn");
         let row = cx.debug_bounds(NEWEST_FACT).expect("the list stays");
         assert!(row.right() <= open.left(), "{row:?} {open:?}");
         click(&mut cx, row.center(), 1);
-        assert!(journal(&hq, &mut cx).open.is_none());
+        assert!(journal(&hq, &mut cx).open().is_none());
     }
 
     #[gpui::test]

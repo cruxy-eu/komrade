@@ -350,6 +350,7 @@ mod tests {
     use komrade_kernel::{BranchName, ItemNumber};
 
     use super::*;
+    use crate::Class;
 
     const DAY: &str = "2026-12-28";
 
@@ -412,6 +413,7 @@ mod tests {
             at: at("13:58:02"),
             actor: None,
             subject: subject.into(),
+            class: Class::Fact,
             kind,
         };
         what(&entry, &Utc)
@@ -811,6 +813,7 @@ mod tests {
             at: at("23:58:02"),
             actor: None,
             subject: Some(change()),
+            class: Class::Fact,
             kind: Kind::PullRequestChanged {
                 pull_request: thirteen(),
                 became: PullRequestBecame::Merged {
