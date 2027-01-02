@@ -166,12 +166,23 @@ pub trait QuestionStore: Send + Sync {
     ) -> impl Future<Output = Result<Option<LogPage>, QuestionStoreError>> + Send;
 }
 
-/// Why the questions were not read or written. All of it fails in one way for whoever asks, which tries again or says so.
+/// Why the questions were not read or written. No `reason` repeats what somebody asked or answered.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the questions are not available: {reason}")]
-pub struct QuestionStoreError {
-    /// It never repeats what somebody asked or answered.
-    pub reason: String,
+pub enum QuestionStoreError {
+    /// It may work the next time.
+    #[error("the questions are not available: {reason}")]
+    Unavailable { reason: String },
+    /// What keeps them is damaged, and says the same each time.
+    #[error("the questions cannot be read or written: {reason}")]
+    Damaged { reason: String },
+}
+
+impl QuestionStoreError {
+    pub fn into_reason(self) -> String {
+        match self {
+            Self::Unavailable { reason } | Self::Damaged { reason } => reason,
+        }
+    }
 }
 
 /// Every store of the questions, as one trait: what the feature keeps in a daemon's archive.

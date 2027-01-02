@@ -145,8 +145,9 @@ pub enum DeleteQuestionError {
     /// It may be there or not, and nothing was deleted.
     #[error("the decision log could not be read: {reason}")]
     NotRead { reason: String },
-    /// Nobody is shown it any more, and the archive may still have it. The daemon goes on trying for as long as it runs.
-    #[error("`{id}` may still be in the archive, and the daemon tries again: {reason}")]
+    /// Nobody is shown it any more, and the archive may still have it. The daemon goes on trying for as long as it
+    /// runs, and where the archive is damaged only when the question is deleted again.
+    #[error("`{id}` may still be in the archive: {reason}")]
     NotYetForGood { id: QuestionId, reason: String },
     #[error("the daemon refused to delete it, for a reason that this komrade does not know")]
     #[serde(other)]

@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use komrade_hq_prose::{Block, Html, Numbers, WebPage};
+use komrade_hq_prose::{Block, Numbers, WebPage};
 use komrade_hq_shell::{Focus, Group, Kind, Named, command_for};
 use komrade_review_api::{
     ChangeSummary, Check, CheckState, Checks, Concern, ContentNow, ContentState, ForgeVerdict,
@@ -669,9 +669,8 @@ impl Writing {
 
     /// The blocks of it, which are read the first time that somebody asks.
     pub fn blocks(&self) -> &[Block] {
-        self.blocks.get_or_init(|| {
-            komrade_hq_prose::read(self.text.as_str(), &self.numbers, Html::LeavesItsText)
-        })
+        self.blocks
+            .get_or_init(|| komrade_hq_prose::read(self.text.as_str(), &self.numbers))
     }
 }
 

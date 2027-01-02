@@ -120,7 +120,7 @@ impl Proofs for NotKnownAtFirst {
 /// As many bytes as one message to an agent has here.
 const LONGEST_MESSAGE: usize = 64 * 1024;
 const WIDGETS: &str = "example.com/acme/widgets";
-const PROJECT: &str = "configured-project:acme/widgets";
+const PROJECT: &str = "repository:example.com/acme/widgets";
 const BRANCH: &str = "feature/one";
 const NUMBER: u64 = 1;
 const FIRST_RUN: u64 = 1;
@@ -3066,6 +3066,7 @@ fn happened(number: u64) -> Entry {
         at: nine(),
         actor: None,
         subject: None,
+        class: komrade_journal_client::Class::Fact,
         kind: komrade_journal_client::Kind::EventsMissed { events: number },
     }
 }
@@ -3088,6 +3089,8 @@ impl FeatureServer for MyJournal {
             keeping: komrade_journal_client::Keeping::Kept,
             most: 2000,
             entries: [happened(1)].into(),
+            budgets: vec![],
+            refusals: vec![],
         }))
     }
 

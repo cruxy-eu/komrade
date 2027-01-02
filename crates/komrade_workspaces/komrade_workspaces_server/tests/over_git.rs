@@ -18,9 +18,9 @@ use komrade_kernel::{
 use komrade_workspaces::{
     self as core, BranchNaming, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
     CloneToRemove, EnrollError, FetchBranchError, FoundCheckouts, HubProject, LeftBehind,
-    MadeWorktree, MakeCloneError, MakeWorktreeError, MemoryOutside, MemoryWorkspaceStores,
-    Occupants, Premises, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, TakeBackError,
-    Taken, VacateError, WorkAt, WorkspaceStore, WorkspaceStores, WorktreeToMake, WorktreeToRemove,
+    MadeWorktree, MakeCloneError, MakeWorktreeError, MemoryWorkspaceStores, Occupants, Premises,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, TakeBackError, Taken, VacateError,
+    WorkAt, WorkspaceStore, WorkspaceStores, WorktreeToMake, WorktreeToRemove,
 };
 use komrade_workspaces_client::{
     AddRepository, AddRepositoryError, ArchiveWorkspace, AskForge, Consent, EndWorkspaceError,
@@ -431,7 +431,6 @@ impl Served {
             },
             Sessions(there),
             Nobody,
-            MemoryOutside::default(),
             laptop(),
             StatedProjects {
                 projects: vec![hub],

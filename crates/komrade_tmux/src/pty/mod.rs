@@ -1,11 +1,10 @@
 mod backend;
 mod clients;
-mod in_front;
+mod first_line;
 mod seat;
 mod session;
 mod sessions;
 mod stream;
-mod tty;
 
 pub use backend::TmuxPtyBackend;
 pub use seat::{TmuxEnvironment, TmuxSeat};

@@ -194,18 +194,6 @@ pub enum Outcome {
         workspace: WorkspaceAddress,
         reason: String,
     },
-    /// The workspace is made and its session runs, and its command was not started in it.
-    CommandNotStarted {
-        workspace: WorkspaceAddress,
-        session: SessionId,
-        reason: String,
-    },
-    /// The workspace is made and its session runs, and whether its command started in it is not known: it may run.
-    CommandNotKnown {
-        workspace: WorkspaceAddress,
-        session: SessionId,
-        reason: String,
-    },
     /// The workspace is made and its session runs, and its agent did not start in it.
     AgentNotStarted {
         workspace: WorkspaceAddress,
@@ -1787,17 +1775,9 @@ impl StartState {
         };
         let (workspace, session) = match (&dialog.stage, dialog.chosen()) {
             (
-                Stage::HalfWay(
-                    Outcome::CommandNotStarted {
-                        workspace, session, ..
-                    }
-                    | Outcome::CommandNotKnown {
-                        workspace, session, ..
-                    }
-                    | Outcome::AgentNotStarted {
-                        workspace, session, ..
-                    },
-                ),
+                Stage::HalfWay(Outcome::AgentNotStarted {
+                    workspace, session, ..
+                }),
                 _,
             ) => (workspace.clone(), Some(session.clone())),
             (

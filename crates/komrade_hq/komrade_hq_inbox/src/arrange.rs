@@ -440,13 +440,11 @@ pub(crate) fn waiting(inbox: &Inbox, listing: Listing<'_>) -> Waiting {
     waiting
 }
 
-/// The order of two groups: the projects first, then the configured projects, then those of what is in neither, and
-/// each by its name, in which a number counts as one.
+/// The order of two groups: the projects first, then those of the repositories of no project, and each by its name, in which a number counts as one.
 pub(crate) fn by_name(one: &Group, other: &Group) -> Ordering {
     let kind = |group: &Group| match group.id.split_once(':') {
         Some(("project", _)) => 0,
-        Some(("configured-project", _)) => 1,
-        _ => 2,
+        _ => 1,
     };
     let name = |group: &Group| group.title.clone().unwrap_or_default();
     kind(one)
@@ -468,8 +466,7 @@ pub(crate) fn project_of(id: &str) -> Option<ProjectName> {
     ProjectName::new(id.strip_prefix("project:")?).ok()
 }
 
-/// The project that `heading` is of, and the folders of it that lead there, or none when it is of a configured project
-/// or of a repository.
+/// The project that `heading` is of, and the folders of it that lead there, or none when it is of a repository.
 pub(crate) fn place_of(heading: &HeadingId) -> Option<(ProjectName, Vec<FolderName>)> {
     let folders = heading.path.iter().map(|name| FolderName::new(name));
     Some((

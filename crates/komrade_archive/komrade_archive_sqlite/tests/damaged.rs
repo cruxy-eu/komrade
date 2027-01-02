@@ -6,6 +6,7 @@ use std::path::Path;
 use komrade_archive_sqlite::SqliteArchive;
 use komrade_journal::{JournalStore, JournalStoreError, JournalStores};
 use komrade_kernel::JournalId;
+use komrade_questions::{QuestionStore, QuestionStoreError, QuestionStores};
 use komrade_walkie_talkie::{Holder, MailStore, MailStoreError, MailStores, RequestId, Writer};
 
 /// The size of a page of the database.
@@ -50,6 +51,8 @@ async fn a_damaged_file_is_said_to_be_one_and_stays_as_it_is() {
     let journal = archive.journal().load(1).await;
     let id = JournalId::new("7f3a9c").expect("the ID of a journal");
     let page = archive.journal().page(&id, None, 1).await;
+    let questions = archive.questions().page(None, 1).await;
+    let open = archive.questions().load(1).await;
 
     let says_so = |reason: &str| reason.contains("the file of the archive is damaged");
     assert!(
@@ -59,6 +62,12 @@ async fn a_damaged_file_is_said_to_be_one_and_stays_as_it_is() {
     for read in [journal.err(), page.err()] {
         assert!(
             matches!(&read, Some(JournalStoreError::Unreadable { reason }) if says_so(reason)),
+            "{read:?}"
+        );
+    }
+    for read in [questions.err(), open.err()] {
+        assert!(
+            matches!(&read, Some(QuestionStoreError::Damaged { reason }) if says_so(reason)),
             "{read:?}"
         );
     }

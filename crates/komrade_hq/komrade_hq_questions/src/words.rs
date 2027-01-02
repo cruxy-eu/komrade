@@ -1,7 +1,7 @@
 //! What the screen says of the questions, in words.
 
 use crate::answers::{AnswerIs, Holds, MyAnswer};
-use komrade_hq_prose::{Block, Html, Numbers};
+use komrade_hq_prose::{Block, Limits, What};
 use komrade_hq_shell::words::{self, moment};
 use komrade_hq_shell::{Names, Timestamp, Zone};
 use komrade_questions_api::{
@@ -68,6 +68,9 @@ pub const NOT_KNOWN_WITH_WHAT: &str = "You answered in its terminal, and nobody 
 pub const SKETCH: &str = "Sketch";
 pub const SHOWS_ALL: &str = "shows all";
 pub const SHOWS_THE_FIRST: &str = "shows the first lines";
+/// As `komrade questions` says it.
+pub const CODE_WAS_CLEANED: &str =
+    "The file has characters there that cannot be shown, and its lines are without them.";
 pub const CODE_NOT_SHOWN: &str = "This komrade cannot show some of these lines.";
 
 pub fn so_many_lines(count: usize) -> String {
@@ -182,7 +185,25 @@ pub fn in_its_terminal(question: &Question) -> &'static str {
 
 /// What an agent wrote, as it is drawn.
 pub fn written(text: &QuestionText) -> Vec<Block> {
-    komrade_hq_prose::read(text.as_str(), &Numbers::default(), Html::IsWords)
+    komrade_hq_prose::read_every_word(text.as_str(), &Limits::default())
+}
+
+/// What is asked, as it is drawn: all of it is as large as a title, so a heading in it is none.
+pub fn written_as_a_title(text: &QuestionText) -> Vec<Block> {
+    let blocks = written(text).into_iter();
+    let blocks = blocks.map(|it| match it.what {
+        What::Heading(text) => Block {
+            what: What::Text(text),
+            ..it
+        },
+        What::Text(_)
+        | What::Item { .. }
+        | What::Code(_)
+        | What::Columns(_)
+        | What::Row(_)
+        | What::Rule => it,
+    });
+    blocks.collect()
 }
 
 /// What an agent wrote, on one line and without its marks.

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
-use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
+use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::factories::{FactoriesCommand, FactoriesEvent};
 use komrade_hq::fronts::{KEPT_AFTER, LeftInFront};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixtures, route};
@@ -16,6 +16,7 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, InboxInput, SelectedRow,
 };
+use komrade_hq_journal::JournalCommand;
 use komrade_hq_mail::replies::{
     Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
 };
@@ -38,7 +39,7 @@ use komrade_hq_terminal::{
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
 use komrade_review_client::{
-    Attachment, DraftError, Looked, Row, SourceKind, SourceStatus, StampKind, WrittenText,
+    Adoption, Attachment, DraftError, Looked, Row, SourceKind, SourceStatus, StampKind, WrittenText,
 };
 use komrade_walkie_talkie_client::{MailText, Reaches};
 use komrade_workspaces_api::{CloseTab, FileList, LayoutList, PaneTab};
@@ -763,6 +764,34 @@ fn a_tab_that_i_close_is_closed_by_the_daemon_that_keeps_the_layouts() {
         route(Event::Tabs(TabsEvent::LayoutAsked(request.clone()))),
         [Routed::Task(Effect::ChangeLayout(request))]
     );
+}
+
+#[test]
+fn t_opens_a_session_again_after_i_closed_every_tab_of_a_worktree_that_nobody_adopted() {
+    let mut hq = Hq::new();
+    let layouts = StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(1),
+        revision: Revision::INITIAL,
+        state: LayoutList::default(),
+    });
+    hq.handle(Input::Layouts(layouts), morning());
+    let StreamMessage::Snapshot(mut snapshot) = with_another_session(&another_session()) else {
+        panic!("the fixtures are a snapshot");
+    };
+    let is_the_first =
+        |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
+    let mut rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
+    let row = rows.find(|row| row.attachments.iter().any(is_the_first));
+    row.expect("a workspace has the first session").adoption = Some(Adoption::NotAdopted);
+    hq.handle(Input::Review(StreamMessage::Snapshot(snapshot)), morning());
+    press(&mut hq, "cmd-w");
+    press(&mut hq, "cmd-w");
+    assert_eq!(hq.view().tabs.front(), None);
+
+    press(&mut hq, "t");
+    let first = Tab::Session(first_session());
+    assert_eq!(hq.view().tabs.front(), Some(&first));
+    assert_eq!(hq.focus(), Focus::Session);
 }
 
 #[test]
@@ -4585,14 +4614,47 @@ fn the_journal_is_followed_only_while_its_place_is_in_front() {
 }
 
 #[test]
+fn the_words_of_the_journal_are_typed_in_their_field_and_the_keys_come_back() {
+    let mut hq = at_the_journal();
+    press(&mut hq, "/");
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+    assert_eq!(hq.view().keys_in, Area::Main);
+    for key in ["j", "a", "x"] {
+        assert_eq!(hq.command_for(key), None, "{key} is text");
+    }
+    press(&mut hq, "enter");
+    assert_eq!(hq.focus(), Focus::Tab);
+    assert!(hq.view().journal.selected.is_some());
+}
+
+#[test]
+fn a_menu_of_the_journal_has_the_keys_wherever_they_were_as_the_palette_opened_it() {
+    for before in ["/", "cmd-l"] {
+        let mut hq = at_the_journal();
+        press(&mut hq, before);
+        press(&mut hq, "cmd-k");
+        typed(&mut hq, "filter the journal by who");
+        press(&mut hq, "enter");
+        let at = |hq: &Hq| hq.view().journal.menu.as_ref().map(|it| it.at);
+        assert_eq!(at(&hq), Some(0), "{before}");
+        let row = hq.view().inbox.open.clone();
+
+        press(&mut hq, "j");
+        assert_eq!(at(&hq), Some(1), "{before}");
+        assert_eq!(hq.view().journal.filter.words, "");
+        assert_eq!(hq.view().inbox.open, row);
+    }
+}
+
+#[test]
 fn escape_closes_the_entry_then_leaves_it_and_then_the_journal() {
     let mut hq = at_the_journal();
     assert_eq!(hq.view().keys_in, Area::Main);
     press(&mut hq, "j");
     press(&mut hq, "enter");
-    assert!(hq.view().journal.open.is_some());
+    assert!(hq.view().journal.open().is_some());
     press(&mut hq, "escape");
-    assert!(hq.view().journal.open.is_none());
+    assert!(hq.view().journal.open().is_none());
     assert!(hq.view().journal.selected.is_some());
     press(&mut hq, "escape");
     assert!(hq.view().journal.selected.is_none());
@@ -4614,4 +4676,76 @@ fn an_entry_of_the_journal_leads_to_its_workspace() {
     assert_eq!(hq.view().front, Screen::Workspace);
     let open = hq.view().tabs.open.map(|it| it.name.clone());
     assert_eq!(open.as_deref(), Some("fail-fetch"));
+}
+
+#[test]
+fn a_session_of_the_journal_that_is_gone_leads_to_its_workspace_with_the_keys_in_the_list_and_says_so()
+ {
+    let mut hq = at_the_journal();
+    let entries = hq.view().journal.entries.clone().expect("the fixtures");
+    let started = entries
+        .iter()
+        .find(|it| matches!(it.kind, komrade_journal_client::Kind::SessionStarted));
+    let gone = komrade_journal_client::Entry {
+        number: entries[0].number.saturating_add(100),
+        subject: Some(komrade_journal_client::Subject::Session {
+            id: "deadbeef".into(),
+            address: Some("claude@platform/0.19/fail-fetch".parse().unwrap()),
+        }),
+        ..started.expect("one started").clone()
+    };
+    let press = Command::Journal(JournalCommand::Press(gone.number));
+    let entry = Box::new(gone);
+    let added = komrade_journal_client::JournalChange::EntryAdded { entry };
+    let change = StreamMessage::Change(Change {
+        revision: Revision::new(2),
+        change: added,
+    });
+    hq.handle(Input::Journal(change), morning());
+    hq.handle(Input::Command(press), morning());
+
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    let Pressed::Runs(goes) = hq.key("s", morning()) else {
+        panic!("it goes to the workspace");
+    };
+    hq.handle(Input::Command(goes), morning());
+
+    let view = hq.view();
+    assert_eq!(view.front, Screen::Workspace);
+    let open = view.tabs.open.map(|it| it.name.clone());
+    assert_eq!(open.as_deref(), Some("fail-fetch"));
+    assert_eq!(view.keys_in, Area::List);
+    let says: Vec<_> = view
+        .toasts
+        .iter()
+        .map(|it| it.toast.title.as_str())
+        .collect();
+    assert_eq!(says, ["The session is gone"]);
+}
+
+#[test]
+fn an_entry_of_the_journal_leads_to_the_session_that_sent_it_and_to_its_changes() {
+    let goes = |key: &str, is_it: fn(&komrade_journal_client::Kind) -> bool| {
+        let mut hq = at_the_journal();
+        let entries = hq.view().journal.entries.clone().expect("the fixtures");
+        let entry = entries.iter().find(|it| is_it(&it.kind)).expect("one");
+        let press = Command::Journal(JournalCommand::Press(entry.number));
+        hq.handle(Input::Command(press), morning());
+        assert_eq!(hq.key("g", morning()), Pressed::Waits);
+        let Pressed::Runs(goes) = hq.key(key, morning()) else {
+            panic!("it goes there");
+        };
+        hq.handle(Input::Command(goes), morning());
+        assert_eq!(hq.view().front, Screen::Workspace);
+        hq.view().tabs.front().cloned()
+    };
+    let sender = goes(
+        "s",
+        |kind| matches!(kind, komrade_journal_client::Kind::MessageSent { to, .. } if to.to_string() == "claude@platform/backup-resume"),
+    );
+    assert!(matches!(sender, Some(Tab::Session(_))), "{sender:?}");
+    let changes = goes("c", |kind| {
+        matches!(kind, komrade_journal_client::Kind::ChangeMoved { .. })
+    });
+    assert_eq!(changes, Some(Tab::Changes));
 }

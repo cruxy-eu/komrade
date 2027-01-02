@@ -719,7 +719,7 @@ impl Questions {
             }
             Input::SaveFailed(error) => {
                 let (changed, pause) = self.keeper.failed(&error, now.awake);
-                out.push(Output::WakeKeepingIn(pause));
+                out.extend(pause.map(Output::WakeKeepingIn));
                 self.came_of_a_save(changed, &mut out);
             }
             Input::KeepingWoke => {
@@ -1324,6 +1324,10 @@ impl Questions {
         out: &mut Vec<Output>,
     ) -> Result<(), DeleteError> {
         if self.deleted.contains(&id) {
+            // A store that is damaged is not asked again by itself.
+            if !self.is_kept(&id) {
+                self.keeper.save(&id);
+            }
             return Ok(());
         }
         if self.open_one(&id).is_some() {
@@ -2381,12 +2385,31 @@ mod tests {
     fn a_question_that_the_store_did_not_delete_is_deleted_again() {
         let (mut questions, _) = after(vec![]);
         questions.handle(delete('c', InTheLog::Has), at(5));
-        let full = QuestionStoreError {
+        let full = QuestionStoreError::Unavailable {
             reason: "the disk is full".to_owned(),
         };
         questions.handle(Input::SaveFailed(full), at(5));
         let out = questions.handle(Input::KeepingWoke, at(60));
         assert!(out.contains(&Output::Delete(id('c'))), "{out:?}");
+    }
+
+    #[test]
+    fn a_deletion_that_met_damage_is_tried_again_once_i_delete_the_question_again() {
+        let (mut questions, _) = after(vec![]);
+        questions.handle(delete('c', InTheLog::Has), at(5));
+        let damaged = QuestionStoreError::Damaged {
+            reason: "a page is broken".to_owned(),
+        };
+        questions.handle(Input::SaveFailed(damaged), at(5));
+        let out = questions.handle(Input::KeepingWoke, at(60));
+        assert!(!out.contains(&Output::Delete(id('c'))), "{out:?}");
+
+        let out = questions.handle(delete('c', InTheLog::NotLookedUp), at(61));
+
+        assert!(out.contains(&Output::Delete(id('c'))), "{out:?}");
+        questions.handle(Input::Saved, at(62));
+        let out = questions.handle(delete('c', InTheLog::NotLookedUp), at(63));
+        assert_eq!(out, [Output::Reply(Replied::Deleted(Ok(())))]);
     }
 
     #[test]
@@ -3362,7 +3385,7 @@ mod tests {
 
     #[test]
     fn an_answer_that_cannot_be_kept_reaches_its_agent_all_the_same_and_that_is_said() {
-        let full = QuestionStoreError {
+        let full = QuestionStoreError::Unavailable {
             reason: "the disk is full".to_owned(),
         };
         for no_save in [Input::SaveFailed(full), Input::KeepingWoke] {

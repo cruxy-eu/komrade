@@ -196,14 +196,13 @@ fn free(
     }
 }
 
-/// The same, on a machine with no project: the worktrees of a configured project alone.
+/// The same, on a machine with no project: the changes of a repository alone.
 pub fn snapshot_without_project_at(now: Timestamp) -> InboxMessage {
     let mut inbox = inbox_at(now);
     inbox.groups.truncate(1);
-    // The same worktrees, under their configured project.
-    let configured = gadgets();
-    inbox.groups[0].id = configured.id;
-    inbox.groups[0].title = configured.title;
+    let of_the_repository = gadgets();
+    inbox.groups[0].id = of_the_repository.id;
+    inbox.groups[0].title = of_the_repository.title;
     StreamMessage::Snapshot(Snapshot {
         run: RunId::from_random_bits(0),
         revision: Revision::new(1),
@@ -485,7 +484,7 @@ fn gadgets() -> Group {
         ..Change::of(GADGETS)
     };
     let four = |position| Some((position, 4));
-    configured_project(
+    of_repository(
         "acme/gadgets",
         vec![
             worktree(GADGETS, "main", "main"),
@@ -729,10 +728,10 @@ fn workspace(below: &str, row: Row) -> Row {
     }
 }
 
-/// The group of the configured project `name`.
-fn configured_project(name: &str, rows: Vec<Row>) -> Group {
+/// The group of the repository `name`, which is of no project.
+fn of_repository(name: &str, rows: Vec<Row>) -> Group {
     Group {
-        id: format!("configured-project:{name}"),
+        id: format!("repository:example.com/{name}"),
         title: Some(name.to_owned()),
         rows,
     }

@@ -2441,32 +2441,14 @@ fn after_any_other_failure_half_way_the_button_goes_to_the_workspace() {
     ]
     .map(|outcome| (outcome, None))
     .into_iter()
-    .chain([
-        (
-            Outcome::CommandNotStarted {
-                workspace: workspace(),
-                session: session(),
-                reason: reason(),
-            },
-            Some(session()),
-        ),
-        (
-            Outcome::CommandNotKnown {
-                workspace: workspace(),
-                session: session(),
-                reason: reason(),
-            },
-            Some(session()),
-        ),
-        (
-            Outcome::AgentNotStarted {
-                workspace: workspace(),
-                session: session(),
-                reason: reason(),
-            },
-            Some(session()),
-        ),
-    ]) {
+    .chain([(
+        Outcome::AgentNotStarted {
+            workspace: workspace(),
+            session: session(),
+            reason: reason(),
+        },
+        Some(session()),
+    )]) {
         let (mut window, question) = making("login");
         window.end(question, outcome.clone());
         assert_eq!(window.form().button, ButtonView::On("Open workspace"));
@@ -2483,38 +2465,6 @@ fn after_any_other_failure_half_way_the_button_goes_to_the_workspace() {
             "{outcome:?}"
         );
     }
-}
-
-#[test]
-fn a_command_that_may_run_is_looked_for_before_i_type_it() {
-    let (mut window, question) = making("login");
-
-    window.end(
-        question,
-        Outcome::CommandNotKnown {
-            workspace: address("platform/0.19/login"),
-            session: SessionId::from("a1b2c3d4"),
-            reason: "tmux did not answer".to_owned(),
-        },
-    );
-
-    let half_way = window
-        .form()
-        .half_way
-        .clone()
-        .expect("it says what is there");
-    assert!(
-        half_way
-            .title
-            .contains("not known whether its command started"),
-        "{half_way:?}"
-    );
-    assert!(
-        half_way
-            .go_on
-            .contains("look whether the command ran before you type"),
-        "{half_way:?}"
-    );
 }
 
 #[test]

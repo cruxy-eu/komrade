@@ -11,6 +11,33 @@ pub(crate) fn tail(journal: &core::Journal) -> api::Tail {
         keeping: keeping(journal.keeping()),
         most: journal.config().tail.get(),
         entries: journal.tail().map(entry).collect(),
+        budgets: journal.budgets().map(budget).collect(),
+        refusals: journal.refusals().map(refusal).collect(),
+    }
+}
+
+pub(crate) fn refusal(refusal: &core::Refusal) -> api::Refusal {
+    let core::Refusal { host, until } = refusal;
+    api::Refusal {
+        host: host.clone(),
+        until: *until,
+    }
+}
+
+pub(crate) fn budget(budget: &core::Budget) -> api::Budget {
+    let core::Budget {
+        host,
+        said_at,
+        remaining,
+        limit,
+        resets_at,
+    } = budget;
+    api::Budget {
+        host: host.clone(),
+        said_at: *said_at,
+        remaining: *remaining,
+        limit: *limit,
+        resets_at: *resets_at,
     }
 }
 
@@ -71,7 +98,15 @@ pub(crate) fn entry(entry: &core::Entry) -> api::Entry {
         at: *at,
         actor: happened.actor.as_ref().map(actor),
         subject: happened.subject.as_ref().map(subject),
+        class: class(happened.kind.class()),
         kind: kind(&happened.kind),
+    }
+}
+
+fn class(class: core::Class) -> api::Class {
+    match class {
+        core::Class::Fact => api::Class::Fact,
+        core::Class::Traffic => api::Class::Traffic,
     }
 }
 
@@ -453,6 +488,44 @@ mod tests {
                 replies_to: said_replies_to,
             };
             assert_eq!(kind(&sent), expected);
+        }
+    }
+
+    #[test]
+    fn an_entry_says_whether_it_is_a_fact_or_traffic() {
+        let asked = core::Kind::ForgeAsked {
+            question: core::ForgeQuestion::PullRequests,
+            because: core::AskedBecause::ToldToAsk,
+            took_ms: 230,
+            outcome: core::AskOutcome::NotSignedIn,
+        };
+        let to = || "tom".parse().unwrap();
+        for (kind, expected) in [
+            (asked, api::Class::Traffic),
+            (
+                core::Kind::MessageHandedOver { to: to() },
+                api::Class::Traffic,
+            ),
+            (
+                core::Kind::MessageSent {
+                    to: to(),
+                    of: core::MessageKind::Note,
+                    replies_to: core::RepliesTo::Nothing,
+                },
+                api::Class::Fact,
+            ),
+            (core::Kind::SessionStarted, api::Class::Fact),
+        ] {
+            let kept = core::Entry {
+                number: core::EntryNumber::FIRST,
+                at: noon(),
+                happened: core::Happened {
+                    actor: None,
+                    subject: None,
+                    kind,
+                },
+            };
+            assert_eq!(entry(&kept).class, expected, "{kept:?}");
         }
     }
 

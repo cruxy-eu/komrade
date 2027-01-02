@@ -717,7 +717,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 17 | [The diffs that my reviews name](#kept-diff). Nothing that is there changes. |
 | 18 | When the first agent ran in [a session](sessions.md#session) and when I named it the main one, in the document of its record, and an entry of the journal for the second. No table changed, for the same reason as 15. |
 | 19 | [Finished reviews](#review-log), in the document of a review log, and the number of the last one that set the seen mark, in the document of the marks. And the word of the journal for a verdict. No table changed: a build from before cannot read such a log or entry, and would write the marks back without the number. |
-| 20 | [The code that a question is about](questions.md#the-code-it-is-about), in the document of that question. No table changed: a build from before cannot read such a question. |
+| 20 | [The code that a question is about](questions.md#the-code-it-is-about), in the document of that question. No table changed: a build from before cannot read such a question. Since then what an answer leads to and why one is recommended have several lines too, which needs no version of its own: the form is the same, and a build from before shows them as one line. |
 | 21 | [Which message a message replies to](journal.md#kinds), in the entry of the journal for it. No table changed: a build from before cannot read such an entry. What is there does not say it, and that reads as not known. |
 | 22 | [The IDs of the questions that I deleted](questions.md#i-delete-a-question). Nothing that is there changes. |
 
@@ -767,7 +767,7 @@ No `archive.db` may stay then: a later komrade that finds one never looks at `wo
 - **Damage elsewhere is met by whoever reads there**, who hears that the file is damaged.
   The rest of the archive goes on.
 - **What is damaged is not asked for again and again.**
-  A [wait for mail](walkie-talkie.md#waiting-for-mail) ends and says why, and the journal is not tried again.
+  A [wait for mail](walkie-talkie.md#waiting-for-mail) ends and says why, the journal is not tried again, and [a question](questions.md#what-is-kept) only when it changed.
   When an archive is only not available now, each goes on trying.
 - **A message that is sent again while the file is damaged is not said to have been sent before.**
   Nobody can know.

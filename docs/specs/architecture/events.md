@@ -238,7 +238,7 @@ So a stream or a bus may deliver twice, or late, and nothing is made twice.
 
 ### The tree is stated whole
 
-`TreeStated` holds every project, its folders, its workspaces and its discovered worktrees, the worktrees outside every project, and the clones of each project whose directory was searched, each time any of it is another one.
+`TreeStated` holds every project, its folders, its workspaces and its discovered worktrees, and the clones of each project whose directory was searched, each time any of it is another one.
 
 - **A later statement makes up for one that was missed.**
   It says everything that the one before it said, and what is gone is not in it.

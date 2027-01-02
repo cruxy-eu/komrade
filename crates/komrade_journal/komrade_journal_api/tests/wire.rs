@@ -5,10 +5,10 @@ use std::num::NonZeroU64;
 
 use komrade_control_api::{Feature, OperationRequest};
 use komrade_journal_api::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, EntriesAfter, Entry, ForgeQuestion, Head,
-    Journal, JournalChange, JournalOperation, Keeping, Kind, MessageKind, Points,
-    PullRequestBecame, ReadAfter, ReadAfterError, RepliesTo, Subject, Tail, Timestamp,
-    UnreadableEntry, Verdict, WaitsFor,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Budget, Class, EntriesAfter, Entry,
+    ForgeQuestion, Head, Journal, JournalChange, JournalOperation, Keeping, Kind, MessageKind,
+    Points, PullRequestBecame, ReadAfter, ReadAfterError, Refusal, RepliesTo, Subject, Tail,
+    Timestamp, UnreadableEntry, Verdict, WaitsFor,
 };
 use komrade_kernel::{CommitId, EntryId, ItemNumber, MessageId};
 use serde::Serialize;
@@ -37,6 +37,8 @@ fn tail(most: usize, entries: impl IntoIterator<Item = Entry>) -> Tail {
         keeping: Keeping::Kept,
         most,
         entries: entries.into_iter().collect(),
+        budgets: vec![],
+        refusals: vec![],
     }
 }
 
@@ -46,6 +48,7 @@ fn numbered(number: u64, kind: Kind) -> Entry {
         at: at(AT),
         actor: None,
         subject: None,
+        class: Class::Fact,
         kind,
     }
 }
@@ -66,6 +69,7 @@ where
 fn kind_is_written_as(kind: Kind, mut json: Value) {
     json["number"] = json!(814);
     json["at"] = json!(AT);
+    json["class"] = json!("fact");
     is_written_as(&numbered(814, kind), &json);
 }
 
@@ -261,7 +265,7 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
     };
     // Serde refuses a kind with a key `kind` as it compiles. `unknown` has no key of its own.
     let of_the_entry = keys(serde_json::to_value(entry(Kind::Unknown)).expect("written"));
-    assert_eq!(of_the_entry.len(), 4, "{of_the_entry:?}");
+    assert_eq!(of_the_entry.len(), 5, "{of_the_entry:?}");
     // `komrade journal -o json` puts the ID of the entry next to them.
     let of_the_entry = &of_the_entry | &BTreeSet::from(["id".to_owned()]);
 
@@ -332,6 +336,7 @@ fn an_entry_is_one_map_with_its_kind_on_it() {
             id: "msg-7f3a9c-813".parse().expect("an ID"),
             safehouse: Some("sh-7f3a9c-813".parse().expect("an ID")),
         }),
+        class: Class::Fact,
         kind: Kind::MessageSent {
             to: "tom".parse().expect("an address"),
             of: MessageKind::Note,
@@ -346,6 +351,7 @@ fn an_entry_is_one_map_with_its_kind_on_it() {
             "at": AT,
             "actor": { "who": "session", "address": "claude@kp/api" },
             "subject": { "is": "message", "id": "msg-7f3a9c-813", "safehouse": "sh-7f3a9c-813" },
+            "class": "fact",
             "kind": "message-sent",
             "to": "tom",
             "type": "note",
@@ -705,7 +711,7 @@ fn each_kind_about_a_message_and_what_was_missed() {
 #[test]
 fn the_state_and_its_change() {
     let entry = numbered(1, Kind::ChangeAppeared);
-    let json = json!({ "number": 1, "at": AT, "kind": "change-appeared" });
+    let json = json!({ "number": 1, "at": AT, "class": "fact", "kind": "change-appeared" });
 
     is_written_as(
         &tail(2000, [entry.clone()]),
@@ -715,6 +721,8 @@ fn the_state_and_its_change() {
             "keeping": { "is": "kept" },
             "most": 2000,
             "entries": [json],
+            "budgets": [],
+            "refusals": [],
         }),
     );
     let reason = "the disk is full".to_owned();
@@ -735,6 +743,86 @@ fn the_state_and_its_change() {
     );
 }
 
+fn budget(host: &str, remaining: u32) -> Budget {
+    Budget {
+        host: host.parse().expect("a host"),
+        said_at: at(AT),
+        remaining,
+        limit: 5000,
+        resets_at: at(LATER),
+    }
+}
+
+#[test]
+fn what_is_left_at_a_forge_and_its_change() {
+    let json = json!({
+        "host": "github.com", "said_at": AT, "remaining": 4943, "limit": 5000, "resets_at": LATER,
+    });
+    let budget = budget("github.com", 4943);
+    is_written_as(&budget, &json);
+    is_written_as(
+        &JournalChange::BudgetChanged { budget },
+        &json!({ "change": "budget-changed", "budget": json }),
+    );
+}
+
+#[test]
+fn a_forge_refuses_until_it_answers_again() {
+    let refusal = |host: &str, until: &str| Refusal {
+        host: host.parse().expect("a host"),
+        until: at(until),
+    };
+    let refuses = |refusal| JournalChange::ForgeRefuses { refusal };
+    let json = json!({ "host": "github.com", "until": LATER });
+    is_written_as(
+        &refuses(refusal("github.com", LATER)),
+        &json!({ "change": "forge-refuses", "refusal": json }),
+    );
+    let host = "github.com".parse().expect("a host");
+    let answers = JournalChange::ForgeAnswersAgain { host };
+    is_written_as(
+        &answers,
+        &json!({ "change": "forge-answers-again", "host": "github.com" }),
+    );
+
+    let mut tail = tail(2000, []);
+    for (host, until) in [
+        ("github.com", AT),
+        ("git.example.org", AT),
+        ("github.com", LATER),
+    ] {
+        tail.apply(refuses(refusal(host, until)));
+    }
+    let other = refusal("git.example.org", AT);
+    assert_eq!(tail.refusals, [other.clone(), refusal("github.com", LATER)]);
+    tail.apply(answers);
+    assert_eq!(tail.refusals, [other]);
+}
+
+#[test]
+fn a_state_of_an_older_daemon_has_no_budgets_and_no_refusals() {
+    let older = json!({
+        "journal": "7f3a9c", "started": 1, "keeping": { "is": "kept" }, "most": 2000, "entries": [],
+    });
+    let read: Tail = serde_json::from_value(older).expect("read");
+    assert_eq!(read, tail(2000, []));
+}
+
+#[test]
+fn a_change_of_what_is_left_takes_the_place_of_what_the_same_forge_said_before() {
+    let mut tail = tail(2000, []);
+    for (host, left) in [
+        ("github.com", 10),
+        ("git.example.org", 70),
+        ("github.com", 9),
+    ] {
+        let budget = budget(host, left);
+        tail.apply(JournalChange::BudgetChanged { budget });
+    }
+    let by_host = [budget("git.example.org", 70), budget("github.com", 9)];
+    assert_eq!(tail.budgets, by_host);
+}
+
 #[test]
 fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
     let tail: Tail = serde_json::from_value(json!({
@@ -748,30 +836,30 @@ fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
                 "number": 1, "at": AT, "machine": "minipc",
                 "actor": { "who": "me" },
                 "subject": { "is": "workspace", "address": "kp/radio" },
-                "kind": "task-ready", "task": { "id": 4 }, "number_of": [1, 2],
+                "class": "fact", "kind": "task-ready", "task": { "id": 4 }, "number_of": [1, 2],
             },
             {
                 "number": 2, "at": AT,
                 "actor": { "who": "machine", "name": "devbox" },
                 "subject": { "is": "task", "id": 4 },
-                "kind": "workspace-placed", "how": "by hand",
+                "class": "fact", "kind": "workspace-placed", "how": "by hand",
             },
             {
-                "number": 3, "at": AT, "kind": "forge-asked", "took_ms": 1,
+                "number": 3, "at": AT, "class": "fact", "kind": "forge-asked", "took_ms": 1,
                 "question": { "about": "reviews", "of": 3 },
                 "because": "a-task-needs-it",
                 "outcome": { "is": "half-answered", "missing": 3 },
             },
             {
-                "number": 4, "at": AT, "kind": "pull-request-changed", "pull_request": 13,
+                "number": 4, "at": AT, "class": "fact", "kind": "pull-request-changed", "pull_request": 13,
                 "became": { "is": "queued", "place": 2 },
             },
             {
-                "number": 5, "at": AT, "kind": "message-sent", "to": "tom", "type": "poem",
+                "number": 5, "at": AT, "class": "fact", "kind": "message-sent", "to": "tom", "type": "poem",
                 "replies_to": { "is": "chapter", "of": 3 },
             },
             {
-                "number": 6, "at": AT, "kind": "change-moved", "head": "mirrored",
+                "number": 6, "at": AT, "class": "fact", "kind": "change-moved", "head": "mirrored",
                 "from": "a".repeat(40), "to": "b".repeat(40),
             },
         ],
@@ -830,10 +918,31 @@ fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
 }
 
 #[test]
+fn the_class_of_an_entry_is_written_next_to_its_kind_whatever_that_is() {
+    let classes = each![Class:
+        Class::Fact => Class::Fact,
+        Class::Traffic => Class::Traffic,
+        Class::Unknown => Class::Unknown,
+    ];
+    for (class, called) in classes.into_iter().zip(["fact", "traffic", "unknown"]) {
+        let entry = Entry {
+            class,
+            ..numbered(7, Kind::Unknown)
+        };
+        let json = json!({ "number": 7, "at": AT, "class": called, "kind": "unknown" });
+        is_written_as(&entry, &json);
+    }
+    let later = json!({ "number": 7, "at": AT, "class": "rumour", "kind": "journal-read" });
+    let read: Entry = serde_json::from_value(later).expect("read");
+    assert_eq!(read.class, Class::Unknown);
+}
+
+#[test]
 fn a_kind_of_a_later_version_is_read_with_no_key_of_its_own() {
-    let entry: Entry =
-        serde_json::from_value(json!({ "number": 7, "at": AT, "kind": "journal-read" }))
-            .expect("read");
+    let entry: Entry = serde_json::from_value(
+        json!({ "number": 7, "at": AT, "class": "fact", "kind": "journal-read" }),
+    )
+    .expect("read");
 
     assert_eq!(entry, numbered(7, Kind::Unknown));
 }
@@ -841,13 +950,15 @@ fn a_kind_of_a_later_version_is_read_with_no_key_of_its_own() {
 #[test]
 fn a_key_that_is_named_as_a_field_of_an_entry_is_that_field_whatever_the_kind() {
     let entry: Entry = serde_json::from_value(json!({
-        "number": 7, "at": AT, "kind": "task-ready",
+        "number": 7, "at": AT, "class": "fact", "kind": "task-ready",
         "actor": { "task": 4, "who": "worker" },
         "subject": { "is": "task", "number": 4 },
     }))
     .expect("read");
     // So a kind that had a number of its own could not say it next to that of its entry.
-    let twice = format!(r#"{{ "number": 7, "at": "{AT}", "kind": "task-ready", "number": 4 }}"#);
+    let twice = format!(
+        r#"{{ "number": 7, "at": "{AT}", "class": "fact", "kind": "task-ready", "number": 4 }}"#
+    );
     let twice = serde_json::from_str::<Entry>(&twice);
 
     assert_eq!(
@@ -864,7 +975,7 @@ fn a_key_that_is_named_as_a_field_of_an_entry_is_that_field_whatever_the_kind() 
 #[test]
 fn a_change_of_a_later_version_leaves_the_entries_as_they_are() {
     let change: JournalChange =
-        serde_json::from_value(json!({ "change": "budget-changed", "left": 3 })).expect("read");
+        serde_json::from_value(json!({ "change": "totals-changed", "left": 3 })).expect("read");
     let mut tail = tail(2, [numbered(1, Kind::ChangeLeft)]);
     let before = tail.clone();
 

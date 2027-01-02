@@ -10,7 +10,6 @@ description = "Core library for komrade"
 [dependencies]
 komrade_agent_status.workspace = true
 komrade_agents.workspace = true
-backon = { workspace = true, features = ["tokio-sleep"] }
 chrono.workspace = true
 komrade_dirs.workspace = true
 komrade_git.workspace = true

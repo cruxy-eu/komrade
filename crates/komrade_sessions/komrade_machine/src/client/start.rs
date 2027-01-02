@@ -74,7 +74,7 @@ const ID_ALPHABET: [char; 36] = [
 ];
 
 /// A new ID for a session: 21 random characters of [`ID_ALPHABET`].
-pub(crate) fn new_session_id() -> SessionId {
+pub fn new_session_id() -> SessionId {
     SessionId::from(nanoid!(21, &ID_ALPHABET))
 }
 
@@ -176,6 +176,7 @@ async fn start<C: Context>(
         source_path: made.opts.cwd,
         source_branch: made.source_branch,
         owner: made.opts.owner,
+        first: None,
         show: made.opts.switch.then_some(Show::LastUsed),
         asked_by,
     }));

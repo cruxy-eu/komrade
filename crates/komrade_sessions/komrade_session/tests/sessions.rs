@@ -218,6 +218,7 @@ fn open_by_id(id: &str, show: Option<Show>) -> Request {
     Request::OpenSession {
         id: id.into(),
         show,
+        first: None,
     }
 }
 
@@ -254,6 +255,34 @@ fn a_session_that_is_down_is_started_again_and_shown_to_nobody_when_nobody_asks_
             session: restarted,
         })))]
     );
+}
+
+#[test]
+fn a_terminal_that_starts_runs_what_is_to_run_first() {
+    let first = || Some("npm run dev".to_owned());
+    let again = Request::OpenSession {
+        id: "abc123".into(),
+        show: None,
+        first: first(),
+    };
+    let new = Request::Start(Box::new(StartSession {
+        first: first(),
+        ..start("/other/new")
+    }));
+    for request in [again, new] {
+        let mut sessions = sessions(&[session("abc123", "fix-login")], &[], &[]);
+
+        let mut outputs = ask(&mut sessions, request);
+        if let [Output::Save { .. }] = outputs[..] {
+            outputs = saved(&mut sessions);
+        }
+
+        let [Output::Start { start, .. }] = &outputs[..] else {
+            panic!("its terminal starts: {outputs:?}");
+        };
+        let line = "npm run dev".to_owned();
+        assert_eq!(start.runs, Runs::ShellAfter { line });
+    }
 }
 
 #[test]
@@ -455,6 +484,7 @@ fn start(directory: &str) -> StartSession {
         source_path: Some(PathBuf::from("/work/main")),
         source_branch: Some("main".to_owned()),
         owner: None,
+        first: None,
         show: Some(Show::LastUsed),
         asked_by: AskedBy::Me,
     }

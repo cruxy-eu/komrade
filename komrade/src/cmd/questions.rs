@@ -678,16 +678,15 @@ fn part_lines(part: &Part, (number, of): (usize, usize), lines: &mut Vec<String>
         1 => format!("  It asks, {wants}:"),
         _ => format!("  Part {number} of {of}, {wants}:"),
     });
-    lines.extend(part.text.as_str().lines().map(|line| quoted("  ", line)));
+    lines.extend(quoted_lines("  ", &part.text));
     if let Some(background) = &part.background {
         lines.push("  Its agent adds:".to_owned());
-        let background = background.as_str().lines();
-        lines.extend(background.map(|line| quoted("  ", line)));
+        lines.extend(quoted_lines("  ", background));
     }
     for (number, choice) in (1..).zip(&part.choices) {
         lines.push(quoted(&format!("  {number:>2} "), choice.answer.as_str()));
         if let Some(leads_to) = &choice.leads_to {
-            lines.push(quoted("       ", leads_to.as_str()));
+            lines.extend(quoted_lines("       ", leads_to));
         }
     }
     match &part.advice {
@@ -700,11 +699,11 @@ fn part_lines(part: &Part, (number, of): (usize, usize), lines: &mut Vec<String>
             why: Some(why),
         }) => {
             lines.push(format!("  Its agent recommends {answer}:"));
-            lines.push(quoted("  ", why.as_str()));
+            lines.extend(quoted_lines("  ", why));
         }
         Some(Advice::Nothing { why }) => {
             lines.push("  Its agent recommends none:".to_owned());
-            lines.push(quoted("  ", why.as_str()));
+            lines.extend(quoted_lines("  ", why));
         }
         Some(Advice::Unknown) => {
             lines.push("  This komrade does not know what it recommends: update it.".to_owned());
@@ -713,6 +712,12 @@ fn part_lines(part: &Part, (number, of): (usize, usize), lines: &mut Vec<String>
     if part.is_cut {
         lines.push("  There is more of it in its terminal.".to_owned());
     }
+}
+
+/// Each line of `text`, so that none of them reads as one of komrade.
+fn quoted_lines(before: &str, text: &QuestionText) -> Vec<String> {
+    let lines = text.as_str().lines();
+    lines.map(|line| quoted(before, line)).collect()
 }
 
 /// `text` of an agent, one line of it.
@@ -1248,6 +1253,33 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
             assert_eq!(part_given(&part(3), typed), expected);
         }
         assert_eq!(part_given(&part(0), "30"), given(&[], Some("30")));
+    }
+
+    #[test]
+    fn each_line_of_a_sketch_is_quoted() {
+        let text = QuestionText::new;
+        let sketch = "So:\n```\nfn a() {\n    b();\n```";
+        let part = Part {
+            text: text("Which one?"),
+            title: None,
+            background: None,
+            choices: vec![komrade_questions_client::Choice {
+                answer: text("The reader"),
+                leads_to: Some(text(sketch)),
+            }],
+            advice: Some(Advice::Nothing { why: text(sketch) }),
+            pick: Pick::One,
+            is_cut: false,
+        };
+        let mut lines = Vec::new();
+        part_lines(&part, (1, 1), &mut lines);
+        let of_komrade = lines.iter().filter(|it| !it.contains("> "));
+        let of_komrade: Vec<_> = of_komrade.map(|it| it.trim()).collect();
+        assert_eq!(
+            of_komrade,
+            ["It asks, choose one:", "Its agent recommends none:"]
+        );
+        assert!(lines.contains(&"       >     b();".to_owned()), "{lines:?}");
     }
 
     #[test]

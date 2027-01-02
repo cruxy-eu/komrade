@@ -16,6 +16,8 @@ io_features = ["ui"]
 ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
 
 [dependencies]
+komrade_text.workspace = true
+
 # Markdown, read as a flat run of events: a text of anybody nests as deep as it likes.
 pulldown-cmark.workspace = true
 

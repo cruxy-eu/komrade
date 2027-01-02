@@ -870,15 +870,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
-name = "bitpacking"
-version = "0.9.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96a7139abd3d9cebf8cd6f920a389cf3dc9576172e32f4563f188cae3c3eb019"
-dependencies = [
- "crunchy",
-]
-
-[[package]]
 name = "bitstream-io"
 version = "4.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -974,31 +965,6 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "piper",
-]
-
-[[package]]
-name = "bon"
-version = "3.9.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a602c73c7b0148ec6d12af6fd5cc7a46e2eacc8878271a999abac56eed12f561"
-dependencies = [
- "bon-macros",
- "rustversion",
-]
-
-[[package]]
-name = "bon-macros"
-version = "3.9.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6dee98b0db6a962de883bf5d20362dee4d7ca0d12fe39a7c6c73c844e1cd7c1f"
-dependencies = [
- "darling 0.21.3",
- "ident_case",
- "prettyplease",
- "proc-macro2",
- "quote",
- "rustversion",
- "syn 2.0.114",
 ]
 
 [[package]]
@@ -1148,12 +1114,6 @@ dependencies = [
  "libc",
  "shlex 2.0.1",
 ]
-
-[[package]]
-name = "census"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f4c707c6a209cbe82d10abd08e1ea8995e9ea937d2550646e02798948992be0"
 
 [[package]]
 name = "cesu8"
@@ -1863,36 +1823,12 @@ dependencies = [
 
 [[package]]
 name = "darling"
-version = "0.21.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cdf337090841a411e2a7f3deb9187445851f91b309c0c0a29e05f74a00a48c0"
-dependencies = [
- "darling_core 0.21.3",
- "darling_macro 0.21.3",
-]
-
-[[package]]
-name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed17f5901b6630b993ca003def43f2f8ef4014fc13b047b57aad617ff32bc2ec"
 dependencies = [
- "darling_core 0.24.1",
- "darling_macro 0.24.1",
-]
-
-[[package]]
-name = "darling_core"
-version = "0.21.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1247195ecd7e3c85f83c8d2a366e4210d588e802133e1e355180a9870b517ea4"
-dependencies = [
- "fnv",
- "ident_case",
- "proc-macro2",
- "quote",
- "strsim",
- "syn 2.0.114",
+ "darling_core",
+ "darling_macro",
 ]
 
 [[package]]
@@ -1910,22 +1846,11 @@ dependencies = [
 
 [[package]]
 name = "darling_macro"
-version = "0.21.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d38308df82d1080de0afee5d069fa14b0326a88c14f15c5ccda35b4a6c414c81"
-dependencies = [
- "darling_core 0.21.3",
- "quote",
- "syn 2.0.114",
-]
-
-[[package]]
-name = "darling_macro"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ac7135c3ef02b2f7833bbeb1be5ba7f966dcde8a87c6b87f65a778d71a02785"
 dependencies = [
- "darling_core 0.24.1",
+ "darling_core",
  "quote",
  "syn 3.0.10",
 ]
@@ -1975,12 +1900,6 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
-
-[[package]]
-name = "datasketches"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c286de4e81ea2590afc24d754e0f83810c566f50a1388fa75ebd57928c0d9745"
 
 [[package]]
 name = "defmt"
@@ -2060,7 +1979,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7cd812cc2bc1d69d4764bd80df88b4317eaef9e773c75226407d9bc0876b211c"
 dependencies = [
  "powerfmt",
- "serde_core",
 ]
 
 [[package]]
@@ -2213,12 +2131,6 @@ checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
 ]
-
-[[package]]
-name = "downcast-rs"
-version = "2.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "117240f60069e65410b3ae1bb213295bd828f707b5bec6596a1afc8793ce0cbc"
 
 [[package]]
 name = "dua-core"
@@ -2448,17 +2360,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
 
 [[package]]
-name = "erased-serde"
-version = "0.4.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2add8a07dd6a8d93ff627029c51de145e12686fbc36ecb298ac22e74cf02dec"
-dependencies = [
- "serde",
- "serde_core",
- "typeid",
-]
-
-[[package]]
 name = "errno"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2555,12 +2456,6 @@ dependencies = [
  "libm",
  "siphasher",
 ]
-
-[[package]]
-name = "fastdivide"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9afc2bd4d5a73106dd53d10d73d3401c2f32730ba2c0b93ddb888a8983680471"
 
 [[package]]
 name = "faster-hex"
@@ -2815,16 +2710,6 @@ dependencies = [
  "cc",
  "libc",
  "pkg-config",
-]
-
-[[package]]
-name = "fs4"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8640e34b88f7652208ce9e88b1a37a2ae95227d84abec377ccd3c5cfeb141ed4"
-dependencies = [
- "rustix 1.1.6",
- "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4924,12 +4809,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "htmlescape"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9025058dae765dee5070ec375f591e2ba14638c63feff74f13805a72e523163"
-
-[[package]]
 name = "http"
 version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5382,7 +5261,7 @@ version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c3b5acc1e2fd9375041a388da33d1eb8aed5f7a8c0dd3543e3ea2805adfbe20"
 dependencies = [
- "darling 0.24.1",
+ "darling",
  "indoc",
  "proc-macro2",
  "quote",
@@ -5629,7 +5508,7 @@ dependencies = [
  "iroh-base",
  "iroh-dns",
  "iroh-metrics",
- "lru 0.18.5",
+ "lru",
  "n0-error",
  "n0-future",
  "noq",
@@ -5959,21 +5838,21 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kibernetika_apimachinery"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
 ]
 
 [[package]]
 name = "kibernetika_controller_runtime"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "komrade"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "chrono",
@@ -6044,7 +5923,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-agent"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "futures",
@@ -6057,7 +5936,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-api-server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "komrade-api-spec",
@@ -6070,7 +5949,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-api-spec"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6079,14 +5958,14 @@ dependencies = [
 
 [[package]]
 name = "komrade-counter"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "thiserror 2.0.17",
 ]
 
 [[package]]
 name = "komrade-factory"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -6100,7 +5979,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-issue"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "kibernetika_apimachinery",
@@ -6112,7 +5991,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-net"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "iroh",
@@ -6132,7 +6011,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-orchestrator"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -6149,7 +6028,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-protocol"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "postcard",
  "serde",
@@ -6158,7 +6037,7 @@ dependencies = [
 
 [[package]]
 name = "komrade-store-sqlite"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "kibernetika_apimachinery",
@@ -6175,11 +6054,11 @@ dependencies = [
 
 [[package]]
 name = "komrade-workflow"
-version = "0.1.0"
+version = "0.4.0"
 
 [[package]]
 name = "komrade_agent_status"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_agents",
@@ -6187,7 +6066,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_agents"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6197,7 +6076,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_archive"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_fleet",
  "komrade_journal",
@@ -6210,7 +6089,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_archive_sqlite"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -6245,7 +6124,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_checks"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "serde",
@@ -6258,7 +6137,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_control_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_kernel",
  "serde",
@@ -6269,7 +6148,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_control_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "futures",
@@ -6285,7 +6164,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_control_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "exn",
@@ -6304,7 +6183,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_daemon"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "backon",
@@ -6379,14 +6258,14 @@ dependencies = [
 
 [[package]]
 name = "komrade_ddd"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_ddd_macros",
 ]
 
 [[package]]
 name = "komrade_ddd_macros"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6395,7 +6274,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_dev"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "clap",
@@ -6436,7 +6315,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_dirs"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "dirs 6.0.0",
  "thiserror 2.0.17",
@@ -6444,7 +6323,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_events"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "thiserror 2.0.17",
@@ -6453,7 +6332,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_fleet"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_ddd",
  "komrade_kernel",
@@ -6462,7 +6341,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_fleet_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_api",
  "komrade_kernel",
@@ -6473,7 +6352,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_fleet_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_api",
  "komrade_control_client",
@@ -6482,7 +6361,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_fleet_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_fleet",
  "komrade_kernel",
@@ -6491,7 +6370,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_fleet_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_api",
  "komrade_control_client",
@@ -6508,12 +6387,11 @@ dependencies = [
 
 [[package]]
 name = "komrade_git"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "gix",
  "notify",
- "serde",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
@@ -6522,7 +6400,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_github"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "chrono",
@@ -6537,7 +6415,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "chrono",
@@ -6596,7 +6474,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_change"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "gpui-component",
@@ -6614,7 +6492,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_code"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "gpui-component",
  "gpui-pre",
@@ -6623,7 +6501,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_inbox"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "gpui-component",
@@ -6639,7 +6517,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_journal"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "gpui-component",
@@ -6653,7 +6531,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_mail"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "gpui-component",
@@ -6668,17 +6546,18 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_prose"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "gpui-component",
  "gpui-pre",
  "komrade_hq_theme",
+ "komrade_text",
  "pulldown-cmark",
 ]
 
 [[package]]
 name = "komrade_hq_questions"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "gpui-component",
@@ -6695,7 +6574,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_shell"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_agents",
@@ -6707,7 +6586,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_start"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "gpui-component",
  "gpui-pre",
@@ -6724,7 +6603,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_terminal"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "gpui-pre",
@@ -6736,7 +6615,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_hq_theme"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "gpui-component",
  "gpui-pre",
@@ -6744,7 +6623,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_journal"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_ddd",
@@ -6754,7 +6633,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_journal_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -6767,7 +6646,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_journal_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -6778,7 +6657,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_journal_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_journal",
@@ -6788,7 +6667,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_journal_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "chrono",
@@ -6807,7 +6686,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_kernel"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6816,7 +6695,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_logging"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "tracing",
@@ -6825,9 +6704,8 @@ dependencies = [
 
 [[package]]
 name = "komrade_machine"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
- "backon",
  "chrono",
  "dirs 6.0.0",
  "exn",
@@ -6854,7 +6732,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_menubar"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "clap",
@@ -6879,7 +6757,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_orchestration"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_ddd",
  "komrade_kernel",
@@ -6889,7 +6767,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_picker"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -6904,7 +6782,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_pty"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "rustix 1.1.6",
@@ -6915,7 +6793,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_questions"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -6925,7 +6803,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_questions_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -6938,7 +6816,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_questions_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_client",
  "komrade_kernel",
@@ -6947,7 +6825,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_questions_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -6957,7 +6835,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_questions_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -6975,7 +6853,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -6989,7 +6867,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -7002,7 +6880,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "komrade_control_api",
@@ -7015,7 +6893,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -7025,7 +6903,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_diff"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "thiserror 2.0.17",
@@ -7033,7 +6911,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_forgejo"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "chrono",
@@ -7049,7 +6927,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_git"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -7064,7 +6942,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_github"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -7078,7 +6956,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_inbox"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -7087,7 +6965,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_memory"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "exn",
@@ -7100,7 +6978,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_review_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "chrono",
@@ -7122,7 +7000,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_session"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -7135,7 +7013,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_session_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_session",
@@ -7144,7 +7022,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_session_files"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -7160,7 +7038,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_sessions_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -7173,7 +7051,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_sessions_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "exn",
  "komrade_control_api",
@@ -7183,7 +7061,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_sessions_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "exn",
@@ -7201,7 +7079,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_start_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_api",
  "komrade_kernel",
@@ -7214,11 +7092,11 @@ dependencies = [
 
 [[package]]
 name = "komrade_text"
-version = "0.1.0"
+version = "0.4.0"
 
 [[package]]
 name = "komrade_tmux"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "exn",
@@ -7234,7 +7112,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_walkie_talkie"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_ddd",
@@ -7248,7 +7126,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_walkie_talkie_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -7261,7 +7139,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_walkie_talkie_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_control_api",
  "komrade_control_client",
@@ -7270,7 +7148,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_walkie_talkie_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -7280,14 +7158,14 @@ dependencies = [
 
 [[package]]
 name = "komrade_walkie_talkie_listening"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "komrade_walkie_talkie_api",
 ]
 
 [[package]]
 name = "komrade_walkie_talkie_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -7305,7 +7183,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "kibernetika_apimachinery",
@@ -7318,7 +7196,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces_api"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_control_api",
@@ -7330,7 +7208,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces_client"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "komrade_control_api",
@@ -7340,7 +7218,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces_conformance"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
@@ -7350,7 +7228,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces_git"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "backon",
  "komrade_git",
@@ -7364,7 +7242,7 @@ dependencies = [
 
 [[package]]
 name = "komrade_workspaces_server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "kibernetika_controller_runtime",
@@ -7437,12 +7315,6 @@ name = "lebe"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
-
-[[package]]
-name = "levenshtein_automata"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c2cdeb66e45e9f36bfad5bbdb4d2384e70936afbee843c6f6543f0c551ebb25"
 
 [[package]]
 name = "libc"
@@ -7608,15 +7480,6 @@ dependencies = [
 
 [[package]]
 name = "lru"
-version = "0.16.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f66e8d5d03f609abc3a39e6f08e4164ebf1447a732906d39eb9b99b7919ef39"
-dependencies = [
- "hashbrown 0.16.1",
-]
-
-[[package]]
-name = "lru"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
@@ -7663,12 +7526,6 @@ dependencies = [
  "lyon_geom",
  "num-traits",
 ]
-
-[[package]]
-name = "lz4_flex"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ef0d4ed8669f8f8826eb00dc878084aa8f253506c4fd5e8f58f5bce72ddb97e"
 
 [[package]]
 name = "mac"
@@ -7790,15 +7647,6 @@ checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
 dependencies = [
  "cfg-if",
  "digest 0.10.7",
-]
-
-[[package]]
-name = "measure_time"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51c55d61e72fc3ab704396c5fa16f4c184db37978ae4e94ca8959693a235fc0e"
-dependencies = [
- "log",
 ]
 
 [[package]]
@@ -7958,12 +7806,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "murmurhash32"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2195bf6aa996a481483b29d62a7663eed3fe39600c460e323f8ff41e90bdd89b"
-
-[[package]]
 name = "n0-dns-resolver"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7972,7 +7814,7 @@ dependencies = [
  "derive_more",
  "ipconfig",
  "jni 0.22.4",
- "lru 0.18.5",
+ "lru",
  "n0-error",
  "n0-future",
  "ndk-context",
@@ -9087,12 +8929,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
-name = "oneshot"
-version = "0.1.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "269bca4c2591a28585d6bf10d9ed0332b7d76900a1b02bec41bdc3a2cdcda107"
-
-[[package]]
 name = "oo7"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9214,15 +9050,6 @@ checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
 dependencies = [
  "futures-core",
  "pin-project-lite",
-]
-
-[[package]]
-name = "ownedbytes"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fbd56f7631767e61784dc43f8580f403f4475bd4aaa4da003e6295e1bab4a7e"
-dependencies = [
- "stable_deref_trait",
 ]
 
 [[package]]
@@ -10222,7 +10049,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "itertools 0.14.0",
  "kasuari",
- "lru 0.18.5",
+ "lru",
  "palette",
  "serde",
  "strum 0.28.0",
@@ -10766,16 +10593,6 @@ dependencies = [
  "siphasher",
  "toml 0.8.23",
  "triomphe",
-]
-
-[[package]]
-name = "rust-stemmers"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e46a2036019fdb888131db7a4c847a1063a7493f971ed94ea82c67eada63ca54"
-dependencies = [
- "serde",
- "serde_derive",
 ]
 
 [[package]]
@@ -11525,15 +11342,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
 
 [[package]]
-name = "sketches-ddsketch"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05e40b6cf54d988dc1a2223531b969c9a9e30906ad90ef64890c27b4bfbb46ea"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "skrifa"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11968,154 +11776,6 @@ dependencies = [
  "serde",
  "slotmap",
  "smallvec",
-]
-
-[[package]]
-name = "tantivy"
-version = "0.26.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edde6a10743fff00a4e1a8c9ef020bf5f3cbad301b7d2d39f2b07f123c4eac07"
-dependencies = [
- "aho-corasick",
- "arc-swap",
- "base64 0.22.1",
- "bitpacking",
- "bon",
- "byteorder",
- "census",
- "crc32fast",
- "crossbeam-channel",
- "datasketches",
- "downcast-rs",
- "fastdivide",
- "fnv",
- "fs4",
- "htmlescape",
- "itertools 0.14.0",
- "levenshtein_automata",
- "log",
- "lru 0.16.4",
- "lz4_flex",
- "measure_time",
- "memmap2",
- "once_cell",
- "oneshot",
- "rayon",
- "regex",
- "rust-stemmers",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
- "sketches-ddsketch",
- "smallvec",
- "tantivy-bitpacker",
- "tantivy-columnar",
- "tantivy-common",
- "tantivy-fst",
- "tantivy-query-grammar",
- "tantivy-stacker",
- "tantivy-tokenizer-api",
- "tempfile",
- "thiserror 2.0.17",
- "time",
- "typetag",
- "uuid",
- "winapi",
-]
-
-[[package]]
-name = "tantivy-bitpacker"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fed3d674429bcd2de5d0a6d1aa5495fed8afd9c5ecce993019caf7615f53fa4"
-dependencies = [
- "bitpacking",
-]
-
-[[package]]
-name = "tantivy-columnar"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c57166f5bcfd478f370ab8445afb4678dce44801fa5ce5c451aaf8595583c5dc"
-dependencies = [
- "downcast-rs",
- "fastdivide",
- "itertools 0.14.0",
- "serde",
- "tantivy-bitpacker",
- "tantivy-common",
- "tantivy-sstable",
- "tantivy-stacker",
-]
-
-[[package]]
-name = "tantivy-common"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbf10915aa75da3c3b0d58b58853d2e889efbaf32d4982a4c3715dde6bba23e5"
-dependencies = [
- "async-trait",
- "byteorder",
- "ownedbytes",
- "serde",
- "time",
-]
-
-[[package]]
-name = "tantivy-fst"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d60769b80ad7953d8a7b2c70cdfe722bbcdcac6bccc8ac934c40c034d866fc18"
-dependencies = [
- "byteorder",
- "regex-syntax",
- "utf8-ranges",
-]
-
-[[package]]
-name = "tantivy-query-grammar"
-version = "0.26.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfadb8526b6da90704feb293b0701a6aae62ea14983143344be2dc5ce30f1d82"
-dependencies = [
- "fnv",
- "nom 7.1.3",
- "ordered-float 5.3.0",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "tantivy-sstable"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a2cfc3ac5164cbadc28965ffb145a8f47582a60ae5897859ad8d4316596c606"
-dependencies = [
- "futures-util",
- "itertools 0.14.0",
- "tantivy-bitpacker",
- "tantivy-common",
- "tantivy-fst",
- "zstd",
-]
-
-[[package]]
-name = "tantivy-stacker"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6cbb051742da9d53ca9e8fff43a9b10e319338b24e2c0e15d0372df19ffeb951"
-dependencies = [
- "murmurhash32",
- "tantivy-common",
-]
-
-[[package]]
-name = "tantivy-tokenizer-api"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eac258c2c6390673f2685813afeeafcb8c4e0ee7de8dd3fc46838dcc37263f98"
-dependencies = [
- "serde",
 ]
 
 [[package]]
@@ -13011,7 +12671,6 @@ dependencies = [
  "smallvec",
  "strum 0.26.3",
  "strum_macros 0.26.4",
- "tantivy",
  "tempfile",
  "thiserror 2.0.17",
  "tracing",
@@ -13140,40 +12799,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "typeid"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc7d623258602320d5c55d1bc22793b57daff0ec7efc270ea7d55ce1d5f5471c"
-
-[[package]]
 name = "typenum"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "562d481066bde0658276a35467c4af00bdc6ee726305698a55b86e61d7ad82bb"
-
-[[package]]
-name = "typetag"
-version = "0.2.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5a897b12c6c1151ad0b138b8db50252dc301f93bc3b027db05eec82aeed298c"
-dependencies = [
- "erased-serde",
- "inventory",
- "once_cell",
- "serde",
- "typetag-impl",
-]
-
-[[package]]
-name = "typetag-impl"
-version = "0.2.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf808357c6ed7e13ba0f3277ec8d8f21b2d501274895104263985330c726c1c5"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.114",
-]
 
 [[package]]
 name = "ucd-trie"
@@ -13373,12 +13002,6 @@ name = "utf-8"
 version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
-
-[[package]]
-name = "utf8-ranges"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7fcfc827f90e53a02eaef5e535ee14266c1d569214c6aa70133a624d8a3164ba"
 
 [[package]]
 name = "utf8_iter"
@@ -15016,34 +14639,6 @@ name = "zmij"
 version = "1.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa"
-
-[[package]]
-name = "zstd"
-version = "0.13.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
-dependencies = [
- "zstd-safe",
-]
-
-[[package]]
-name = "zstd-safe"
-version = "7.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
-dependencies = [
- "zstd-sys",
-]
-
-[[package]]
-name = "zstd-sys"
-version = "2.2.0+zstd.1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
-dependencies = [
- "cc",
- "pkg-config",
-]
 
 [[package]]
 name = "zune-core"

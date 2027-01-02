@@ -286,6 +286,8 @@ pub struct QuestionsView {
     pub selected: Option<ItemId>,
     /// Whether the code of that question is there.
     pub code_is: CodeIs,
+    /// The same of the question that leaves the Briefing now.
+    pub code_that_leaves: CodeIs,
     /// How many came while I was at none, because none was open.
     pub came: usize,
     /// How many are for later, and how many of those have no row.
@@ -348,6 +350,7 @@ impl Default for QuestionsView {
             rows: Vec::new(),
             selected: None,
             code_is: CodeIs::default(),
+            code_that_leaves: CodeIs::default(),
             came: 0,
             later: 0,
             for_later: 0,
@@ -622,7 +625,7 @@ pub struct QuestionsState {
     log: Log,
     code: ReadCode,
     /// The questions of which I opened all of the code.
-    whole_code: BTreeSet<ItemId>,
+    whole_code: BTreeSet<QuestionId>,
     sessions: Option<SessionList>,
     shown: Shown,
     briefing_begins: Begins,
@@ -803,6 +806,7 @@ impl QuestionsState {
             (_, Shown::List | Shown::BehindAnotherPlace | Shown::Away) => self.moving.stop(),
         }
         self.view.motion = self.moving.motion().clone();
+        self.view.code_that_leaves = self.code_that_leaves();
         let was_in_sight = (was_shown, was_look, was_filter);
         self.settles_the_keys(was_asked, was_at.as_ref(), was_in_sight, now);
         // The line moves the answers under my mouse.
@@ -942,7 +946,7 @@ impl QuestionsState {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.followed = Some(snapshot.state);
                 self.log.was_not_told();
-                self.code.tries_again();
+                self.code.tries_all_again();
             }
             StreamMessage::Change(change) => {
                 if let Some(followed) = &mut self.followed {
@@ -1428,7 +1432,9 @@ impl QuestionsState {
                 return Some(Wants::Event(QuestionsEvent::PageAsked(page)));
             }
             QuestionsCommand::ToggleCode => {
-                let id = self.has_more_code()?.question.id.clone();
+                let ItemId::Question(id) = self.has_more_code()?.question.id.clone() else {
+                    return None;
+                };
                 if !self.whole_code.remove(&id) {
                     self.whole_code.insert(id);
                 }
@@ -1570,9 +1576,9 @@ impl QuestionsState {
             false => self.look,
         };
         for row in &mut rows {
-            row.code_shows = match self.whole_code.contains(&row.question.id) {
-                true => CodeShows::All,
-                false => CodeShows::FirstLines,
+            row.code_shows = match &row.question.id {
+                ItemId::Question(id) if self.whole_code.contains(id) => CodeShows::All,
+                ItemId::Question(_) | ItemId::Terminal { .. } => CodeShows::FirstLines,
             };
         }
         let here = rows
@@ -1586,6 +1592,7 @@ impl QuestionsState {
             look,
             selected,
             code_is,
+            code_that_leaves: CodeIs::Here,
             came,
             later: self.open.later(),
             for_later,
@@ -1627,6 +1634,23 @@ impl QuestionsState {
         rest_of_the_code(&row.question.code, &self.view.code_is).map(|_| row)
     }
 
+    /// The question that leaves shows its code to the end as I saw it.
+    fn code_that_leaves(&mut self) -> CodeIs {
+        let Motion::Comes {
+            leaves: Some(leaves),
+            ..
+        } = &self.view.motion
+        else {
+            return CodeIs::Here;
+        };
+        let row = self
+            .view
+            .rows
+            .iter_mut()
+            .find(|it| it.question.id == *leaves);
+        row.map_or(CodeIs::Here, |it| self.code.completes(&mut it.question))
+    }
+
     /// The question that I see with its answers.
     fn is_read(&self) -> Option<ItemId> {
         let row = self.selected().filter(|_| self.shows_the_question())?;
@@ -1636,8 +1660,11 @@ impl QuestionsState {
     /// Asks for the code of the question that I am at, when it is told without. What was not read before is tried again when
     /// I come to it.
     fn reads_the_code(&mut self, was_read: Option<&ItemId>) -> Option<QuestionsEvent> {
-        if self.is_read().as_ref() != was_read {
-            self.code.tries_again();
+        let is_read = self.is_read();
+        if let Some(id) = &is_read
+            && is_read.as_ref() != was_read
+        {
+            self.code.tries_again(id);
             if let CodeIs::NotRead { .. } = self.view.code_is {
                 self.view.code_is = CodeIs::NotAsked;
             }

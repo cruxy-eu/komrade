@@ -26,8 +26,8 @@ use komrade_control_server::{
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
     Asker, Askers, Couriers, InTheLog, Input, InsteadOf, Keeping, Letter, LetterId, LogRow, Mailed,
-    Now, Output, QuestionRef, QuestionStoreError, QuestionStores, Questions, QuestionsConfig,
-    QuestionsEvent, Reaches, Replied, StillAsks, Waited, Watched,
+    Now, Output, QuestionRef, QuestionStores, Questions, QuestionsConfig, QuestionsEvent, Reaches,
+    Replied, StillAsks, Waited, Watched,
 };
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
@@ -369,7 +369,7 @@ impl QuestionsServer {
             Ok(Some(LogRow::Unreadable { reason, .. })) => Err(not_read(reason)),
             // Whoever takes the answer says that there is none.
             Ok(None) => Ok(()),
-            Err(error) => Err(not_read(error.reason)),
+            Err(error) => Err(not_read(error.into_reason())),
         }
     }
 
@@ -398,7 +398,7 @@ impl QuestionsServer {
             return Err(api::ReadQuestionError::NoSuchQuestion { id });
         }
         let read = read.map_err(|error| api::ReadQuestionError::NotRead {
-            reason: error.reason,
+            reason: error.into_reason(),
         })?;
         match read {
             Some(row) => Ok(wire::one_of_the_log(row)),
@@ -413,7 +413,8 @@ impl QuestionsServer {
             false => match self.log.one(id.clone()).await {
                 Ok(Some(_)) => InTheLog::Has,
                 Ok(None) => InTheLog::HasNot,
-                Err(QuestionStoreError { reason }) => {
+                Err(error) => {
+                    let reason = error.into_reason();
                     return Err(api::DeleteQuestionError::NotRead { reason });
                 }
             },
@@ -459,7 +460,7 @@ impl QuestionsServer {
         let api::ReadLog { before } = read;
         let page = self.log.read(before.clone()).await;
         let page = page.map_err(|error| api::ReadLogError::NotRead {
-            reason: error.reason,
+            reason: error.into_reason(),
         })?;
         let keeping = wire::keeping(self.shared.held().questions.keeping());
         match (page, before) {

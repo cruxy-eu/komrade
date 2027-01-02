@@ -6,7 +6,7 @@ use komrade_questions::{
 };
 use turso::{Connection, IntoParams, Row};
 
-use crate::connection::{SharedDatabase, first_row};
+use crate::connection::{SharedDatabase, damage, first_row};
 use crate::kept_question::{self, QuestionRow, WAITS_TO_BE_TOLD};
 use crate::migration::empty_the_log;
 
@@ -24,9 +24,12 @@ impl SqliteQuestionStore {
     }
 }
 
-fn failed(reason: impl ToString) -> QuestionStoreError {
-    QuestionStoreError {
-        reason: reason.to_string(),
+fn failed(error: turso::Error) -> QuestionStoreError {
+    match damage(&error) {
+        Some(reason) => QuestionStoreError::Damaged { reason },
+        None => QuestionStoreError::Unavailable {
+            reason: error.to_string(),
+        },
     }
 }
 
@@ -145,7 +148,10 @@ impl QuestionStore for SqliteQuestionStore {
     }
 
     async fn save(&self, question: &KeptQuestion) -> Result<(), QuestionStoreError> {
-        let row = kept_question::write(question).map_err(failed)?;
+        let row = kept_question::write(question);
+        let row = row.map_err(|error| QuestionStoreError::Unavailable {
+            reason: error.to_string(),
+        })?;
         let id = question.question().id.to_string();
         let done = self.database.write(async move |connection| {
             let saved = connection.execute(

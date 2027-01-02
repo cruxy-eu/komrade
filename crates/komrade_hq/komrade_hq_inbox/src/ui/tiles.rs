@@ -882,7 +882,7 @@ fn tile(tile: &TileView, drawing: Drawing<'_>) -> Stateful<Div> {
         .children(
             tile.sessions
                 .iter()
-                .map(|session| session_line(session, now, theme)),
+                .map(|session| session_line(session, tile, now, theme, run)),
         )
 }
 
@@ -1055,10 +1055,22 @@ pub(super) fn colour_of(tone: Tone, theme: &Theme) -> Hsla {
     }
 }
 
-/// A session of a tile: its name, what it is about, how it stands, and since when.
-fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
+/// A session of `tile`: its name, what it is about, how it stands, and since when. A click on it goes to it.
+fn session_line(
+    session: &TileSession,
+    tile: &TileView,
+    now: Timestamp,
+    theme: &Theme,
+    run: &Run,
+) -> Stateful<Div> {
     let quiet = |text: String| div().flex_none().child(text);
     let colour = |tone| colour_of(tone, theme);
+    let run = Rc::clone(run);
+    let goes = InboxCommand::GoToSession {
+        row: tile.id.clone(),
+        session: session.id.clone(),
+    };
+    let lit = theme.line_2;
     let says = session.stands.and_then(|it| Some((it.says?, it.tone)));
     let since = session.stands.and_then(|it| it.since);
     let icon = Icon::Session.in_colour(theme.muted).into_any_element();
@@ -1115,6 +1127,16 @@ fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
             quiet(words::age(since, now)).debug_selector(|| format!("age:{}", session.id))
         }))
         .debug_selector(|| format!("session:{}", session.id))
+        .id(SharedString::from(format!("session:{}", session.id)))
+        .mx(px(-5.))
+        .px(px(5.))
+        .rounded(px(4.))
+        .hover(move |style| style.bg(lit))
+        .on_click(move |_, window, cx| {
+            // The tile takes a click as one on itself.
+            cx.stop_propagation();
+            run(goes.clone(), window, cx);
+        })
 }
 
 /// How wide the name of a session may be, so that a long one leaves room for what is said of it.

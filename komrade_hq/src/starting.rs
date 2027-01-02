@@ -290,16 +290,6 @@ fn not_started(
     refused: StartSessionError,
 ) -> Outcome {
     match refused {
-        StartSessionError::CommandNotStarted { id, reason } => Outcome::CommandNotStarted {
-            workspace,
-            session: id,
-            reason,
-        },
-        StartSessionError::CommandNotKnown { id, reason } => Outcome::CommandNotKnown {
-            workspace,
-            session: id,
-            reason,
-        },
         StartSessionError::AgentNotStarted { id, reason } => Outcome::AgentNotStarted {
             workspace,
             session: id,

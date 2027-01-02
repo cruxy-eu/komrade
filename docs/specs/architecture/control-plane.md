@@ -618,7 +618,7 @@ A row has nine fields beside its title, its badges, its attachments and the rows
 | `new` | How many things are new since I read it. For a change: commits. | The row is unread, and the number is known. |
 | `folders` | The folders of its group that it is listed in, the outermost first: `["0.19"]`. | The row is an item, and is in one. |
 | `full_title` | What it is called where it stands alone: `platform/0.19/authz`. | Its title does not say it all. |
-| `adoption` | `not-adopted`: its worktree is in the directory of a project and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). One in no project has no such key. Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
+| `adoption` | `not-adopted`: its worktree is in the directory of a project and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
 | `can_join` | The [repositories that can join](#the-live-state-of-workspaces) its workspace now. | The row is a workspace, and there is one. |
 | `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
 | `last_verdict` | My last verdict on the change. | I gave one. |
@@ -983,7 +983,7 @@ It is the one operation of the feature `start`, which has no live state and whic
   Its `why` is the error of `start-workspace`.
 - **`no-directory` has the `workspace`, which stays**: this machine has no directory of it to start a session in.
 - **`session-not-started` has the `workspace`, which stays**, and its `why` is the error of the session.
-  After `command-not-started`, `command-not-known` and `agent-not-started` the session is there too, and after `not-known` it may be.
+  After `agent-not-started` the session is there too, and after `not-known` it may be.
 - **The first message is what the client sends**, and not the prompt of the workspace: for an issue that is its title alone.
   The daemon keeps the message nowhere.
 - **Both steps go on when the client stops waiting.**
@@ -1004,16 +1004,13 @@ The live state is the tree of every project that the daemon is the hub of.
           "repositories": [{ "repository": "github.com/acme/gizmos", "branches": ["authz"] }],
           "worktrees": [{ "path": "/git/platform/0.19/authz/gizmos", "kind": "linked", "repository": "github.com/acme/gizmos", "branch": "authz" }],
           "unfinished": { "work": "removing", "reason": "…" } }] }] }],
-  "search": "again",
-  "outside": [{ "path": "/git/cruxy/hq/main", "kind": "clone", "repository": "github.com/cruxy-eu/hq", "branch": "main",
-    "configured_project": { "name": "cruxy/hq", "aliases": ["cx/hq"], "directory": "/git/cruxy/hq" } }] }
+  "search": "again" }
 ```
 
 | Message | Says |
 |---|---|
 | `project-changed` | What one project is now, whole: its status, its workspaces, its discovered worktrees and its folders. |
 | `project-removed` | The project is not in the tree any more. |
-| `outside-changed` | The worktrees below the directory of no project, every one. |
 | `search-changed` | How far the `search` is now, after everything that it found. |
 
 - **`search` is `first` until everything was searched once, and `again` while it is searched because somebody [began to follow](../domains/workspaces.md#how-a-worktree-is-found).**
@@ -1029,14 +1026,11 @@ The live state is the tree of every project that the daemon is the hub of.
 - **`unfinished` says what is being done to the worktrees**: `making`, also while a repository joins, `archiving` or `removing`, with a `reason` once a try failed.
 - **`unreadable` lists the records that cannot be read**, each with its `address`, its `directory` when that is known, and the `reason`.
   It is missing when there is none.
-- **`outside` lists [the worktrees in no project](../domains/workspaces.md#the-worktrees-in-no-project)**, each with its `configured_project`: the entry of `[projects]` it is of, which is no project of the fleet, and is missing when it is in none.
-  Both leave with `[projects]`.
 - **What a project is, its factory, its aliases and its directory, and the hub of its factory, `fleet` says**, and not this.
 
 ### The live state of build directories
 
 `build-directories` is a subject of `workspaces`, named by a project: `GET /api/workspaces/subjects/build-directories/stream?project=platform`.
-Without a `project` it is those of the worktrees in no project.
 Its state is what the build directories of each worktree take, together and each by itself, as far as it was measured.
 
 ```json
@@ -1299,9 +1293,9 @@ A change that I made in tmux without the daemon comes five seconds late at most:
 
 | Operation | Takes | Refuses with |
 |---|---|---|
-| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. The `command` that my shell runs first, as if I typed it, when there is one: one line of 16,000 bytes at most, with no control character. A daemon of before leaves the command out, and starts the shell alone. | `directory-unusable`, `not-started`, `not-known` when tmux did not say in time whether the session started, and `command-not-started`, or `command-not-known` when tmux did not say in time whether the command was typed, both with the `id` of the session, which is there with my shell |
-| `start-session-with-agent` | The `directory`, the `place` and the `name` as `start-session` takes them; without a name the session is called after the CLI, `claude`. The `agent` that my shell runs first: its `cli`, and the `model` and the first `message` when there are any. A message has 100,000 bytes at most, and one word that the CLI may take for a command of its own is refused with `not-started`. It answers once the command that becomes the agent took these. It is an operation of its own, and no field of `start-session`: an older daemon refuses it, where it would leave out a field without a word. | As `start-session`, with `agent-not-started` in place of `command-not-started` |
-| `take-agent-start` | The `session` that the caller runs in, the `ticket` that the daemon typed there, and the `cli` it is about to become, from `komrade agent --asked`. It answers the `agent` that `start-session-with-agent` was given, once, while that operation runs. With `refused`, which says why it cannot start, it answers none, and `start-session-with-agent` refuses with that. | `nothing-asked` |
+| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. The `command` that my shell runs first, when there is one: one line of 15,000 bytes at most, with no control character. A daemon of before leaves the command out, and starts the shell alone. | `directory-unusable`, `not-started`, and `not-known` when tmux did not say in time whether the session started |
+| `start-session-with-agent` | The `directory`, the `place` and the `name` as `start-session` takes them; without a name the session is called after the CLI, `claude`. The `agent` that my shell runs first: its `cli`, and the `model` and the first `message` when there are any. A message has 100,000 bytes at most, and one word that the CLI may take for a command of its own is refused with `not-started`. It answers once the command that becomes the agent took these. It is an operation of its own, and no field of `start-session`: an older daemon refuses it, where it would leave out a field without a word. | As `start-session`, and `agent-not-started` with the `id` of the session, which is there with my shell |
+| `take-agent-start` | The `session` that the caller runs in, the `ticket` that the daemon gave its command, and the `cli` it is about to become, from `komrade agent --asked`. It answers the `agent` that `start-session-with-agent` was given, once, while that operation runs. With `refused`, which says why it cannot start, it answers none, and `start-session-with-agent` refuses with that. | `nothing-asked` |
 | `report-agent` | The `session`, the `cli`, the `run` that says which start of an agent it is, the `process` of the agent, when it happened as `at` and `order`, the `conversation`, what it `wants` to run when it waits for a permission, and the `event`. It answers `"changed"` or `"unchanged"`. | `not-taken` |
 | `take-session-token` | The `session`. It answers the `token` with which a request [comes from that session](#who-asks), the same one each time, and its `address`, which a free session has none of. | `unknown-session`. `not-given` when the daemon has no key to sign one with, or cannot read the record of the session. |
 | `who-am-i` | Nothing. It answers the actor that the request came from: `{ "actor": "me" }`, or `{ "actor": "session", "id": "a1b2c3d4", "address": "claude@komrade/fix-inbox" }`. | — |

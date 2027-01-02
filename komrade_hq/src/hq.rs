@@ -20,7 +20,8 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
-    InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
+    InboxMessage, InboxState, InboxView, QuestionView, SessionOfThen, SessionsMessage, Toward,
+    WorkspaceEnd,
 };
 use komrade_hq_journal::{
     JournalCommand, JournalEvent, JournalInput, JournalMessage, JournalState, JournalView, Sight,
@@ -790,8 +791,29 @@ pub fn route(event: Event) -> Vec<Routed> {
             let text = text.as_str().to_owned();
             vec![Routed::Task(Effect::Copy { text })]
         }
+        Event::Journal(JournalEvent::FieldEntered) => goes_to_a_field(Focus::TextInPlace),
+        Event::Journal(JournalEvent::FieldLeft) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
         Event::Journal(JournalEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
+        }
+        Event::Journal(JournalEvent::SessionAsked { workspace, session }) => {
+            let session = SessionOfThen::Known(session);
+            vec![Routed::Inbox(InboxInput::GoToSessionOfThen {
+                workspace,
+                session,
+            })]
+        }
+        Event::Journal(JournalEvent::SenderAsked(sender)) => {
+            vec![Routed::Inbox(InboxInput::GoToSessionOfThen {
+                workspace: sender.workspace,
+                session: SessionOfThen::Called(sender.session),
+            })]
+        }
+        Event::Journal(JournalEvent::ChangesAsked(change)) => {
+            let goes = InboxCommand::GoToChange { change };
+            vec![Routed::Inbox(InboxInput::Command(goes))]
         }
         Event::Questions(QuestionsEvent::Waits(waits)) => {
             vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]

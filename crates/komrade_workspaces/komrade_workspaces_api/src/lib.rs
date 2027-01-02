@@ -69,9 +69,9 @@ pub use operation::{
     ToGiveUp, UnfinishedEnd, Unknown, WorkToLose, WorkspacesOperation,
 };
 pub use tree::{
-    Contents, Discovered, Folder, InConfiguredProject, OutsideWorktree, ProjectStatus, ProjectTree,
-    Timestamp, Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork, UnreadableWorkspace,
-    Workspace, WorkspaceRepository, Worktree, WorktreeKind,
+    Contents, Discovered, Folder, ProjectStatus, ProjectTree, Timestamp, Tree, TreeChange,
+    TreeSearch, Unfinished, UnfinishedWork, UnreadableWorkspace, Workspace, WorkspaceRepository,
+    Worktree, WorktreeKind,
 };
 
 /// Workspaces, as a feature of the control plane: `/api/workspaces/operations` and `/api/workspaces/stream`.

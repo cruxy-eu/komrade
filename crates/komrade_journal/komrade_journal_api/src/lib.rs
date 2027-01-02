@@ -1,13 +1,15 @@
 //! What the journal says over the control plane, as types of its own.
 //!
-//! The feature `journal` has a live state, the last entries, and no operation. I alone may follow it.
+//! The feature `journal` has a live state, the last entries and what is left at each forge, and an operation that reads entries. I alone may follow it.
 //!
 //! | Type | Is |
 //! |---|---|
 //! | [`Journal`] | The feature, as the types that travel for it. |
 //! | [`Tail`], [`JournalChange`] | The live state, and what one part of it is now. |
 //! | [`Keeping`] | Whether what happens now is kept. |
-//! | [`Entry`] | What happened: its number, its moment, [who](Actor) did it, [to what](Subject), and its [`Kind`]. |
+//! | [`Budget`] | What a forge said was left, the last time that it did. |
+//! | [`Refusal`] | Until when a forge answers nothing. |
+//! | [`Entry`] | What happened: its number, its moment, [who](Actor) did it, [to what](Subject), its [`Class`] and its [`Kind`]. |
 //! | [`words`] | An entry as one line, for whoever shows it. |
 //!
 //! A later version says more than this one knows. Each choice that may get another case has an `Unknown`, so the rest of
@@ -20,11 +22,11 @@ mod tail;
 pub mod words;
 
 pub use entry::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind,
-    Points, PullRequestBecame, RepliesTo, Subject, Verdict, WaitsFor,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Class, Entry, ForgeQuestion, Head, Kind,
+    MessageKind, Points, PullRequestBecame, RepliesTo, Subject, Verdict, WaitsFor,
 };
 pub use operation::{EntriesAfter, JournalOperation, ReadAfter, ReadAfterError, UnreadableEntry};
-pub use tail::{JournalChange, Keeping, Tail};
+pub use tail::{Budget, JournalChange, Keeping, Refusal, Tail};
 
 use komrade_control_api::Feature;
 

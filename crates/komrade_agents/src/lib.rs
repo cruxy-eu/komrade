@@ -53,7 +53,7 @@ pub use delivery::{
 };
 pub use dialog::{
     Dialog, DialogAnswer, DialogChoice, DialogDoes, DialogEnd, DialogHook, DialogPicks,
-    DialogQuestion, DialogShows, DialogTakes, DialogText,
+    DialogQuestion, DialogTakes, DialogText,
 };
 pub use first_message::{ForgeItem, ItemKind, ItemText, TextTold, first_message, with_text};
 pub use introduction::{SessionOfAgent, introduction_text};

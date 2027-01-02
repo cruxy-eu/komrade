@@ -2,7 +2,7 @@
 
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
-use komrade_hq_prose::WebPage;
+use komrade_hq_prose::{Block, WebPage, What};
 use komrade_hq_questions::{
     ANSWERS_REST_FOR, AnsweredWhere, Asked, COMES_IN, Filter, ItemId, Kept, Kind, NotKnown,
     OpenQuestion, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Section,
@@ -469,4 +469,26 @@ fn a_page_that_a_text_links_to_is_asked_for_and_nothing_is_answered() {
     let asks = does(&mut state, QuestionsCommand::OpenPage(page.clone()));
     assert_eq!(asks, [QuestionsEvent::PageAsked(page)]);
     assert!(state.view().leaves.is_none());
+}
+
+#[test]
+fn a_type_that_an_agent_wrote_without_marks_is_drawn_whole() {
+    let drawn = words::written(&QuestionText::new("Return Vec<Order>?"));
+    let [
+        Block {
+            what: What::Text(spans),
+            ..
+        },
+    ] = drawn.as_slice()
+    else {
+        panic!("one line")
+    };
+    let says: String = spans.iter().map(|it| it.text.as_str()).collect();
+    assert_eq!(says, "Return Vec<Order>?");
+}
+
+#[test]
+fn what_is_asked_is_as_large_with_the_mark_of_a_heading_as_without() {
+    let title = |text: &str| words::written_as_a_title(&QuestionText::new(text));
+    assert_eq!(title("# Which port?"), title("Which port?"));
 }

@@ -25,11 +25,12 @@ Phase F moves hubs and work to other machines, and redoes nothing.
 
 ## Releases
 
-komrade is released under a version, and every phase ends with one.
+komrade is released under a version, and every phase has one.
 
 - **A phase is a minor version.**
-  Phase A ends with `v0.2.0`, and so on to `v0.7.0` for the fleet.
-  `v0.1.0` is komrade as it is today, released by [step A0](#a0-releases).
+  Phase A has `v0.2.0`, and so on to `v0.7.0` for the fleet.
+  `v0.1.0` is komrade as it was when phase A began, released by [step A0](#a0-releases).
+  `v0.2.0` and `v0.3.0` were not released, and `v0.4.0` holds the phases A to C.
 - **A step that is usable by itself may be released between two phases**, as a patch version: `v0.2.1`.
 - **A step of the review track is released with whatever comes next.**
 - **`v1.0.0` is the whole target**: the six phases, and the review track up to reviews.
@@ -69,7 +70,7 @@ flowchart LR
     H3 --> A7
     A7 --> H6["H6 panes"]
     H3 --> H7["H7 every file"]
-    P2 --> H8["H8 the old projects<br/>leaves"]
+    P2 --> H8["H8 the old projects<br/>leave"]
     P6 --> H9["H9 top of<br/>the window"]
   end
   subgraph B["B · Status and the Walkie Talkie"]
@@ -143,6 +144,7 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | In HQ: the files at the right side of the window, under folders that nest and collapse, which `⌥F` hides, and Changes in the whole main area, with a head for each repository of a workspace. | H3. |
 | In HQ: every file in one scroll, `⌥A`, sideways scroll and zoom. Code selected with the mouse and copied with `⌘C`. `⌘R`. | Step 3 of the first plan, and later pull requests. |
 | In HQ: every file of the worktrees of a workspace at the side, next to the ones that changed, and `⌘P`, which finds one by its name. | H7. |
+| Worktrees and repositories in projects of the fleet alone: `[projects]` of a config is not read any more, which the daemon says in its log. | [Step H8](#projects-leaves). |
 | `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, now `open-terminal`, which `komrade_daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, `T` opens the session of a workspace. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
 | A lobby with the picker when I remove the session I am in, and `komrade stop`. | After the first plan, outside it. |
 | The checks `sans-io`, `dependencies`, `crate-names`, `workspace-rules` and `ci-parity`. | Step 2 of the first plan. |
@@ -224,7 +226,7 @@ A clone that is gone takes its repository with it, unless the directory of the p
 A directory that cannot be searched, and a clone that git cannot read for once, lose none.
 A clone hidden as `.bare` is gone when nothing is there any more, not even an empty directory, although the `.git` file next to it still names it.
 The workspaces search the projects whose hub is this machine alone, so the clones of the others wait for [F4](#f4-hubs-elsewhere).
-The picker and `komrade session` still read `[projects]` as before, until steps A4 to A6 replace them, and so do the rows of review for what is in no factory.
+The picker and `komrade session` read `[projects]` until steps A4 to A6 replaced them, and the rows of review did until [it left](#projects-leaves).
 A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), and who works a board for [E3](#e3-who-works-the-board).
 The daemon hands on each clone with its path and the repository of its `origin` (`FoundClone`), which A4 takes to learn the clones a machine has.
 
@@ -320,7 +322,7 @@ Delivers:
   What HQ becomes from there is [the main screen](#the-main-screen), in steps of its own.
 - The discovered worktrees in HQ's sidebar and in the picker, with Adopt in HQ.
   Adopting from the picker is no part of this step any more: the picker stays as it is, and `komrade workspace adopt` does it in a terminal.
-  The worktrees outside every factory's directory, listed apart.
+  The worktrees outside every factory's directory, listed apart, until [`[projects]` left](#projects-leaves).
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
 - Starting a workspace gets a command of its own, `komrade workspace start`, with `komrade start` for short.
   `komrade session start <words>` makes a worktree for its session for now, also below the directory of a factory, where it is listed as discovered.
@@ -338,7 +340,7 @@ Delivers:
 - The overview leaves.
   With it go the git parts of `komrade_machine` that only it and the picker used: the cache of worktrees, removing a worktree or a clone that has no session, and bringing a branch up to its remote after a merge.
   Its `BuildDirs` leaves too: the workspaces [measure and clean the build directories](domains/workspaces.md#build-directories).
-  Once [`[projects]` goes](#projects-leaves), a worktree outside every factory may disappear from the clients.
+  Since [`[projects]` left](#projects-leaves), no client lists a worktree outside every project.
   `komrade-api-spec` and `komrade-api-server` keep `GET /api/health` and the issues and the workflow of the old factory, until [step D6](#d6-the-old-factory-leaves).
   `komrade start` starts a workspace from here on, and an issue is started over `POST /api/issues/start`.
   `komrade_machine` and `komrade_session` stay.
@@ -349,8 +351,8 @@ Built so far, in the feature `workspaces`:
 - `komrade factory rm` is not held back by [an adopted clone](domains/workspaces.md#removing-a-project).
 - [A record that cannot be read](domains/workspaces.md#a-record-that-cannot-be-read) holds up no other workspace, and can be dropped.
 - The [build directories](domains/workspaces.md#build-directories): how much each takes, while a client looks, and cleaning them.
-- [The worktrees in no factory](domains/workspaces.md#the-worktrees-in-no-project), with their project, so that the picker shows and removes the same as before while I declared no factory.
-  In `komrade_daemon` they are one module, `projects`, which goes with `[projects]`.
+- [The worktrees in no factory](domains/workspaces.md#what-is-in-no-project), with their project, so that the picker shows and removes the same as before while I declared no factory.
+  They left again with [`[projects]`](#projects-leaves).
 
 Built so far, in the feature `sessions`, which the CLI and the picker use:
 
@@ -367,7 +369,7 @@ Built so far, in the feature `fleet`:
   `komrade machine` goes through them, and `/api/machines` and `/api/pair` are gone.
 - [The health of the daemon](architecture/control-plane.md#the-health-of-the-daemon) as a subject, with `change-polling`, which the menu bar item reads.
   `/api/polling` is gone, and `GET /api/health` stays for whoever watches the daemon from outside.
-- The file `repo-codes` has the [codes that the factories give their repositories](domains/workspaces.md#a-code-for-a-repository), next to those of `[projects]`.
+- The file `repo-codes` has the [codes that the factories give their repositories](domains/workspaces.md#a-code-for-a-repository).
 
 Built so far, of the picker, in place of `komrade-session-picker`:
 
@@ -537,9 +539,9 @@ It delivers:
 - On the wire: `declare-project`, `change-project`, `remove-project`, `projects` in the tree and in the directory, `project-changed`, `project-removed`.
   The daemon and its clients are installed together, so nothing reads the old names.
 - The group of a project in the inbox is `project:<name>`.
-  That is what the group of an entry of `[projects]` is called today, so that one gets another name first, `configured-project:<name>`, until [`[projects]` leaves](#projects-leaves).
-  The types of those entries in `komrade_machine` and `komrade_daemon`, which were called `Project` too, are renamed with it: `ConfiguredProject`.
-  So is the key of a worktree in `outside`, `configured_project`.
+  That was what the group of an entry of `[projects]` was called, so that one got another name first, `configured-project:<name>`, until [`[projects]` left](#projects-leaves).
+  The types of those entries in `komrade_machine` and `komrade_daemon`, which were called `Project` too, were renamed with it: `ConfiguredProject`.
+  So was the key of a worktree in `outside`, `configured_project`.
 - `[daemon] workspaces_root` starts on `projects` in the data directory instead of `factories`.
 - In `archive.db`, the fleet directory holds `projects`, and the column of a workspace's project is `project`.
 
@@ -689,15 +691,19 @@ Depends on: H3.
 
 #### `[projects]` leaves
 
+Built.
+
 This is step H8.
+It delivers:
 
-Delivers:
+- `[projects.<name>]` is [no longer read](domains/workspaces.md#what-is-in-no-project), and the daemon says so once in its log when a config still has it.
+  The module `configured_projects` of `komrade_daemon` is gone, with `outside` of the live state of `workspaces`, and the codes that came from it.
+- HQ, the picker and the CLI know the projects of the fleet alone, and nothing is adopted by itself.
+  A worktree outside every project is in none of them.
+- A new shell in a directory is named after its path alone.
+- HQ says [what comes next](domains/hq.md#the-inbox-list) on a first start: how a project is declared, and then that `U` lists the worktrees that are not adopted.
 
-- `[projects.<name>]` is no longer read, and the module `configured_projects` of `komrade_daemon` goes, with `outside` of the live state of `workspaces`, and the codes that came from it.
-- HQ, the picker and the CLI know the projects of the fleet alone.
-  A worktree outside every project disappears from them.
-
-It waits for me: it lands after I declared my projects with `komrade project add` and adopted what I work in, because until then the list is made from `[projects]`.
+Several worktrees are not [adopted](domains/workspaces.md#made-by-komrade-or-adopted) in one go yet.
 The old agent factory is something else, and leaves in [step D6](#d6-the-old-factory-leaves).
 Depends on: H1, H4 and [P2](#p2-a-factory-has-projects).
 
@@ -779,7 +785,7 @@ Delivers:
 - **Whoever waits is woken by the holder of what arrived**, before many agents wait at once.
   Built: a message has only those look again [whose mail it is](domains/walkie-talkie.md#waiting-for-mail).
 - **An archive that is damaged for good is told from one that cannot be read now.**
-  Until then every error of the database counts as the second, so a wait asks again for as long as it lasts.
+  Built for the mail, the journal and the questions: [none of them asks a damaged archive again and again](domains/reviewing.md#an-archive-that-is-damaged).
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
   Built, with `komrade session main <session>`: an older session that runs its first agent takes over nothing.
 - **What a feature does after the bus of the daemon dropped events** is one question for all of them.
@@ -860,6 +866,7 @@ Delivers:
 3. The Briefing, as a second view of the same crate.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
    What an agent wrote is [drawn as Markdown](domains/hq.md#the-briefing), with its sketches of code.
+   Each answer can have one, also from the preview of a dialog, and the skill `ask-user` tells agents to give them.
 4. To change an answer that left, with "Change": built.
 5. The command that a session wants to run, on its row and in the Briefing: built.
    `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
@@ -869,6 +876,7 @@ Delivers:
 Later:
 
 - [Allowing a command](open-questions.md#allowing-a-command-without-its-terminal) without its terminal, when that is settled.
+- The files of the change that a question is about in the Briefing, and the way from there to Changes.
 - Gates, with [step D4](#d4-the-board-in-hq).
 - A time at which an agent [goes on by itself](open-questions.md#an-agent-that-goes-on-by-itself), when that is settled.
 - [One question over everything](open-questions.md#one-question-over-everything), when it is missed.
@@ -947,11 +955,15 @@ Delivers:
 - `komrade_hq_journal`, in four parts:
   1. The place, with the [facts of the tail](domains/journal.md#what-is-built-of-it) as a list, live, and an entry that opens.
      Built.
-  2. The filter.
-  3. The budget of each forge, which the live state of the journal says then.
+  2. The [filter](domains/journal.md#what-is-built-of-it), in HQ alone.
+     Built.
+  3. The [budget of each forge](domains/journal.md#the-budget-of-a-forge).
+     The live state of the journal says it.
+     In HQ it is still to come.
   4. The conversation: which message an entry replies to is kept, and drawn as a thread.
      Built: an entry of a message keeps and says which one it replies to, and `komrade journal` prints it.
-     Not yet: the thread in HQ.
+     In HQ an open message has its conversation, and an entry leads to its session, its changes and its workspace.
+     Not yet: the way to its safehouse.
 
 Depends on: C1.
 
