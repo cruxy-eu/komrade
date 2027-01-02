@@ -266,6 +266,9 @@ All are built.
   Without it they are those of now: of the last commit when the file is as in it, and from the disk when not, which the question says.
 - **Nothing is asked when the code cannot be read**, and the text says why: no such file or commit, a line past the end, no text, or more than a question takes.
   Refused too are a file that git ignores, because it may hold a secret and the question is kept for good, and one outside the repository that it was typed in, also through a link.
+  A file that git ignores now is refused with `--at` as well, when an older commit has it.
+  One that was added with `git add -f` counts as not ignored, as for git itself.
+- **A question with more than 1 MiB in it is refused before it is sent**, such as one with a large `--body-file`.
 - **Without a daemon nothing is asked**: it says so, and its exit code is 1.
   A daemon that goes away later is waited for, and is asked again, under the same ID, when it does not know the question.
 - **When it is stopped, the answer comes as mail.**

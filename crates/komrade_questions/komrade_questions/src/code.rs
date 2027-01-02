@@ -181,14 +181,23 @@ impl Code {
     pub const MOST_BYTES: usize = 16 * 1024;
 
     pub fn new(pieces: Vec<CodePiece>) -> Result<Self, CodeError> {
-        if !(1..=Self::MOST_PIECES).contains(&pieces.len()) {
+        let lines = pieces.iter().flat_map(|it| &it.lines);
+        Self::may_have(pieces.len(), lines.map(String::as_str))?;
+        Ok(Self(pieces))
+    }
+
+    /// Whether so many pieces, with all of these lines, are not too much. Whoever asks looks before it sends them.
+    pub fn may_have<'a>(
+        pieces: usize,
+        lines: impl Iterator<Item = &'a str> + Clone,
+    ) -> Result<(), CodeError> {
+        if !(1..=Self::MOST_PIECES).contains(&pieces) {
             return Err(CodeError::Pieces {
                 most: Self::MOST_PIECES,
-                given: pieces.len(),
+                given: pieces,
             });
         }
-        let lines = || pieces.iter().flat_map(|it| &it.lines);
-        let given = lines().count();
+        let given = lines.clone().count();
         if given > Self::MOST_LINES {
             return Err(CodeError::Lines {
                 most: Self::MOST_LINES,
@@ -196,14 +205,14 @@ impl Code {
             });
         }
         // Each with the end of its line.
-        let given = lines().map(|it| it.len() + 1).sum();
+        let given = lines.map(|it| it.len() + 1).sum();
         if given > Self::MOST_BYTES {
             return Err(CodeError::Bytes {
                 most: Self::MOST_BYTES,
                 given,
             });
         }
-        Ok(Self(pieces))
+        Ok(())
     }
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &CodePiece> {

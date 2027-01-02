@@ -1,11 +1,14 @@
 //! The code that a question is about, which is read once I am at one that is over.
 
+use komrade_control_api::{Change, Revision, StreamMessage};
 use komrade_hq_questions::{
     CodeIs, CodeSaid, Filter, ItemId, QuestionId, QuestionsCommand, QuestionsEvent, QuestionsInput,
-    QuestionsState, Shown, fixtures,
+    QuestionsMessage, QuestionsState, Shown, fixtures,
 };
 use komrade_hq_shell::Timestamp;
-use komrade_questions_api::{CodeLines, ReadLog};
+use komrade_questions_api::{
+    CodeLines, How, Keeping, OpenQuestions, Over, QuestionsChange, ReadLog,
+};
 
 const NOW: Timestamp = Timestamp::UNIX_EPOCH;
 
@@ -51,6 +54,7 @@ fn at_decided() -> QuestionsState {
         )),
     ];
     assert_eq!(events, [None, None], "the table shows no code");
+    assert_eq!(state.view().code_is, CodeIs::NotAsked);
     state
 }
 
@@ -110,4 +114,55 @@ fn an_open_question_has_its_lines_from_the_first_moment() {
     assert_eq!(goes_to(&mut state, "backup"), None);
     assert_eq!(state.view().code_is, CodeIs::Here);
     assert!(lines_of(&state) > 0);
+}
+
+/// What the daemon tells once the open question `name` ended: how many lines its code has, and none of them.
+fn ended(told: &OpenQuestions, name: &str) -> QuestionsMessage {
+    let id = fixtures::id_of(name);
+    let mut questions = told.questions.iter().map(|it| it.question.clone());
+    let mut question = questions.find(|it| it.id == id).expect("it is open");
+    for piece in &mut question.code {
+        if let CodeLines::Here { text, .. } = &piece.lines {
+            piece.lines = CodeLines::LeftOut { count: text.len() };
+        }
+    }
+    let over = Box::new(Over {
+        question,
+        sent: None,
+        how: How::WentOn,
+        at: NOW,
+        changes: vec![],
+    });
+    StreamMessage::Change(Change {
+        revision: Revision::new(2),
+        change: QuestionsChange::QuestionLeft { over },
+    })
+}
+
+#[test]
+fn the_lines_of_a_question_that_ends_while_i_am_at_it_stay_and_are_not_read_again() {
+    let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(NOW), NOW);
+    let StreamMessage::Snapshot(mut told) = fixtures::not_kept(NOW) else {
+        panic!("the first message is all of it")
+    };
+    told.state.keeping = Keeping::Kept;
+    let left = ended(&told.state, "backup");
+    state.handle(QuestionsInput::Said(StreamMessage::Snapshot(told)), NOW);
+    state.handle(QuestionsInput::Shown(Shown::List), NOW);
+    goes_to(&mut state, "backup");
+    let before = lines_of(&state);
+    assert!(before > 0);
+
+    assert_eq!(reads(&state.handle(QuestionsInput::Said(left), NOW)), None);
+    assert_eq!(state.view().code_is, CodeIs::Here);
+    assert_eq!(lines_of(&state), before);
+
+    does(&mut state, QuestionsCommand::Show(Filter::Decided));
+    let read = ReadLog::default();
+    let said = fixtures::log_at(NOW, &read);
+    state.handle(QuestionsInput::LogRead { read, said }, NOW);
+    assert_eq!(goes_to(&mut state, "backup"), None, "nothing is read again");
+    assert_eq!(state.view().code_is, CodeIs::Here);
+    assert_eq!(lines_of(&state), before);
 }

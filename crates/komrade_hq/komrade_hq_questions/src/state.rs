@@ -904,6 +904,11 @@ impl QuestionsState {
     }
 
     fn follow(&mut self, message: QuestionsMessage) {
+        for open in self.followed.iter().flat_map(|it| &it.questions) {
+            if ends(&message, &open.question.id) {
+                self.code.was_open(&open.question);
+            }
+        }
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.followed = Some(snapshot.state);
@@ -1566,12 +1571,13 @@ impl QuestionsState {
             self.code.tries_again();
         }
         match self.view.code_is {
-            CodeIs::OnTheWay => {}
-            CodeIs::Here | CodeIs::NotRead { .. } => return None,
+            CodeIs::NotAsked => {}
+            CodeIs::Here | CodeIs::OnTheWay | CodeIs::NotRead { .. } => return None,
         }
         let row = self.selected().filter(|_| self.shows_the_question())?;
         let question = row.question.clone();
         let question = self.code.is_at(&question)?;
+        self.view.code_is = CodeIs::OnTheWay;
         Some(QuestionsEvent::CodeAsked { question })
     }
 
@@ -1748,6 +1754,22 @@ fn ends_something(message: &QuestionsMessage) -> bool {
         StreamMessage::Change(change) => {
             matches!(change.change, QuestionsChange::QuestionLeft { .. })
         }
+    }
+}
+
+/// Whether the question `id`, which was open, is so no more once `message` came.
+fn ends(message: &QuestionsMessage, id: &QuestionId) -> bool {
+    match message {
+        StreamMessage::Snapshot(now) | StreamMessage::Resync(now) => {
+            now.state.questions.iter().all(|it| it.question.id != *id)
+        }
+        StreamMessage::Change(change) => match &change.change {
+            QuestionsChange::QuestionLeft { over } => over.question.id == *id,
+            QuestionsChange::QuestionChanged { .. }
+            | QuestionsChange::InTerminalsChanged { .. }
+            | QuestionsChange::KeepingChanged { .. }
+            | QuestionsChange::Unknown => false,
+        },
     }
 }
 

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use komrade_kernel::QuestionId;
-use komrade_questions_api::{CodeLines, CodePiece};
+use komrade_questions_api::{self as api, CodeLines, CodePiece};
 
 use crate::question::{ItemId, Question};
 
@@ -24,6 +24,8 @@ pub enum CodeIs {
     /// All that there is of it, which may be none.
     #[default]
     Here,
+    /// I am not at it with its answers, so nobody asked for the lines.
+    NotAsked,
     OnTheWay,
     NotRead {
         reason: String,
@@ -53,7 +55,8 @@ impl ReadCode {
             Some((it, reason)) if it == id => CodeIs::NotRead {
                 reason: reason.clone(),
             },
-            Some(_) | None => CodeIs::OnTheWay,
+            Some(_) | None if self.on_the_way.contains(id) => CodeIs::OnTheWay,
+            Some(_) | None => CodeIs::NotAsked,
         }
     }
 
@@ -68,14 +71,27 @@ impl ReadCode {
     pub(crate) fn said(&mut self, question: QuestionId, said: CodeSaid) {
         self.on_the_way.remove(&question);
         match said {
-            CodeSaid::Code(code) => {
-                self.read.retain(|(it, _)| *it != question);
-                self.read.push((question, code));
-                let too_many = self.read.len().saturating_sub(KEPT);
-                self.read.drain(..too_many);
-            }
+            CodeSaid::Code(code) => self.keeps(question, code),
             CodeSaid::NotRead { reason } => self.not_read = Some((question, reason)),
         }
+    }
+
+    /// `question` is not open any more, and is told without its lines from now on. They need not be read again.
+    pub(crate) fn was_open(&mut self, question: &api::Question) {
+        let is_here = |it: &CodePiece| match &it.lines {
+            CodeLines::Here { .. } => true,
+            CodeLines::LeftOut { .. } | CodeLines::Unknown => false,
+        };
+        if !question.code.is_empty() && question.code.iter().all(is_here) {
+            self.keeps(question.id.clone(), question.code.clone());
+        }
+    }
+
+    fn keeps(&mut self, question: QuestionId, code: Vec<CodePiece>) {
+        self.read.retain(|(it, _)| *it != question);
+        self.read.push((question, code));
+        let too_many = self.read.len().saturating_sub(KEPT);
+        self.read.drain(..too_many);
     }
 
     /// What was not read is tried once more, as when I come to it again.

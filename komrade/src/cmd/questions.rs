@@ -631,7 +631,8 @@ fn code_lines(code: &[CodePiece], lines: &mut Vec<String>) {
     {
         let (count, shown) = match of_it {
             CodeLines::Here { text, shown } => (Some(text.len()), *shown),
-            CodeLines::LeftOut { count } => (Some(*count), CodeShown::AsRead),
+            // Whether they are as in the file is told with the lines.
+            CodeLines::LeftOut { count } => (Some(*count), CodeShown::Unknown),
             CodeLines::Unknown => (None, CodeShown::Unknown),
         };
         let first = place.first.get() as usize;

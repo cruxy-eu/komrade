@@ -71,7 +71,7 @@ pub enum FileReadError {
 
 /// Reads the file at `file`, an absolute path, in the repository that the file itself is in.
 ///
-/// One that git ignores is read from no disk, and a link is followed only within the repository.
+/// One that git ignores now is not read, also at no commit that has it, and a link is followed only within the repository.
 ///
 /// # Errors
 ///
@@ -91,6 +91,11 @@ pub fn read_file(
     let path = path_within(&root, &resolved)?;
     // Whatever git has against this repository is said here, and not taken for a commit that is not there.
     output_in(&root, &["rev-parse", "--git-dir"]).map_err(failed)?;
+    // Also at a commit that has it: it may have been committed by mistake, and is ignored since.
+    let of_git = ignored(&root, &[PathBuf::from(&path)]).map_err(failed)?;
+    if !of_git.is_empty() {
+        return Err(FileReadError::Ignored);
+    }
 
     let (from, content) = match read_as {
         ReadAs::At(typed) => {
@@ -138,10 +143,6 @@ fn as_it_is(
             let content = content_of(root, &blob, most_bytes)?;
             return Ok((ReadFrom::Commit(commit), content));
         }
-    }
-    let of_git = ignored(root, &[PathBuf::from(path)]).map_err(failed)?;
-    if !of_git.is_empty() {
-        return Err(FileReadError::Ignored);
     }
     let file = std::fs::File::open(resolved).map_err(not_found)?;
     let bytes = file.metadata().map_err(not_found)?.len();
@@ -383,6 +384,24 @@ mod tests {
         repo.write("src/.env", "another secret\n");
         repo.git(&["rm", "--quiet", "--cached", "src/.env"]);
         assert_eq!(repo.now("src/.env"), Err(FileReadError::Ignored));
+    }
+
+    #[test]
+    fn what_git_ignores_now_is_not_read_at_a_commit_that_has_it() {
+        let repo = Repo::new();
+        repo.write("src/.env", "secret\n");
+        repo.git(&["add", "--force", "src/.env"]);
+        let commit = repo.commit();
+        let ignored = Err(FileReadError::Ignored);
+        // Git ignores nothing that it has.
+        assert!(repo.read("src/.env", ReadAs::At(&commit)).is_ok());
+
+        repo.git(&["rm", "--quiet", "--cached", "src/.env"]);
+        assert_eq!(repo.now("src/.env"), Err(FileReadError::Ignored));
+        assert_eq!(repo.read("src/.env", ReadAs::At(&commit)), ignored);
+        std::fs::remove_file(repo.at("src/.env")).unwrap();
+        repo.commit();
+        assert_eq!(repo.read("src/.env", ReadAs::At(&commit)), ignored);
     }
 
     #[test]

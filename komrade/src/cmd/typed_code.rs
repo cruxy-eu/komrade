@@ -7,6 +7,7 @@ use std::str::FromStr;
 use clap::Args;
 use komrade_git::{FileRead, FileReadError, ReadAs, ReadFrom, read_file};
 use komrade_kernel::{CommitId, CommitIdError, Repository};
+use komrade_questions::{Code, CodeError};
 use komrade_questions_client::{AskedCode, CodeFrom, CodePlace, QuestionText};
 
 /// Of one file. The question takes far less of it.
@@ -15,13 +16,19 @@ const READS_AT_MOST: u64 = 8 * 1024 * 1024;
 /// The code that a question of an agent is about.
 #[derive(Args, Default)]
 pub struct CodeArgs {
-    /// Lines that it is about, as `src/sync.rs:88-120`, or one line as `src/sync.rs:88`. Once for each piece, up to 4
-    #[arg(long = "code", value_name = "PATH:FROM-TO")]
+    #[arg(long = "code", value_name = "PATH:FROM-TO", help = code_help())]
     pub code: Vec<TypedCode>,
 
     /// The commit that has those lines. Without it they are read as the files are now
     #[arg(long, value_name = "COMMIT", requires = "code")]
     pub at: Option<String>,
+}
+
+fn code_help() -> String {
+    let most = Code::MOST_PIECES;
+    format!(
+        "Lines that it is about, as `src/sync.rs:88-120`, or one line as `src/sync.rs:88`. Once for each piece, up to {most}"
+    )
 }
 
 /// `src/sync.rs:88-120`
@@ -75,6 +82,8 @@ pub(super) enum ReadCodeError {
         has: usize,
         last: NonZeroU32,
     },
+    #[error("{error}")]
+    TooMuch { error: CodeError },
 }
 
 /// The lines that were typed, read now from git or from the disk, for a command that runs in `directory`.
@@ -88,7 +97,19 @@ pub(super) fn read(args: &CodeArgs, directory: &Path) -> Result<Vec<AskedCode>, 
         })?;
         asked(typed, read)
     });
-    pieces.collect()
+    let pieces = pieces.collect::<Result<Vec<_>, _>>()?;
+    fits(&pieces)?;
+    Ok(pieces)
+}
+
+/// The daemon says it too, of all that reaches it. Far more than a question takes never does.
+fn fits(pieces: &[AskedCode]) -> Result<(), ReadCodeError> {
+    if pieces.is_empty() {
+        return Ok(());
+    }
+    let lines = pieces.iter().flat_map(|it| &it.lines);
+    Code::may_have(pieces.len(), lines.map(QuestionText::as_str))
+        .map_err(|error| ReadCodeError::TooMuch { error })
 }
 
 fn asked(typed: &TypedCode, read: FileRead) -> Result<AskedCode, ReadCodeError> {
@@ -201,6 +222,20 @@ mod tests {
         assert_eq!(past, "`a.rs` has 2 lines, and line 3 was asked for");
         assert_eq!(refused("a.rs:1", b"a\0b"), "`a.rs` is no text");
         assert_eq!(refused("a.rs:1", b"\xff\xfe"), "`a.rs` is no text");
+    }
+
+    #[test]
+    fn more_than_a_question_takes_is_refused_before_it_is_sent() {
+        let refused = |typed: &str, content: &str| {
+            let read = read_as(content.as_bytes(), ReadFrom::Disk);
+            let piece = asked(&typed.parse().unwrap(), read).unwrap();
+            fits(&[piece]).unwrap_err().to_string()
+        };
+        let lines = refused("a.rs:1-201", &"a\n".repeat(201));
+        assert!(lines.contains("at most 200 lines"), "{lines}");
+        let bytes = refused("a.rs:1", &"a".repeat(2 * 1024 * 1024));
+        assert!(bytes.contains("at most 16384 bytes"), "{bytes}");
+        assert_eq!(fits(&[]), Ok(()));
     }
 
     #[test]
