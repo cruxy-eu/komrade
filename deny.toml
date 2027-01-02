@@ -54,7 +54,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained; through zbus of gpui-component on Linux" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained; through zbus of gpui-component on Linux" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained; through zbus of gpui-component on Linux" },
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5.19.1, which is locked, has the fix, but the advisory names 6.9.0 alone as fixed; through gpui-component on Linux, which komrade builds for no target" },
 ]
 
 [sources]
