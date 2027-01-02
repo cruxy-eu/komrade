@@ -1,4 +1,4 @@
-//! What somebody wrote in Markdown, drawn block by block: in the overview of a change, and in an answer under its line.
+//! What somebody wrote in Markdown, drawn block by block with gpui.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -11,10 +11,10 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_theme::Theme;
 
-use crate::prose::{Block, From, Marker, Span, WebPage, What};
+use crate::{Block, From, Marker, Span, WebPage, What};
 
 /// What a click on a link does.
-pub(super) type Opens = Rc<dyn Fn(WebPage, &mut Window, &mut App)>;
+pub type Opens = Rc<dyn Fn(WebPage, &mut Window, &mut App)>;
 
 /// How far one step sets a block in.
 const INDENT: f32 = 18.;
@@ -24,15 +24,15 @@ const SHADE: Pixels = px(28.);
 
 /// What the blocks are drawn with.
 #[derive(Clone, Copy)]
-pub(super) struct Drawn<'a> {
-    pub(super) theme: &'a Theme,
+pub struct Drawn<'a> {
+    pub theme: &'a Theme,
     /// The colour behind code.
-    pub(super) ground: Hsla,
-    pub(super) opens: &'a Opens,
+    pub ground: Hsla,
+    pub opens: &'a Opens,
 }
 
 /// One block, whose `id` names it among the others in the window.
-pub(super) fn block(id: &str, block: &Block, look: &Drawn<'_>) -> Div {
+pub fn block(id: &str, block: &Block, look: &Drawn<'_>) -> Div {
     let theme = look.theme;
     let colour = match block.from {
         From::TheWriter => theme.text_2,

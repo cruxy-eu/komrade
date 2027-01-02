@@ -1,4 +1,4 @@
-//! What somebody wrote on a forge, in Markdown, as blocks that a view draws one under the other.
+//! What somebody wrote in Markdown, as blocks that a view draws one under the other.
 //!
 //! Anybody may have written it, so it is only ever text: nothing in it is loaded or run, an image is a link to it, HTML
 //! leaves what it stands around, and a link goes to a page of the web or nowhere. The blocks hold no blocks: one says how
@@ -6,11 +6,17 @@
 //!
 //! It is read where the window is drawn, so what it costs has to grow with the length of the text and no faster, whatever
 //! that text is. The `work` of a reader counts it, and the tests hold it down for the worst texts.
+//!
+//! # IO
+//!
+//! Without the feature `ui` this crate is sans-IO. The feature adds the module `ui`, which draws the blocks with gpui.
+
+#[cfg(all(feature = "ui", target_os = "macos"))]
+pub mod ui;
 
 use std::fmt;
 use std::sync::Arc;
 
-use komrade_review_api::ItemText;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, TextMergeStream};
 
 /// How far a block is set in at most.
@@ -84,6 +90,26 @@ impl Numbers {
     }
 }
 
+/// Words of a text. They may be nobody's business, so their `Debug` says only how long they are.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Words(String);
+
+impl Words {
+    fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Words {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Words({} bytes)", self.0.len())
+    }
+}
+
 /// A part of a text that is drawn under the one before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
@@ -111,7 +137,7 @@ pub enum What {
         text: Vec<Span>,
     },
     /// Lines whose breaks and spaces mean something.
-    Code(ItemText),
+    Code(Words),
     /// The names of the columns of a table.
     Columns(Vec<Vec<Span>>),
     /// A row of a table.
@@ -131,7 +157,7 @@ pub enum Marker {
 /// Words that are drawn alike.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
-    pub text: ItemText,
+    pub text: Words,
     pub style: Style,
     /// Where a click on it goes.
     pub page: Option<WebPage>,
@@ -146,16 +172,16 @@ pub struct Style {
 }
 
 /// Reads `text`, in which a number is one of `numbers`.
-pub fn read(text: &ItemText, numbers: &Numbers) -> Vec<Block> {
+pub fn read(text: &str, numbers: &Numbers) -> Vec<Block> {
     read_and_count(text, numbers).0
 }
 
 /// The blocks of `text`, and how much work it was to read them.
-fn read_and_count(text: &ItemText, numbers: &Numbers) -> (Vec<Block>, usize) {
+fn read_and_count(text: &str, numbers: &Numbers) -> (Vec<Block>, usize) {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut reader = Reader::new(numbers);
-    for event in TextMergeStream::new(Parser::new_ext(text.as_str(), options)) {
+    for event in TextMergeStream::new(Parser::new_ext(text, options)) {
         reader.take(event);
     }
     reader.end_the_block(What::Text);
@@ -307,7 +333,7 @@ impl<'n> Reader<'n> {
             }
             TagEnd::CodeBlock => {
                 let code = self.code.take().unwrap_or_default();
-                self.push_block(What::Code(ItemText::new(code.trim_end_matches('\n'))));
+                self.push_block(What::Code(Words::new(code.trim_end_matches('\n'))));
             }
             TagEnd::HtmlBlock => {
                 let html = self.html.take().unwrap_or_default();
@@ -451,7 +477,7 @@ impl<'n> Reader<'n> {
         }
         self.work += text.len();
         self.spans.push(Span {
-            text: ItemText::new(text),
+            text: Words::new(text),
             style,
             page,
         });
@@ -563,7 +589,7 @@ fn trimmed(mut spans: Vec<Span>) -> Vec<Span> {
     while let Some(last) = spans.last_mut() {
         let text = last.text.as_str().trim_end();
         if !text.is_empty() {
-            last.text = ItemText::new(text);
+            last.text = Words::new(text);
             break;
         }
         spans.pop();
@@ -574,14 +600,14 @@ fn trimmed(mut spans: Vec<Span>) -> Vec<Span> {
         .count();
     spans.drain(..empty);
     if let Some(first) = spans.first_mut() {
-        first.text = ItemText::new(first.text.as_str().trim_start());
+        first.text = Words::new(first.text.as_str().trim_start());
     }
     spans
 }
 
 fn plain(text: &str) -> Span {
     Span {
-        text: ItemText::new(text),
+        text: Words::new(text),
         style: Style::default(),
         page: None,
     }
@@ -679,10 +705,7 @@ mod tests {
             };
             format!("{}{quoted}{says}", "  ".repeat(block.indent))
         };
-        read(&ItemText::new(text), &numbers())
-            .into_iter()
-            .map(line)
-            .collect()
+        read(text, &numbers()).into_iter().map(line).collect()
     }
 
     #[test]
@@ -751,7 +774,7 @@ mod tests {
             ),
             ["[here](https://example.com/x) file run `#107`"]
         );
-        let nowhere = read(&ItemText::new("#107"), &Numbers::default());
+        let nowhere = read("#107", &Numbers::default());
         assert!(matches!(&nowhere[0].what, What::Text(text) if text[0].page.is_none()));
     }
 
@@ -799,7 +822,7 @@ mod tests {
     fn a_table_has_no_more_columns_than_can_be_drawn_and_loses_no_word() {
         let row = |cell: &str| format!("|{}\n", format!("{cell}|").repeat(MOST_COLUMNS + 2));
         let table = [row("a"), row("-"), row("1")].concat();
-        let blocks = read(&ItemText::new(table), &numbers());
+        let blocks = read(&table, &numbers());
         let What::Row(cells) = &blocks[1].what else {
             panic!("a row");
         };
@@ -882,7 +905,7 @@ mod tests {
         let size = 64 * 1024;
         for text in worst(size) {
             let start: String = text.chars().take(24).collect();
-            let (blocks, work) = read_and_count(&ItemText::new(text), &numbers());
+            let (blocks, work) = read_and_count(&text, &numbers());
             assert!(work <= 8 * size, "{start:?} took {work}");
             assert!(blocks.iter().all(|it| it.indent <= DEEPEST), "{start:?}");
             assert!(blocks.len() <= size, "{start:?}");
@@ -891,7 +914,7 @@ mod tests {
 
     #[test]
     fn every_span_of_a_link_shares_its_address() {
-        let blocks = read(&ItemText::new("[*a* b](https://example.com/x)"), &numbers());
+        let blocks = read("[*a* b](https://example.com/x)", &numbers());
         let What::Text(spans) = &blocks[0].what else {
             panic!("a text");
         };
@@ -904,7 +927,7 @@ mod tests {
     #[test]
     fn debug_repeats_nothing_that_somebody_wrote() {
         let text = "secret [secret](https://example.com/secret)\n\n```\nsecret\n```";
-        let blocks = read(&ItemText::new(text), &numbers());
+        let blocks = read(text, &numbers());
         assert!(!format!("{blocks:?}").contains("secret"));
     }
 }
