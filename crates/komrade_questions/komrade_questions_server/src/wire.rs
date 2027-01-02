@@ -24,6 +24,13 @@ pub(crate) fn keeping(keeping: &core::Keeping) -> api::Keeping {
     }
 }
 
+pub(crate) fn delete_error(error: core::DeleteError) -> api::DeleteQuestionError {
+    match error {
+        core::DeleteError::NoSuchQuestion { id } => api::DeleteQuestionError::NoSuchQuestion { id },
+        core::DeleteError::Open { id } => api::DeleteQuestionError::Open { id },
+    }
+}
+
 pub(crate) fn log_page(page: core::LogPage, keeping: api::Keeping) -> api::LogPage {
     let mut questions = Vec::new();
     let mut unreadable = Vec::new();

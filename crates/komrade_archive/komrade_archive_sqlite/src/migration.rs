@@ -508,7 +508,7 @@ async fn version_of(connection: &Connection) -> Result<i64, String> {
 }
 
 /// Writes all that is in the log into the database file, and empties the log.
-async fn empty_the_log(connection: &Connection) -> Result<(), String> {
+pub(crate) async fn empty_the_log(connection: &Connection) -> Result<(), String> {
     match first(connection, "PRAGMA wal_checkpoint(TRUNCATE)").await? {
         0 => Ok(()),
         _ => Err("the log could not be written into the database".to_owned()),

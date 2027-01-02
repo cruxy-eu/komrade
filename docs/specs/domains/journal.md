@@ -337,6 +337,19 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
 - **A topic is some kinds that I look for together**: agents, sessions, messages, workspaces, branches, pull requests, reviews and the daemon, and with the traffic also messages that were handed over and calls to forges.
 - **An entry of a branch or a pull request has a repository and no project**, because it names no workspace.
   Where has the repositories next to the projects for that.
+- **The head has a meter for each forge**: how much is left of its budget, or until when it refuses.
+  A refusal comes first, whatever was left before.
+  Once the moment is over at which a budget is full again, what was left holds no longer, so the meter says "was full at 14:11" until the forge is asked again.
+  A budget that was full again before the forge said so means that the clock of this machine is off, and then no moment is shown at which it is full again.
+  An hour after the forge said what was left, the meter then says when that was: "4 944 left at 13:00".
+  *Assumed*: a forge that never said what is left and does not refuse has no meter, and next to another meter one leaves out how much there is in all.
+- **A press on the meter lists what that forge was asked**: when, what, why, how long it took, what it cost and what was left.
+  A line over it says how many calls there were in the last hour, what they cost, and when the budget is full again.
+  When the tail does not reach back an hour, the line says since when it counts.
+  The same press goes back to the journal, and so does `esc`, once I am at no entry and the filter has ended.
+  The palette has it too, as "What a forge was asked", which goes from one forge to the next.
+  *Assumed*: the filter is for one of the two lists, and ends when I go to the other.
+  The list of a forge has its own columns, and is filtered by words alone.
 - **An entry opens next to the list**, with what it holds.
 - **An open entry leads to what it is about**, with a button for each way that it has.
   `G` `S` goes to its session, `G` `C` to its changes, and `G` `W` to its workspace.

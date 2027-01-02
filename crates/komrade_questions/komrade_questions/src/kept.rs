@@ -79,6 +79,8 @@ pub struct LoadedQuestions {
     pub questions: Vec<KeptQuestion>,
     /// Those that are not over, and are nothing that this build reads.
     pub unreadable: Vec<QuestionId>,
+    /// Those that were deleted.
+    pub deleted: Vec<QuestionId>,
 }
 
 /// One question of the log.
@@ -136,6 +138,15 @@ pub trait QuestionStore: Send + Sync {
     fn save(
         &self,
         question: &KeptQuestion,
+    ) -> impl Future<Output = Result<(), QuestionStoreError>> + Send;
+
+    /// Takes out all that is kept of the question `id`, and keeps that it was deleted. One that is not there is deleted as well.
+    ///
+    /// Nothing holds a later [`save`](Self::save) of the same ID back, which keeps it again: [`Questions`](crate::Questions)
+    /// asks for none.
+    fn delete(
+        &self,
+        id: &QuestionId,
     ) -> impl Future<Output = Result<(), QuestionStoreError>> + Send;
 
     /// The question `id` of the log. `None` when it is not over, or nobody asked it.

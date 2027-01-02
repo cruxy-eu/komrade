@@ -22,6 +22,7 @@ pub struct MemoryQuestionStore {
 struct Held {
     kept: BTreeMap<QuestionId, KeptQuestion>,
     unreadable: BTreeSet<QuestionId>,
+    deleted: BTreeSet<QuestionId>,
     fails: Option<QuestionStoreError>,
 }
 
@@ -114,12 +115,20 @@ impl QuestionStore for MemoryQuestionStore {
                 .iter()
                 .map(|it| it.question().id.clone())
                 .collect(),
+            deleted: held.deleted.iter().cloned().collect(),
         })
     }
 
     async fn save(&self, question: &KeptQuestion) -> Result<(), QuestionStoreError> {
         let id = question.question().id.clone();
         self.working()?.kept.insert(id, question.clone());
+        Ok(())
+    }
+
+    async fn delete(&self, id: &QuestionId) -> Result<(), QuestionStoreError> {
+        let mut held = self.working()?;
+        held.kept.remove(id);
+        held.deleted.insert(id.clone());
         Ok(())
     }
 

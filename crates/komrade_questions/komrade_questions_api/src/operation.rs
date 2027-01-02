@@ -3,8 +3,8 @@ use komrade_kernel::{QuestionId, TicketKey};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AnsweredWhere, Asked, AskedCode, Facts, How, OpenQuestion, Over, Part, PartGiven, Question,
-    Questions, ReadLog, ReadQuestion, Sent, Standing, Timestamp,
+    AnsweredWhere, Asked, AskedCode, DeleteQuestion, Facts, How, OpenQuestion, Over, Part,
+    PartGiven, Question, Questions, ReadLog, ReadQuestion, Sent, Standing, Timestamp,
 };
 
 /// Any operation of the questions, as one value: what a server reads.
@@ -20,6 +20,7 @@ pub enum QuestionsOperation {
     Answer(Answer),
     ReadLog(ReadLog),
     ReadQuestion(ReadQuestion),
+    DeleteQuestion(DeleteQuestion),
 }
 
 impl AnyOperation for QuestionsOperation {
@@ -33,6 +34,7 @@ impl AnyOperation for QuestionsOperation {
         Answer::NAME,
         ReadLog::NAME,
         ReadQuestion::NAME,
+        DeleteQuestion::NAME,
     ];
 }
 

@@ -44,6 +44,7 @@ pub async fn check<T: StoreUnderTest>() {
     a_question_that_is_damaged_holds_up_no_other::<T>().await;
     one_question_of_the_log_is_found_by_its_id::<T>().await;
     one_whose_asker_is_still_to_be_told_is_loaded_however_long_ago_it_ended::<T>().await;
+    of_a_question_that_was_deleted_its_id_alone_stays::<T>().await;
 }
 
 /// The ID that is `character` alone, again and again.
@@ -98,8 +99,9 @@ async fn loaded(store: &impl QuestionStore, over: usize) -> Vec<KeptQuestion> {
     let LoadedQuestions {
         mut questions,
         unreadable,
+        deleted,
     } = store.load(over).await.expect("loaded");
-    assert_eq!(unreadable, []);
+    assert_eq!((unreadable, deleted), (vec![], vec![]));
     questions.sort_by(|one, other| one.question().id.cmp(&other.question().id));
     questions
 }
@@ -275,6 +277,30 @@ async fn one_whose_asker_is_still_to_be_told_is_loaded_however_long_ago_it_ended
     assert_eq!(loaded(store, 10).await, [waits, told, last]);
 }
 
+async fn of_a_question_that_was_deleted_its_id_alone_stays<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let [a, b, c] = [('a', 1), ('b', 2), ('c', 3)].map(|(name, at)| over_at(name, later(at)));
+    save(store, &[a.clone(), b, c.clone()]).await;
+    under_test.damage(&named('c')).await;
+
+    // One that is not there may have been asked while nothing was kept.
+    for gone in ['b', 'c', 'd', 'b'] {
+        assert_eq!(store.delete(&named(gone)).await, Ok(()));
+    }
+
+    let mut loaded = store.load(10).await.expect("loaded");
+    loaded.deleted.sort();
+    let expected = LoadedQuestions {
+        questions: vec![a.clone()],
+        unreadable: Vec::new(),
+        deleted: ['b', 'c', 'd'].map(named).into(),
+    };
+    assert_eq!(loaded, expected);
+    assert_eq!(store.one(&named('b')).await, Ok(None));
+    assert_eq!(page(store, None, 10).await.rows, rows([a]));
+}
+
 async fn pages_follow_one_another_the_last_first<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
@@ -339,6 +365,7 @@ async fn a_question_that_is_damaged_holds_up_no_other<T: StoreUnderTest>() {
     let expected = LoadedQuestions {
         questions,
         unreadable,
+        deleted: Vec::new(),
     };
     assert_eq!(loaded, expected, "the log says what of it cannot be read");
     let two = page(store, None, 2).await;

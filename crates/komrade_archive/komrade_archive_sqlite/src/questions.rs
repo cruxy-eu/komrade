@@ -8,6 +8,7 @@ use turso::{Connection, IntoParams, Row};
 
 use crate::connection::{SharedDatabase, damage, first_row};
 use crate::kept_question::{self, QuestionRow, WAITS_TO_BE_TOLD};
+use crate::migration::empty_the_log;
 
 /// [`QuestionStore`] in the database of the archive: one row for each question.
 ///
@@ -67,6 +68,17 @@ async fn questions(
     Ok(questions)
 }
 
+async fn deleted(connection: &Connection) -> Result<Vec<QuestionId>, QuestionStoreError> {
+    let query = "SELECT id FROM questions_deleted";
+    let mut rows = connection.query(query, ()).await.map_err(failed)?;
+    let mut deleted = Vec::new();
+    while let Some(row) = rows.next().await.map_err(failed)? {
+        let id = text(&row, 0)?;
+        deleted.extend(id.and_then(|id| QuestionId::new(&id).ok()));
+    }
+    Ok(deleted)
+}
+
 fn limit(most: usize) -> i64 {
     i64::try_from(most).unwrap_or(i64::MAX)
 }
@@ -111,8 +123,12 @@ impl QuestionStore for SqliteQuestionStore {
             let waits = "WHERE over_at IS NOT NULL AND instr(question, ?1) > 0";
             let mut waits = questions(&transaction, waits, [WAITS_TO_BE_TOLD]).await?;
             waits.retain(|(id, _)| last.iter().all(|(it, _)| it != id));
+            let deleted = deleted(&transaction).await?;
             transaction.commit().await.map_err(failed)?;
-            let mut loaded = LoadedQuestions::default();
+            let mut loaded = LoadedQuestions {
+                deleted,
+                ..LoadedQuestions::default()
+            };
             for (id, read) in open {
                 match read {
                     Ok(question) => loaded.questions.push(question),
@@ -145,6 +161,31 @@ impl QuestionStore for SqliteQuestionStore {
                 (id, row.over_at, row.question),
             );
             saved.await.map_err(failed)?;
+            Ok(())
+        });
+        done.await.map_err(failed)?
+    }
+
+    async fn delete(&self, id: &QuestionId) -> Result<(), QuestionStoreError> {
+        let id = id.to_string();
+        let done = self.database.write(async move |connection| {
+            // Without its ID the question could be asked again, so neither is there alone.
+            let transaction = connection.transaction().await.map_err(failed)?;
+            for statement in [
+                "DELETE FROM questions WHERE id = ?1",
+                "INSERT INTO questions_deleted (id) VALUES (?1) ON CONFLICT(id) DO NOTHING",
+            ] {
+                let done = transaction.execute(statement, [id.as_str()]).await;
+                done.map_err(failed)?;
+            }
+            transaction.commit().await.map_err(failed)?;
+            // The log of the database has the text until then. Somebody who reads holds that up, and it is deleted all the same.
+            if let Err(reason) = empty_the_log(connection).await {
+                tracing::warn!(
+                    reason,
+                    "the log of the database may still have a deleted question"
+                );
+            }
             Ok(())
         });
         done.await.map_err(failed)?
@@ -223,6 +264,25 @@ mod tests {
         assert!(one.is_ok_and(|it| it.is_some()));
         let page = while_the_disk_stands_still(database, store.page(Some(id), 1)).await;
         assert!(page.is_ok_and(|it| it.is_some()));
+    }
+
+    #[tokio::test]
+    async fn the_log_of_the_database_has_nothing_of_a_question_that_was_deleted() {
+        let kept = InArchive::new().await;
+        let question = examples().into_iter().next().expect("an example");
+        let id = question.question().id.clone();
+        kept.store().save(&question).await.expect("it is saved");
+        let log = kept.directory.path().join("archive.db-wal");
+        let has_it = || {
+            let log = std::fs::read(&log).expect("the log");
+            let id = id.as_str().as_bytes();
+            log.windows(id.len()).any(|it| it == id)
+        };
+        assert!(has_it(), "it is written to the log first");
+
+        kept.store().delete(&id).await.expect("it is deleted");
+
+        assert!(!has_it());
     }
 
     /// An archive in a temporary directory of its own.

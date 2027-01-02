@@ -43,7 +43,9 @@ pub use project::{
     ProjectAddArgs, ProjectArgs, ProjectRmArgs, ProjectSetArgs, project_add, project_list,
     project_rm, project_set,
 };
-pub use questions::{AnswerArgs, QuestionsArgs, answer, questions};
+pub use questions::{
+    AnswerArgs, DeleteQuestionArgs, QuestionsArgs, answer, delete_question, questions,
+};
 pub use radio::{
     Heard, RadioCheckArgs, RadioListArgs, RadioListenArgs, RadioReplyArgs, RadioSendArgs,
     RadioShowArgs, radio_check, radio_list, radio_listen, radio_reply, radio_send, radio_show,

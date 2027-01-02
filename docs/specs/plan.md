@@ -890,7 +890,7 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
 1. The list: the core, the wire, the server and the client, with `komrade questions` and `komrade answer`.
 2. The hook that waits: a dialog of Claude Code comes to the list, and my answer goes back to it.
    With it, the daemon looks at who is at the other end of its socket, so that no agent answers itself.
-3. The decision log: a question is kept as soon as it is asked, and for good with what was answered once it is over, so an open one survives a restart.
+3. The decision log: a question is kept as soon as it is asked, and with what was answered once it is over, until I delete it, so an open one survives a restart.
 4. The questions in HQ with the decision log, and one command to ask with.
    The Walkie Talkie only sends messages then.
 
@@ -958,8 +958,7 @@ Delivers:
   2. The [filter](domains/journal.md#what-is-built-of-it), in HQ alone.
      Built.
   3. The [budget of each forge](domains/journal.md#the-budget-of-a-forge).
-     The live state of the journal says it.
-     In HQ it is still to come.
+     Built: the live state of the journal says it, and the head of the place has a meter for each forge.
   4. The conversation: which message an entry replies to is kept, and drawn as a thread.
      Built: an entry of a message keeps and says which one it replies to, and `komrade journal` prints it.
      In HQ an open message has its conversation, and an entry leads to its session, its changes and its workspace.
