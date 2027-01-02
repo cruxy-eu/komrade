@@ -1,10 +1,10 @@
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use komrade_dirs::{KomradeDirs, RepoDir};
-use komrade_git::GitRepoUrl;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -71,24 +71,6 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # Useful for disabling hooks that slow down worktree creation
 # "core.hooksPath" = "/dev/null"
 # "core.autocrlf" = "false"
-
-# Projects: the directories that group the machine's worktrees, by name.
-# `*` matches one directory level, so "~/git/work/*" keeps picking up new
-# directories, each called after the project and its own directory:
-# "work/api". A match that is itself a worktree groups nothing.
-# They are not the projects of the fleet, which `komrade project add` declares.
-# The name is shown instead of the path; aliases are found by search too.
-# Read from the user config only.
-# [projects.gmq]
-# paths = ["~/git/gaslightmq"]
-# aliases = ["gaslightmq"]
-# # When the project is one repository, its name and aliases are codes for
-# # it, as in "gmq#12"; the daemon writes them to
-# # ~/.local/state/komrade/repo-codes.
-# repo = "https://github.com/cruxy/gaslightmq"
-#
-# [projects.work]
-# paths = ["~/git/work", "~/git/work/*"]
 
 [daemon]
 # How long after HQ or the picker was last open, or polling was started, the
@@ -193,9 +175,9 @@ pub struct Config {
     /// Terminal configuration
     #[serde(default)]
     pub terminal: TerminalConfig,
-    /// Where the machine's worktrees live. User config only.
-    #[serde(default)]
-    pub projects: ProjectsConfig,
+    /// Whether it still has `[projects]`, which nothing reads any more. User config only.
+    #[serde(default, skip_serializing)]
+    pub projects: FormerProjects,
     /// How the daemon behaves. User config only.
     #[serde(default)]
     pub daemon: DaemonConfig,
@@ -207,27 +189,19 @@ pub struct Config {
     pub config_dir: Option<PathBuf>,
 }
 
-/// The projects grouping the machine's worktrees across repositories, by
-/// name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(transparent)]
-pub struct ProjectsConfig(pub BTreeMap<String, ProjectConfig>);
+/// Whether a config still has `[projects]`, which grouped worktrees before the projects of the fleet did. What is in it
+/// is not looked at, so it may be anything.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FormerProjects {
+    #[default]
+    Gone,
+    StillThere,
+}
 
-/// A project: directories grouping worktrees, under one name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct ProjectConfig {
-    /// Directory patterns, `~/...` or absolute. `*` matches within one
-    /// directory level. Every matching directory is one of the project's,
-    /// unless it is itself a worktree.
-    pub paths: Vec<String>,
-    /// More names the project is found by.
-    #[serde(default)]
-    pub aliases: Vec<String>,
-    /// The project's repository on a forge, when the project is one
-    /// repository. Its name and aliases are then codes for it, as in
-    /// `kp#12`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo: Option<GitRepoUrl>,
+impl<'de> Deserialize<'de> for FormerProjects {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        IgnoredAny::deserialize(deserializer).map(|_| Self::StillThere)
+    }
 }
 
 /// How the daemon behaves.
@@ -449,7 +423,7 @@ impl Config {
             (None, None) => Config::default(),
             (Some(user), None) => user,
             (None, Some(repo)) => Config {
-                projects: ProjectsConfig::default(),
+                projects: FormerProjects::default(),
                 daemon: DaemonConfig::default(),
                 picker: PickerConfig::default(),
                 ..repo
@@ -601,7 +575,7 @@ default_type = "fix"
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             terminal: TerminalConfig::default(),
-            projects: ProjectsConfig::default(),
+            projects: FormerProjects::default(),
             daemon: DaemonConfig::default(),
             picker: PickerConfig::default(),
             config_dir: None,
@@ -617,7 +591,7 @@ default_type = "fix"
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             terminal: TerminalConfig::default(),
-            projects: ProjectsConfig::default(),
+            projects: FormerProjects::default(),
             daemon: DaemonConfig::default(),
             picker: PickerConfig::default(),
             config_dir: None,
@@ -628,54 +602,34 @@ default_type = "fix"
     }
 
     #[test]
-    fn projects_parse_by_name_with_their_patterns_and_aliases() {
-        let toml_str = r#"
-[projects.kp]
-paths = ["~/git/cymo/kp", "~/git/cymo/kp/*"]
-aliases = ["kannika-platform"]
+    fn a_config_that_still_has_projects_loads_and_says_so_whatever_is_in_them() {
+        let there = [
+            "[projects.kp]\npaths = [\"~/git/kp\"]\nrepo = 7\n",
+            "[projects]\n",
+        ];
+        for config in there {
+            let config: Config = toml::from_str(config).unwrap();
+            assert_eq!(config.projects, FormerProjects::StillThere);
+            let shown = toml::to_string_pretty(&config).unwrap();
+            assert!(!shown.contains("projects"), "{shown}");
+        }
 
-[projects.code]
-paths = ["/srv/code/*"]
-"#;
-        let config: Config = toml::from_str(toml_str).unwrap();
-        assert_eq!(
-            config.projects.0["kp"],
-            ProjectConfig {
-                paths: vec!["~/git/cymo/kp".to_string(), "~/git/cymo/kp/*".to_string()],
-                aliases: vec!["kannika-platform".to_string()],
-                repo: None,
-            }
-        );
-        assert_eq!(config.projects.0["code"].paths, vec!["/srv/code/*"]);
-        assert!(config.projects.0["code"].aliases.is_empty());
+        let without: Config = toml::from_str("[daemon]\n").unwrap();
+        assert_eq!(without.projects, FormerProjects::Gone);
     }
 
     #[test]
-    fn projects_come_from_the_user_config_only() {
-        let projects = |pattern: &str| {
-            ProjectsConfig(BTreeMap::from([(
-                "code".to_string(),
-                ProjectConfig {
-                    paths: vec![pattern.to_string()],
-                    aliases: Vec::new(),
-                    repo: None,
-                },
-            )]))
-        };
-        let user = Config {
-            projects: projects("~/git"),
-            ..Default::default()
-        };
-        let repo = Config {
-            projects: projects("/elsewhere"),
-            ..Default::default()
+    fn only_the_user_config_says_that_it_still_has_projects() {
+        let there = Config {
+            projects: FormerProjects::StillThere,
+            ..Config::default()
         };
 
-        let merged = Config::merge(Some(user), Some(repo.clone()));
-        assert_eq!(merged.projects, projects("~/git"));
+        let of_the_user = Config::merge(Some(there.clone()), Some(Config::default()));
+        let of_the_repository = Config::merge(None, Some(there));
 
-        let repo_only = Config::merge(None, Some(repo));
-        assert_eq!(repo_only.projects, ProjectsConfig::default());
+        assert_eq!(of_the_user.projects, FormerProjects::StillThere);
+        assert_eq!(of_the_repository.projects, FormerProjects::Gone);
     }
 
     #[test]

@@ -163,7 +163,10 @@ impl Following {
                         self.heard_keeping = Some(keeping.clone());
                         self.waiting.push_back(Waits::Keeping(keeping));
                     }
-                    JournalChange::Unknown => {}
+                    JournalChange::BudgetChanged { .. }
+                    | JournalChange::ForgeRefuses { .. }
+                    | JournalChange::ForgeAnswersAgain { .. }
+                    | JournalChange::Unknown => {}
                 }
                 self.print_what_waits()
             }
@@ -349,6 +352,7 @@ mod tests {
     use komrade_journal_api::{Kind, UnreadableEntry};
 
     use super::*;
+    use komrade_journal_api::Class;
 
     const MOST: usize = 3;
 
@@ -358,6 +362,7 @@ mod tests {
             at: "2026-12-28T13:57:40Z".parse().unwrap(),
             actor: None,
             subject: None,
+            class: Class::Fact,
             kind: Kind::EventsMissed { events: number },
         }
     }
@@ -387,6 +392,8 @@ mod tests {
             started: std::num::NonZeroU64::MIN,
             keeping: Keeping::Kept,
             most: MOST,
+            budgets: vec![],
+            refusals: vec![],
             entries: numbers.into_iter().map(entry).collect(),
         }
     }

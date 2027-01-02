@@ -892,7 +892,8 @@ fn a_line_runs_first_with_the_environment_of_my_shell_whatever_i_type_meanwhile_
 #[test]
 fn a_program_that_i_stop_comes_back_and_the_pane_is_never_without_it() {
     for shell in my_shells() {
-        shell.runs_first("touch ran; cat > typed");
+        // The `cat` of macOS ends with an error when it is stopped while it reads.
+        shell.runs_first("touch ran; perl -pe 'BEGIN { $| = 1 }' > typed");
         until("the line runs", || shell.has("typed"));
 
         for line in ["one", "two"] {

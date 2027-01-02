@@ -9,7 +9,8 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use komrade_journal::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, EntryNumber, ForgeQuestion, Happened,
-    Head, Kind, MessageKind, Points, PullRequestBecame, ReviewNumber, Subject, Verdict, WaitsFor,
+    Head, Kind, MessageKind, Points, PullRequestBecame, RepliesTo, ReviewNumber, Subject, Verdict,
+    WaitsFor,
 };
 use komrade_kernel::{
     Address, BranchName, CommitId, ForgeHost, ItemNumber, MessageId, Repository, SafehouseId,
@@ -218,6 +219,13 @@ enum KeptKind {
         to: Address,
         #[serde(with = "KeptMessageKind")]
         of: MessageKind,
+        /// Since version 21.
+        #[serde(
+            default = "not_known",
+            skip_serializing_if = "is_not_known",
+            with = "KeptRepliesTo"
+        )]
+        replies_to: RepliesTo,
     },
     MessageHandedOver {
         to: Address,
@@ -377,6 +385,27 @@ enum KeptVerdict {
 enum KeptMessageKind {
     Note,
     Escalation,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "RepliesTo", rename_all = "kebab-case")]
+enum KeptRepliesTo {
+    Message(MessageId),
+    Nothing,
+    /// An entry of before has no such key, and is written again as it was.
+    #[serde(skip)]
+    NotKnown,
+}
+
+fn not_known() -> RepliesTo {
+    RepliesTo::NotKnown
+}
+
+fn is_not_known(replies_to: &RepliesTo) -> bool {
+    match replies_to {
+        RepliesTo::NotKnown => true,
+        RepliesTo::Message(_) | RepliesTo::Nothing => false,
+    }
 }
 
 #[cfg(test)]

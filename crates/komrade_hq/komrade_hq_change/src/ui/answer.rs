@@ -5,15 +5,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Div, MouseButton, Pixels, Point, SharedString,
-    UniformListDecoration, Window, div, prelude::*, px, size,
+    AnyElement, App, AvailableSpace, Bounds, Div, FontWeight, MouseButton, Pixels, Point,
+    SharedString, UniformListDecoration, Window, div, prelude::*, px, size,
 };
+use komrade_hq_prose::ui::{self as prose, Opens};
 use komrade_hq_shell::Clock;
 use komrade_hq_theme::{Icon, Theme};
 
 use super::Run;
 use super::diff::{Drawing, SIGN_WIDTH, dragged_under, number_width, release};
-use super::prose::{self, Opens};
 use super::stamps::{BAR_LEFT, BAR_WIDTH, colour_of};
 use crate::answers::{AnswerCommand, OpenAnswer, Said, Talk};
 use crate::gap::{DrawnRows, Gap};
@@ -111,7 +111,10 @@ impl UnderItsLine {
         let id = format!("said:{}", said.number);
         let drawn = prose::Drawn {
             theme,
+            colour: theme.text_2,
+            weight: FontWeight::NORMAL,
             ground: theme.raised,
+            over_code: None,
             opens,
         };
         let blocks: Vec<Div> = said

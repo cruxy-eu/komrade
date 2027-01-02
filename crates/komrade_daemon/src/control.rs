@@ -17,7 +17,6 @@ use komrade_journal_server::JournalServer;
 use komrade_kernel::{JournalId, MailMark, SessionId};
 use komrade_machine::Context;
 use komrade_machine::agent_files::AgentFiles;
-use komrade_machine::config::ProjectsConfig;
 use komrade_machine::dialog_files::DialogFiles;
 use komrade_questions::{QuestionStores, QuestionsConfig, QuestionsEvent};
 use komrade_questions_server::{QuestionsEvents, QuestionsServer};
@@ -31,14 +30,13 @@ use komrade_walkie_talkie::{Body, WalkieTalkieEvent};
 use komrade_walkie_talkie_server::{
     WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieFeature, WalkieTalkieServer,
 };
-use komrade_workspaces::{Checkouts, OutsideProjects, WorkspacesEvent};
+use komrade_workspaces::{Checkouts, WorkspacesEvent};
 use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tokio::sync::{mpsc, watch};
 
 use crate::askers::AskersHere;
-use crate::checkouts::{Attention, WorkspaceRows};
-use crate::configured_projects::InConfiguredProjectsAndSessions;
+use crate::checkouts::WorkspaceRows;
 use crate::couriers::CouriersHere;
 use crate::event::FeatureEvent;
 use crate::health::PollingHealth;
@@ -107,8 +105,6 @@ pub(crate) struct Mounted {
     fleet: OnceLock<FleetServer>,
     /// The rows of the inbox, which are the workspaces' where there are any, and which show the sessions.
     rows: OnceLock<WorkspaceRows>,
-    /// The projects configured in `[projects]`, whose worktrees are listed where they are in no project.
-    configured_projects: OnceLock<ProjectsConfig>,
     /// The sessions that had a record as the daemon started, when every one of them is known.
     recorded_sessions: OnceLock<BTreeSet<SessionId>>,
     /// The file of the codes of the repositories, for scripts.
@@ -271,36 +267,13 @@ impl Control {
     /// # Errors
     ///
     /// [`ControlError::NotMounted`] when the workspaces are mounted already.
-    pub async fn with_workspaces<C, B>(self, context: C, bus: B) -> exn::Result<Self, ControlError>
-    where
-        C: WorkspacesContext,
-        B: Bus<Event = FeatureEvent>,
-    {
-        let projects = self
-            .mounted
-            .configured_projects
-            .get()
-            .cloned()
-            .unwrap_or_default();
-        let outside = InConfiguredProjectsAndSessions::new(projects, Arc::clone(&self.mounted));
-        self.with_workspaces_and(context, outside, bus).await
-    }
-
-    /// The same as [`with_workspaces`](Self::with_workspaces), where `outside` says which worktrees are in no project,
-    /// and nothing looks for them on the disk.
-    ///
-    /// # Errors
-    ///
-    /// [`ControlError::NotMounted`] when the workspaces are mounted already.
-    pub async fn with_workspaces_and<C, O, B>(
+    pub async fn with_workspaces<C, B>(
         mut self,
         context: C,
-        outside: O,
         bus: B,
     ) -> exn::Result<Self, ControlError>
     where
         C: WorkspacesContext,
-        O: OutsideProjects + 'static,
         B: Bus<Event = FeatureEvent>,
     {
         let directory = match &self.fleet {
@@ -312,7 +285,6 @@ impl Control {
                 context,
                 SessionsInWorkspaces(Arc::clone(&self.mounted)),
                 ForgesInReview(self.mounted.review.get().cloned()),
-                outside,
                 directory.this_machine().clone(),
                 stated_projects(&directory),
                 self.run,
@@ -325,8 +297,7 @@ impl Control {
             let workspaces = self.mounted.workspaces.get_or_init(|| workspaces).clone();
             if let Some(rows) = self.mounted.rows.get() {
                 let mounted = Arc::downgrade(&self.mounted);
-                tokio::spawn(search_when_asked(rows.searches(), Weak::clone(&mounted)));
-                tokio::spawn(tell_who_looks(rows.attention(), mounted));
+                tokio::spawn(search_when_asked(rows.searches(), mounted));
             }
             workspaces
         } else {
@@ -528,14 +499,6 @@ impl Control {
         self
     }
 
-    /// The same control plane, whose workspaces also list the worktrees in the projects that are configured in
-    /// `[projects]`. It is said before the workspaces are mounted. It leaves with `[projects]`.
-    #[must_use]
-    pub fn with_configured_projects(self, projects: ProjectsConfig) -> Self {
-        self.mounted.configured_projects.get_or_init(|| projects);
-        self
-    }
-
     /// The same control plane, whose workspaces show no tab of a session that is not among `recorded`: every session that
     /// has a record as the daemon starts. A session may have ended without them hearing of it. It is said before the
     /// workspaces are mounted, and not at all when one may be missing.
@@ -569,11 +532,8 @@ impl Mounted {
         }
     }
 
-    /// Tells the rows that a session is another one, and has the repository that it may live in looked for.
+    /// Tells the rows that a session is another one.
     pub(crate) fn sessions_changed(&self) {
-        if let Some(workspaces) = self.workspaces.get() {
-            workspaces.search_outside_now();
-        }
         if let Some(rows) = self.rows.get() {
             rows.sessions_changed();
         }
@@ -809,26 +769,6 @@ async fn search_when_asked(mut searches: watch::Receiver<()>, mounted: Weak<Moun
         };
         if let Some(workspaces) = mounted.workspaces.get() {
             workspaces.search_now();
-        }
-    }
-}
-
-/// Tells the workspaces whether anybody looks at the rows, until either is gone.
-async fn tell_who_looks(mut attention: watch::Receiver<Attention>, mounted: Weak<Mounted>) {
-    loop {
-        let followers = match *attention.borrow_and_update() {
-            Attention::Someone => 1,
-            Attention::Nobody => 0,
-        };
-        let Some(mounted) = mounted.upgrade() else {
-            return;
-        };
-        if let Some(workspaces) = mounted.workspaces.get() {
-            workspaces.followed_elsewhere(followers);
-        }
-        drop(mounted);
-        if attention.changed().await.is_err() {
-            return;
         }
     }
 }
@@ -1120,7 +1060,10 @@ pub(crate) mod tests {
                 }
                 StreamMessage::Change(change) => match change.change {
                     JournalChange::EntryAdded { entry } => kinds.push(entry.kind),
-                    JournalChange::KeepingChanged { .. } => {}
+                    JournalChange::BudgetChanged { .. }
+                    | JournalChange::ForgeRefuses { .. }
+                    | JournalChange::ForgeAnswersAgain { .. }
+                    | JournalChange::KeepingChanged { .. } => {}
                     JournalChange::Unknown => panic!("this build knows every change"),
                 },
             }
@@ -1667,14 +1610,10 @@ pub(crate) mod tests {
         let (rows, told, _) = WorkspaceRows::told();
         let mounted = Mounted::with_rows(rows);
         let tree = komrade_workspaces::Tree {
-            outside: vec![komrade_workspaces::OutsideWorktree {
-                worktree: komrade_workspaces::FoundWorktree {
-                    path: "/work/widgets/one".into(),
-                    origin: None,
-                    branch: None,
-                    kind: komrade_workspaces::WorktreeKind::Linked,
-                },
-                configured_project: None,
+            projects: vec![komrade_workspaces::ProjectTree {
+                name: komrade_kernel::ProjectName::new("widgets").unwrap(),
+                status: komrade_workspaces::ProjectStatus::Ready,
+                contents: komrade_workspaces::Contents::default(),
             }],
             ..komrade_workspaces::Tree::default()
         };
@@ -1890,7 +1829,7 @@ pub(crate) mod tests {
             let socket = dir.path().join(format!("{run}.sock"));
             let bus = MemoryBus::default();
             let memory = Memory::with_the_worktree([], MemoryStores::new());
-            let file = RepoCodesFile::start(dir.path().join(run), vec![]);
+            let file = RepoCodesFile::start(dir.path().join(run));
             let control = Control::default()
                 .with_review(memory, bus.clone())
                 .await
@@ -1937,42 +1876,6 @@ pub(crate) mod tests {
 
         let (_fleet, _next_streams) = serve("next").await;
         is_written("next").await;
-    }
-
-    #[tokio::test]
-    async fn with_a_fleet_that_cannot_be_read_the_file_of_the_codes_has_those_of_the_configured_projects()
-     {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("repo-codes");
-        let configured = komrade_machine::workspace::RepoCode {
-            code: "g".to_owned(),
-            repo: komrade_git::GitRepoUrl::try_from("https://example.com/acme/gadgets".to_owned())
-                .unwrap(),
-        };
-        let stores = komrade_fleet::MemoryFleetStores::over(
-            komrade_fleet::MemoryDirectoryStore::unavailable(),
-        );
-        let fleet = Fleet {
-            stores,
-            ..Fleet::default()
-        };
-
-        let control = Control::default()
-            .with_repo_codes(RepoCodesFile::start(path.clone(), vec![configured]))
-            .with_fleet(fleet, MemoryBus::default())
-            .await
-            .unwrap();
-
-        assert!(control.fleet.as_ref().unwrap().directory().await.is_none());
-        tokio::time::timeout(LONG_ENOUGH, async {
-            while !std::fs::read_to_string(&path)
-                .is_ok_and(|contents| contents.ends_with("g\thttps://example.com/acme/gadgets\n"))
-            {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
     }
 
     /// The fleet over the stores of an archive on disk, with its directories in memory.
@@ -2524,6 +2427,7 @@ pub(crate) mod tests {
                 }],
             },
             facts: Facts::default(),
+            code: vec![],
             asked_at: nine(),
             answered: AnsweredWhere::Here,
             ticket: None,
@@ -3057,7 +2961,6 @@ pub(crate) mod tests {
         let names: Vec<_> = listed.state.terminals.iter().map(|it| &it.name).collect();
         assert_eq!(names, ["Mine", "in-the-clone", "notes"]);
         assert_eq!(tree.projects, before.projects);
-        assert_eq!(tree.outside, before.outside);
         assert_eq!(served.alive(), ["Mine", "in-the-clone", "notes"]);
     }
 

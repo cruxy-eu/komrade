@@ -19,6 +19,7 @@ use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
 use komrade_fleet::{FleetStores, PollingChoice};
 use komrade_machine::agent_files::AgentFiles;
+use komrade_machine::config::FormerProjects;
 use komrade_machine::dialog_files::DialogFiles;
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
@@ -216,7 +217,14 @@ pub async fn daemon(args: DaemonArgs, end: &StopEnd) -> Result<(), CmdError> {
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let config = ConfigResolver::load(None, &dirs, &current_repo())
         .or_raise(|| CmdError::failed("Failed to load config"))?;
-    let projects = config.projects.clone();
+    match config.projects {
+        FormerProjects::Gone => {}
+        FormerProjects::StillThere => tracing::warn!(
+            config = %dirs.config_file().display(),
+            "`[projects]` in the config is not read any more: declare each project with \
+             `komrade project add <name> --dir <path>`, and take `[projects]` out"
+        ),
+    }
     let daemon_config = config.daemon.clone();
     let branch_config = config.branch.clone();
     let journal = journal_config(&dirs.config_file())?;
@@ -333,8 +341,7 @@ pub async fn daemon(args: DaemonArgs, end: &StopEnd) -> Result<(), CmdError> {
     .await?
     .with_upkeep(&ops.health())
     .with_workspace_rows(workspace_rows)
-    .with_repo_codes(RepoCodesFile::start(dirs.repo_codes(), projects.codes()))
-    .with_configured_projects(projects)
+    .with_repo_codes(RepoCodesFile::start(dirs.repo_codes()))
     .with_fleet(fleet, bus.clone())
     .await
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?

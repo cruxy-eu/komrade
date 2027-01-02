@@ -13,8 +13,8 @@ It lists what the daemon knows, so it needs a running one: without it, it says s
 
 ## What it shows
 
-Every komrade session and every worktree of this machine, under its project, one of the fleet or one in `[projects]` of the config, by its path below that.
-What is in none is grouped by its parent directory.
+Every komrade session and every worktree of this machine, under its project, by its path below that.
+A session in none is grouped by its parent directory, and a worktree in none is not listed.
 The group of the worktree you started from comes first, and the tmux sessions that komrade did not start come last, with a preview of their screen.
 What you opened last is listed once more on top.
 

@@ -9,6 +9,7 @@ mod list;
 mod question;
 mod row;
 mod table;
+mod written;
 
 pub use leaves::leaves;
 
@@ -240,7 +241,8 @@ impl QuestionsPane {
         );
         div().flex_1().min_h_0().child(
             div()
-                .id("question")
+                // As in the Briefing: what is scrolled in it is scrolled for this question alone.
+                .id(row::name_of(&row.question.id))
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.question)

@@ -618,7 +618,7 @@ A row has nine fields beside its title, its badges, its attachments and the rows
 | `new` | How many things are new since I read it. For a change: commits. | The row is unread, and the number is known. |
 | `folders` | The folders of its group that it is listed in, the outermost first: `["0.19"]`. | The row is an item, and is in one. |
 | `full_title` | What it is called where it stands alone: `platform/0.19/authz`. | Its title does not say it all. |
-| `adoption` | `not-adopted`: its worktree is in the directory of a project and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). One in no project has no such key. Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
+| `adoption` | `not-adopted`: its worktree is in the directory of a project and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
 | `can_join` | The [repositories that can join](#the-live-state-of-workspaces) its workspace now. | The row is a workspace, and there is one. |
 | `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
 | `last_verdict` | My last verdict on the change. | I gave one. |
@@ -1004,16 +1004,13 @@ The live state is the tree of every project that the daemon is the hub of.
           "repositories": [{ "repository": "github.com/acme/gizmos", "branches": ["authz"] }],
           "worktrees": [{ "path": "/git/platform/0.19/authz/gizmos", "kind": "linked", "repository": "github.com/acme/gizmos", "branch": "authz" }],
           "unfinished": { "work": "removing", "reason": "…" } }] }] }],
-  "search": "again",
-  "outside": [{ "path": "/git/cruxy/hq/main", "kind": "clone", "repository": "github.com/cruxy-eu/hq", "branch": "main",
-    "configured_project": { "name": "cruxy/hq", "aliases": ["cx/hq"], "directory": "/git/cruxy/hq" } }] }
+  "search": "again" }
 ```
 
 | Message | Says |
 |---|---|
 | `project-changed` | What one project is now, whole: its status, its workspaces, its discovered worktrees and its folders. |
 | `project-removed` | The project is not in the tree any more. |
-| `outside-changed` | The worktrees below the directory of no project, every one. |
 | `search-changed` | How far the `search` is now, after everything that it found. |
 
 - **`search` is `first` until everything was searched once, and `again` while it is searched because somebody [began to follow](../domains/workspaces.md#how-a-worktree-is-found).**
@@ -1029,14 +1026,11 @@ The live state is the tree of every project that the daemon is the hub of.
 - **`unfinished` says what is being done to the worktrees**: `making`, also while a repository joins, `archiving` or `removing`, with a `reason` once a try failed.
 - **`unreadable` lists the records that cannot be read**, each with its `address`, its `directory` when that is known, and the `reason`.
   It is missing when there is none.
-- **`outside` lists [the worktrees in no project](../domains/workspaces.md#the-worktrees-in-no-project)**, each with its `configured_project`: the entry of `[projects]` it is of, which is no project of the fleet, and is missing when it is in none.
-  Both leave with `[projects]`.
 - **What a project is, its factory, its aliases and its directory, and the hub of its factory, `fleet` says**, and not this.
 
 ### The live state of build directories
 
 `build-directories` is a subject of `workspaces`, named by a project: `GET /api/workspaces/subjects/build-directories/stream?project=platform`.
-Without a `project` it is those of the worktrees in no project.
 Its state is what the build directories of each worktree take, together and each by itself, as far as it was measured.
 
 ```json
@@ -1208,7 +1202,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 | `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every project: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one project. `worktree-files`: [the files](#the-live-state-of-the-files-of-a-worktree) of one worktree. `layouts`: [how the tabs are laid out](#the-live-state-of-the-layouts) in every workspace. | `propose-workspace`, `list-branches`, `start-workspace`, `add-repository`, `adopt-worktree`, `rename-workspace`, `archive-workspace`, `remove-workspace`, `remove-worktree`, `place-tab`, `close-tab`, `share-split` |
 | `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, as a [byte stream](#byte-streams): its bytes out, and my keys and the size of my pane in. | `start-session`, `start-session-with-agent`, `report-agent`, `end-session`, `rename-session`, `set-main-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | My mailbox: what I did not read. It is for me alone, and a session that follows it is refused. | `messages`: where the newest message of [a scope](../domains/walkie-talkie.md#listening) is, for me alone. | `send`, `reply`, `check`, `wait-for-mail`, `messages`, `mark` |
-| `questions` | `komrade_questions` | Every machine, for the sessions it runs | [The list](../domains/questions.md): what agents ask me, who stands still in a terminal, how the last questions ended, and whether what is asked and decided now is [kept](../domains/questions.md#what-is-kept). It is for me alone, and a session that follows it is refused. | None. | `ask`, `wait-for-answer`, `took-answer`, `find-question`, `dialog-opened`, `dialog-ended`, `answer`, `read-log` |
+| `questions` | `komrade_questions` | Every machine, for the sessions it runs | [The list](../domains/questions.md): what agents ask me, who stands still in a terminal, how the last questions ended, and whether what is asked and decided now is [kept](../domains/questions.md#what-is-kept). It is for me alone, and a session that follows it is refused. | None. | `ask`, `wait-for-answer`, `took-answer`, `find-question`, `dialog-opened`, `dialog-ended`, `answer`, `read-question`, `read-log` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |
 | `komrades` | `komrade_komrades` | The home of a Komrade | What each Komrade that lives there is doing: asleep, awake and on what, or paused. | None. | `declare`, `change-triggers`, `wake`, `sleep` |
 | `journal` | `komrade_journal` | Every daemon | The tail of its journal. It is [for me alone](../domains/journal.md#who-reads-it), and a session that follows it is refused. | None. | `read`, the entries after one of them, for me alone |

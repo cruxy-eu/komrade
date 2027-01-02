@@ -12,14 +12,11 @@ use crate::operation::Placement;
 /// A moment, in UTC. With `serde`, it is RFC 3339: `"2026-12-22T09:00:00Z"`.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
 
-/// Every project that the daemon is the hub of, and the worktrees of its machine that are in none.
+/// Every project that the daemon is the hub of.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tree {
     /// By name.
     pub projects: Vec<ProjectTree>,
-    /// The worktrees below the directory of no project, by path. They cannot be adopted. They are looked for in the
-    /// directories of `[projects]` and in the repositories that sessions live in, and leave with `[projects]`.
-    pub outside: Vec<OutsideWorktree>,
     /// Missing when it is done.
     #[serde(default, skip_serializing_if = "TreeSearch::is_done")]
     pub search: TreeSearch,
@@ -196,27 +193,6 @@ pub struct Worktree {
     pub branch: Option<BranchName>,
 }
 
-/// A worktree in no project. With `serde`, its keys are those of the worktree, and `configured_project` when it is in
-/// one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OutsideWorktree {
-    #[serde(flatten)]
-    pub worktree: Worktree,
-    /// Missing when it is in none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub configured_project: Option<InConfiguredProject>,
-}
-
-/// The directory of a configured project, one of `[projects]`, that a worktree is in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InConfiguredProject {
-    /// What the directory is called: `gmq`, or `cruxy/komrade` where a `*` matched `komrade`.
-    pub name: String,
-    /// What it is called under each alias of the configured project: `cx/komrade`.
-    pub aliases: Vec<String>,
-    pub directory: PathBuf,
-}
-
 /// What a worktree is to its clone. With `serde`: `"clone"` or `"linked"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -239,8 +215,8 @@ pub struct Discovered {
 
 /// What one part of the tree is now.
 ///
-/// `{ "change": "project-changed", "project": { … } }`, `{ "change": "project-removed", "name": "gmq" }`,
-/// `{ "change": "outside-changed", "worktrees": [ … ] }` or `{ "change": "search-changed", "search": "done" }`.
+/// `{ "change": "project-changed", "project": { … } }`, `{ "change": "project-removed", "name": "gmq" }` or
+/// `{ "change": "search-changed", "search": "done" }`.
 /// A change says the whole of its part, so one that repeats what a client holds changes nothing when it is applied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "kebab-case")]
@@ -249,15 +225,13 @@ pub enum TreeChange {
     ProjectChanged { project: ProjectTree },
     /// The project `name` is not in the tree any more.
     ProjectRemoved { name: ProjectName },
-    /// The worktrees that are in no project are now `worktrees`.
-    OutsideChanged { worktrees: Vec<OutsideWorktree> },
     /// The search is now this far. It comes after everything that was found.
     SearchChanged { search: TreeSearch },
 }
 
 impl Tree {
     /// The changes that make this tree `later`: one for each project that is another one, one for each that went,
-    /// one for the worktrees in no project, and the search last.
+    /// and the search last.
     pub fn changes_to(&self, later: &Tree) -> Vec<TreeChange> {
         let changed = later
             .projects
@@ -273,17 +247,10 @@ impl Tree {
             .map(|project| TreeChange::ProjectRemoved {
                 name: project.name.clone(),
             });
-        let outside = (self.outside != later.outside).then(|| TreeChange::OutsideChanged {
-            worktrees: later.outside.clone(),
-        });
         let search = (self.search != later.search).then_some(TreeChange::SearchChanged {
             search: later.search,
         });
-        changed
-            .chain(removed)
-            .chain(outside)
-            .chain(search)
-            .collect()
+        changed.chain(removed).chain(search).collect()
     }
 
     /// The tree with `change` applied, its projects kept by name.
@@ -301,7 +268,6 @@ impl Tree {
             TreeChange::ProjectRemoved { name } => {
                 self.projects.retain(|project| project.name != name);
             }
-            TreeChange::OutsideChanged { worktrees } => self.outside = worktrees,
             TreeChange::SearchChanged { search } => self.search = search,
         }
     }

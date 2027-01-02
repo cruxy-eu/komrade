@@ -10,8 +10,9 @@ const THEN: &str = ": ";
 /// What a question of an agent says next to its words.
 #[derive(Args, Default)]
 pub struct AsksArgs {
-    /// An answer to choose from and what it leads to, as `main: 0.19 ships with the bug`. Once for each, 2 to 8. A
-    /// `: ` that is part of the answer is written `\: `, and a `\` at its end `\\`
+    /// An answer to choose from and what it leads to, as `main: 0.19 ships with the bug`. Once for each, 2 to 8. What it
+    /// leads to is Markdown, and may have several lines with a sketch of code. A
+    /// `: ` that is part of the answer is written `\: `, and a `\` at its end `\\`. An answer is one line
     #[arg(long = "option", value_name = "ANSWER: LEADS TO", allow_hyphen_values = true, value_parser = text)]
     pub options: Vec<String>,
 
@@ -108,17 +109,39 @@ pub(super) fn choice(typed: &str) -> Choice {
     }
 }
 
-/// What stands before and after the first `: ` that is no part of the text before it.
+/// The answer in the first line of `typed`, and what stands after the first `: ` there that is no part of it, with the
+/// lines under that. A colon ends the answer at the end of its line too, and so does the line itself: a `: ` under it is
+/// one of a sketch.
 fn parted(typed: &str) -> (String, Option<String>) {
-    let mut ends = typed.match_indices(THEN).map(|(at, _)| at);
-    let end = ends.find(|at| backslashes(&typed[..*at]).is_multiple_of(2));
-    let Some(then) = end.map(|end| end + THEN.len()) else {
-        return (meant(typed).trim().to_owned(), None);
+    let (first, below) = match typed.trim().split_once('\n') {
+        // The space that a colon at its end has not.
+        Some((first, below)) => (format!("{first} "), Some(below)),
+        None => (typed.to_owned(), None),
     };
-    let before = meant(&typed[..then]);
+    let mut ends = first.match_indices(THEN).map(|(at, _)| at);
+    let end = ends.find(|at| backslashes(&first[..*at]).is_multiple_of(2));
+    let Some(then) = end.map(|end| end + THEN.len()) else {
+        return (
+            meant(&first).trim().to_owned(),
+            below.map(without_blank_ends),
+        );
+    };
+    let before = meant(&first[..then]);
     let before = before.strip_suffix(THEN).unwrap_or(&before);
-    let after = meant(&typed[then..]).trim().to_owned();
+    let after = meant(&first[then..]).trim().to_owned();
+    let after = match below {
+        None => after,
+        Some(below) if after.is_empty() => without_blank_ends(below),
+        Some(below) => format!("{after}\n{below}"),
+    };
     (before.trim().to_owned(), Some(after))
+}
+
+/// `text` without the blank lines around it. Its first line may be code that is set in.
+fn without_blank_ends(text: &str) -> String {
+    let lines = text.lines().skip_while(|it| it.trim().is_empty());
+    let text: Vec<_> = lines.collect();
+    text.join("\n").trim_end().to_owned()
 }
 
 /// How many `text` ends in.
@@ -126,7 +149,7 @@ fn backslashes(text: &str) -> usize {
     text.len() - text.trim_end_matches('\\').len()
 }
 
-/// `typed` without the backslashes that say something of a `: `: one makes it a part of the text, and two are one that is
+/// `typed`, which is one line, without the backslashes that say something of a `: `: one makes it a part of the text, and two are one that is
 /// itself a part of it.
 fn meant(typed: &str) -> String {
     let mut parts = typed.split(THEN).peekable();
@@ -154,6 +177,14 @@ fn as_a_part(text: &str) -> String {
         }
     }
     written
+}
+
+/// `text` with `change` made in its first line. A `: ` under that says nothing, so no backslash is before it.
+fn in_its_first_line(text: &str, change: fn(&str) -> String) -> String {
+    match text.split_once('\n') {
+        Some((first, below)) => format!("{}\n{below}", change(first)),
+        None => change(text),
+    }
 }
 
 /// `answer` as it is typed before a `: `.
@@ -202,7 +233,11 @@ pub(super) fn advice(
         // One answer is the beginning of another one, `feat` and `feat: new`.
         several => {
             let ways = several.iter().map(|(_, answer, why)| {
-                format!("{}{THEN}{}", as_an_answer(answer), as_a_part(why))
+                format!(
+                    "{}{THEN}{}",
+                    as_an_answer(answer),
+                    in_its_first_line(why, as_a_part)
+                )
             });
             Err(TypedQuestionError::RecommendsSeveral {
                 ways: ways.collect(),
@@ -226,7 +261,9 @@ fn why_of(typed: &str, answer: &str) -> Option<String> {
         (before, Some(why)) if before == answer => why,
         _ => {
             let rest = typed.trim().strip_prefix(answer)?;
-            meant(rest.strip_prefix(THEN)?).trim().to_owned()
+            in_its_first_line(rest.strip_prefix(THEN)?, meant)
+                .trim()
+                .to_owned()
         }
     };
     Some(why).filter(|it| !it.is_empty())
@@ -305,6 +342,47 @@ mod tests {
                 (answer.to_owned(), leads_to.map(str::to_owned)),
                 "{typed}"
             );
+        }
+    }
+
+    #[test]
+    fn a_sketch_behind_an_answer_is_as_it_was_typed() {
+        let sketch =
+            "it is read once\n\n```rust\nfn read(file: File) -> Rows {\n    let a: u8 = b\\n;\n```";
+        let (answer, leads_to) = read(&format!("the reader: {sketch}"));
+        assert_eq!(answer, "the reader");
+        assert_eq!(leads_to.as_deref(), Some(sketch));
+    }
+
+    #[test]
+    fn an_answer_ends_in_its_first_line_and_never_in_the_code_under_it() {
+        const SKETCH: &str = "```rust\nfn read(file: File)\n```";
+        for (first, answer, before) in [
+            ("the reader", "the reader", ""),
+            ("the reader:", "the reader", ""),
+            ("the reader: once", "the reader", "once\n"),
+            (r"feat\: new", "feat: new", ""),
+            (r"feat\:", "feat:", ""),
+        ] {
+            for between in ["\n", "\n\n"] {
+                let (read, leads_to) = read(&format!("{first}{between}{SKETCH}"));
+                assert_eq!(read, answer, "{first}");
+                let leads_to = leads_to.expect("its sketch").replace("\n\n", "\n");
+                assert_eq!(leads_to, format!("{before}{SKETCH}"), "{first}");
+            }
+        }
+        let indented = read("the reader:\n\n    let a: u8;\n    let b;\n").1;
+        assert_eq!(indented.as_deref(), Some("    let a: u8;\n    let b;"));
+    }
+
+    #[test]
+    fn a_reason_with_a_sketch_recommends_the_answer_in_its_first_line() {
+        let options = ["the reader: once", "the caller: again"];
+        let why = "```\nfn read(file: File)\n```";
+        for typed in [format!("the caller:\n{why}"), format!("the caller\n{why}")] {
+            let why = Some(QuestionText::new(why));
+            let advice = Advice::Recommends { answer: 2, why };
+            assert_eq!(recommended(&typed, &options), Ok(Some(advice)), "{typed}");
         }
     }
 

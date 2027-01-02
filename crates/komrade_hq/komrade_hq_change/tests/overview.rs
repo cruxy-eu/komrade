@@ -6,11 +6,11 @@ use komrade_hq_change::overview::{
     Age, ChecksAre, ChecksSaid, Did, Notice, OverviewCommand, OverviewView, Part, Passed, Place,
     Row, StackLine, words,
 };
-use komrade_hq_change::prose::WebPage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState,
     OverviewLayout, Subject, fixtures,
 };
+use komrade_hq_prose::WebPage;
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
 use komrade_review_api::{
     ChangeContent, ChangeSummary, Check, CheckState, Checks, Concern, ContentChange, ContentNow,

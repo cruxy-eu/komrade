@@ -1,14 +1,12 @@
-//! The workspaces of `komrade-dev`: some that its archive has kept, and worktrees in memory, two of which nobody
-//! adopted and two of which hold build directories. Two more are in no project: those of the configured project
-//! `acme/gadgets`, whose rows review seeds.
+//! The workspaces of `komrade-dev`: some that its archive has kept, and worktrees in memory, four of which nobody
+//! adopted and two of which hold build directories. Review seeds the rows of two: `scratch` and `icons` of `gadgets`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use komrade_kernel::{BranchName, RemoteUrl, Repository};
 use komrade_workspaces::{
-    BranchNaming, Checkouts, FindOutsideError, FoundWorktree, InConfiguredProject, Layout,
-    MemoryCheckouts, OutsideProjects, OutsideWorktree, Placement, Workspace, WorkspaceDir,
+    BranchNaming, FoundWorktree, Layout, MemoryCheckouts, Placement, Workspace, WorkspaceDir,
     WorkspaceParts, WorkspaceRepository, WorkspaceTitle, WorktreeKind,
 };
 use komrade_workspaces_server::WorkspacesContext;
@@ -35,7 +33,7 @@ struct Seed {
     origin: Origin,
 }
 
-const SEEDS: [Seed; 5] = [
+const SEEDS: [Seed; 7] = [
     Seed {
         project: "widgets",
         directory: "main",
@@ -76,6 +74,22 @@ const SEEDS: [Seed; 5] = [
         kind: WorktreeKind::Clone,
         origin: Origin::Discovered,
     },
+    Seed {
+        project: "gadgets",
+        directory: "scratch",
+        repository: "github.com/acme/gadgets",
+        branch: "scratch",
+        kind: WorktreeKind::Linked,
+        origin: Origin::Discovered,
+    },
+    Seed {
+        project: "gadgets",
+        directory: "icons",
+        repository: "github.com/acme/gadgets",
+        branch: "feat/icons",
+        kind: WorktreeKind::Linked,
+        origin: Origin::Discovered,
+    },
 ];
 
 /// The files that git tracks in each seeded worktree.
@@ -87,22 +101,6 @@ const TRACKED: [&str; 6] = [
     "src/lib.rs",
     "src/login/session.rs",
 ];
-
-/// The configured project that the worktrees in no project are in, and its directory.
-const CONFIGURED_PROJECT: (&str, &str) = ("acme/gadgets", "/dev/gadgets");
-
-/// The worktrees in no project, by what each is called in the directory of the configured project, with its branch.
-const OUTSIDE: [(&str, &str); 2] = [("scratch", "scratch"), ("icons", "feat/icons")];
-
-fn outside_worktree((directory, branch): (&str, &str)) -> FoundWorktree {
-    let repository: Repository = "github.com/acme/gadgets".parse().expect("a repository");
-    FoundWorktree {
-        path: Path::new(CONFIGURED_PROJECT.1).join(directory),
-        origin: Some(RemoteUrl::ssh(&repository)),
-        branch: Some(BranchName::new(branch).expect("a branch name")),
-        kind: WorktreeKind::Linked,
-    }
-}
 
 impl Seed {
     fn repository(&self) -> Repository {
@@ -166,8 +164,7 @@ pub struct DevWorkspaces {
 
 impl DevWorkspaces {
     pub fn seeded(archive: DevArchive) -> Self {
-        let outside = OUTSIDE.into_iter().map(outside_worktree);
-        let checkouts = MemoryCheckouts::holding(SEEDS.iter().map(Seed::worktree).chain(outside));
+        let checkouts = MemoryCheckouts::holding(SEEDS.iter().map(Seed::worktree));
         for (seed, bytes) in SEEDS.iter().zip([7_516_192_768, 1_288_490_189]) {
             checkouts.build_in(seed.worktree().path, bytes);
         }
@@ -178,30 +175,6 @@ impl DevWorkspaces {
             archive,
             checkouts: Arc::new(checkouts),
         }
-    }
-
-    /// Those of its worktrees that are in no project, for as long as nobody removed them.
-    pub fn outside(&self) -> DevOutside {
-        DevOutside(Arc::clone(&self.checkouts))
-    }
-}
-
-/// The worktrees of `komrade-dev` that are in no project.
-pub struct DevOutside(Arc<MemoryCheckouts>);
-
-impl OutsideProjects for DevOutside {
-    async fn find(&self) -> Result<Vec<OutsideWorktree>, FindOutsideError> {
-        let (name, directory) = CONFIGURED_PROJECT;
-        let found = self.0.find(Path::new(directory), &[]).await;
-        let in_project = |worktree| OutsideWorktree {
-            worktree,
-            configured_project: Some(InConfiguredProject {
-                name: name.to_owned(),
-                aliases: vec!["gadgets".to_owned()],
-                directory: directory.into(),
-            }),
-        };
-        Ok(found.worktrees.into_iter().map(in_project).collect())
     }
 }
 
@@ -224,10 +197,6 @@ impl WorkspacesContext for DevWorkspaces {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
-    use komrade_workspaces::{IfWorkIsLost, WorktreeToRemove};
-
     use super::*;
     use crate::fleet;
 
@@ -241,34 +210,5 @@ mod tests {
             assert!(seed.worktree().path.starts_with(of_the_project.as_path()));
         }
         assert_eq!(kept().count(), 3);
-    }
-
-    #[tokio::test]
-    async fn a_worktree_in_no_project_is_one_until_it_is_removed() {
-        let workspaces = DevWorkspaces::seeded(DevArchive::default());
-        let outside = workspaces.outside();
-        let directory = fleet::directory();
-        let found = outside.find().await.unwrap();
-        let paths: Vec<_> = found.iter().map(|it| it.worktree.path.clone()).collect();
-
-        let removed = WorktreeToRemove {
-            path: paths[1].clone(),
-            if_work_is_lost: IfWorkIsLost::Refuse,
-            named: BTreeSet::new(),
-            merged_at: None,
-        };
-        let within = Path::new(CONFIGURED_PROJECT.1);
-        workspaces
-            .checkouts()
-            .remove(&removed, within)
-            .await
-            .unwrap();
-
-        assert_eq!(paths, [within.join("scratch"), within.join("icons")]);
-        for project in directory.projects() {
-            let around = directory.directory_of(project.name()).unwrap();
-            assert!(paths.iter().all(|path| !path.starts_with(around.as_path())));
-        }
-        assert_eq!(outside.find().await.unwrap(), found[..1]);
     }
 }

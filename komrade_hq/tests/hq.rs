@@ -38,7 +38,7 @@ use komrade_hq_terminal::{
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
 use komrade_review_client::{
-    Attachment, DraftError, Looked, Row, SourceKind, SourceStatus, StampKind, WrittenText,
+    Adoption, Attachment, DraftError, Looked, Row, SourceKind, SourceStatus, StampKind, WrittenText,
 };
 use komrade_walkie_talkie_client::{MailText, Reaches};
 use komrade_workspaces_api::{CloseTab, FileList, LayoutList, PaneTab};
@@ -763,6 +763,34 @@ fn a_tab_that_i_close_is_closed_by_the_daemon_that_keeps_the_layouts() {
         route(Event::Tabs(TabsEvent::LayoutAsked(request.clone()))),
         [Routed::Task(Effect::ChangeLayout(request))]
     );
+}
+
+#[test]
+fn t_opens_a_session_again_after_i_closed_every_tab_of_a_worktree_that_nobody_adopted() {
+    let mut hq = Hq::new();
+    let layouts = StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(1),
+        revision: Revision::INITIAL,
+        state: LayoutList::default(),
+    });
+    hq.handle(Input::Layouts(layouts), morning());
+    let StreamMessage::Snapshot(mut snapshot) = with_another_session(&another_session()) else {
+        panic!("the fixtures are a snapshot");
+    };
+    let is_the_first =
+        |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
+    let mut rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
+    let row = rows.find(|row| row.attachments.iter().any(is_the_first));
+    row.expect("a workspace has the first session").adoption = Some(Adoption::NotAdopted);
+    hq.handle(Input::Review(StreamMessage::Snapshot(snapshot)), morning());
+    press(&mut hq, "cmd-w");
+    press(&mut hq, "cmd-w");
+    assert_eq!(hq.view().tabs.front(), None);
+
+    press(&mut hq, "t");
+    let first = Tab::Session(first_session());
+    assert_eq!(hq.view().tabs.front(), Some(&first));
+    assert_eq!(hq.focus(), Focus::Session);
 }
 
 #[test]
@@ -3616,6 +3644,7 @@ fn says_open(ids: &[&str]) -> Input {
             refs: Vec::new(),
             standing: api::Standing::StandsStill,
             facts: api::Facts::default(),
+            code: vec![],
             asked: api::Asked::Choice {
                 parts: vec![api::Part {
                     text: QuestionText::new("Go on?"),
@@ -4584,14 +4613,47 @@ fn the_journal_is_followed_only_while_its_place_is_in_front() {
 }
 
 #[test]
+fn the_words_of_the_journal_are_typed_in_their_field_and_the_keys_come_back() {
+    let mut hq = at_the_journal();
+    press(&mut hq, "/");
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+    assert_eq!(hq.view().keys_in, Area::Main);
+    for key in ["j", "a", "x"] {
+        assert_eq!(hq.command_for(key), None, "{key} is text");
+    }
+    press(&mut hq, "enter");
+    assert_eq!(hq.focus(), Focus::Tab);
+    assert!(hq.view().journal.selected.is_some());
+}
+
+#[test]
+fn a_menu_of_the_journal_has_the_keys_wherever_they_were_as_the_palette_opened_it() {
+    for before in ["/", "cmd-l"] {
+        let mut hq = at_the_journal();
+        press(&mut hq, before);
+        press(&mut hq, "cmd-k");
+        typed(&mut hq, "filter the journal by who");
+        press(&mut hq, "enter");
+        let at = |hq: &Hq| hq.view().journal.menu.as_ref().map(|it| it.at);
+        assert_eq!(at(&hq), Some(0), "{before}");
+        let row = hq.view().inbox.open.clone();
+
+        press(&mut hq, "j");
+        assert_eq!(at(&hq), Some(1), "{before}");
+        assert_eq!(hq.view().journal.filter.words, "");
+        assert_eq!(hq.view().inbox.open, row);
+    }
+}
+
+#[test]
 fn escape_closes_the_entry_then_leaves_it_and_then_the_journal() {
     let mut hq = at_the_journal();
     assert_eq!(hq.view().keys_in, Area::Main);
     press(&mut hq, "j");
     press(&mut hq, "enter");
-    assert!(hq.view().journal.open.is_some());
+    assert!(hq.view().journal.open().is_some());
     press(&mut hq, "escape");
-    assert!(hq.view().journal.open.is_none());
+    assert!(hq.view().journal.open().is_none());
     assert!(hq.view().journal.selected.is_some());
     press(&mut hq, "escape");
     assert!(hq.view().journal.selected.is_none());

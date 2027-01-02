@@ -66,7 +66,7 @@ use komrade_workspaces::{
     Answer, AskForge, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
     EndOccupantsError, EnrollError, FetchBranchError, ForgeItems, HubProject, IfOneFails, Input,
     LayoutStore, LayoutStoreError, LeftBehind, LeftInError, LookedUp, MadeWorktree, MergedAt,
-    Merges, Occupant, Occupants, Occupied, Output, OutsideProjects, PaneLayout, ReadOccupantsError,
+    Merges, Occupant, Occupants, Occupied, Output, PaneLayout, ReadOccupantsError,
     ReadWorktreeError, RemoveWorktreeError, Request, RequestId, TakeBackError, VacateError, WorkAt,
     WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeIndex, WorktreeToMake,
     WorktreeToRemove, WorktreesNotMade,
@@ -102,12 +102,6 @@ pub trait WorkspacesContext: Send + Sync + 'static {
     /// How the branch of a new workspace is named after its prompt.
     fn branch_naming(&self) -> BranchNaming;
 
-    /// How long after the worktrees in no project were looked for they are looked for again, while somebody follows the
-    /// tree. It leaves with `[projects]`.
-    fn search_outside_every(&self) -> Duration {
-        SEARCH_OUTSIDE_EVERY
-    }
-
     /// How long after a search the next is due, which finds the worktrees that I made and removed by hand.
     fn search_every(&self) -> Duration {
         SEARCH_EVERY
@@ -133,9 +127,6 @@ pub trait WorkspacesContext: Send + Sync + 'static {
 /// A search of twenty checkouts takes milliseconds, and one of a hundred and fifty a second.
 const SEARCH_EVERY: Duration = Duration::from_mins(5);
 
-/// Whoever looks at the tree sees a worktree that was made by hand in no project this soon.
-const SEARCH_OUTSIDE_EVERY: Duration = Duration::from_secs(10);
-
 /// A terminal ends in milliseconds. One request is carried out at a time, so a tmux that hangs would hold up them all.
 const OCCUPANTS_WITHIN: Duration = Duration::from_secs(30);
 
@@ -153,7 +144,8 @@ pub struct WorkspacesServer {
     sizes: Arc<SubjectPublisher<BuildDirectories>>,
     files: Arc<SubjectPublisher<WorktreeFiles>>,
     layouts: Arc<SubjectPublisher<WorkspaceLayouts>>,
-    followed: Arc<FollowedTree>,
+    /// Whether somebody follows the tree.
+    is_followed: Arc<AtomicBool>,
 }
 
 /// The files of each worktree of the tree, read while somebody follows them. A clone reaches the same task.
@@ -168,21 +160,6 @@ pub struct WorktreeFilesServer {
 pub struct LayoutsServer {
     messages: mpsc::UnboundedSender<Message>,
     publisher: Arc<SubjectPublisher<WorkspaceLayouts>>,
-}
-
-/// Whether somebody follows the tree, or what is made of it. The worktrees in no project are looked for only then, and
-/// more often for the tree itself.
-#[derive(Default)]
-struct FollowedTree {
-    is_followed: AtomicBool,
-    /// Whether somebody follows the rows that another feature makes of it.
-    is_followed_elsewhere: AtomicBool,
-}
-
-impl FollowedTree {
-    fn is_looked_at(&self) -> bool {
-        self.is_followed.load(Ordering::SeqCst) || self.is_followed_elsewhere.load(Ordering::SeqCst)
-    }
 }
 
 /// What the workspaces tell without being asked, in the order in which it happened.
@@ -234,15 +211,9 @@ enum Message {
     LookedAt,
     /// Somebody else says that a search is due, also when one runs. Nothing is measured for it.
     SearchNow,
-    /// The same of the worktrees in no project alone.
-    SearchOutsideDue,
-    SearchOutsideNow,
     /// Whether anybody follows the build directories of a project.
-    SizesFollowed(Option<ProjectName>, Followed),
-    Sizes(
-        Option<ProjectName>,
-        oneshot::Sender<Option<Snapshot<BuildSizes>>>,
-    ),
+    SizesFollowed(ProjectName, Followed),
+    Sizes(ProjectName, oneshot::Sender<Option<Snapshot<BuildSizes>>>),
     /// Whether anybody follows the files of the worktree at a path.
     FilesFollowed(PathBuf, Followed),
     Files(PathBuf, oneshot::Sender<Option<Snapshot<Arc<FileList>>>>),
@@ -295,36 +266,13 @@ enum Done {
     LayoutSaved(WorkspaceAddress),
 }
 
-/// Tells the task that a search is due, for as long as somebody holds the workspaces: of the projects, and of what is in
-/// none while somebody looks.
-struct Searches {
-    messages: mpsc::WeakUnboundedSender<Message>,
-    followed: Arc<FollowedTree>,
-}
+/// Tells the task that a search is due, for as long as somebody holds the workspaces.
+struct Searches(mpsc::WeakUnboundedSender<Message>);
 
 impl Controller for Searches {
     async fn reconcile_all(&self) {
-        if let Some(messages) = self.messages.upgrade() {
+        if let Some(messages) = self.0.upgrade() {
             let _ = messages.send(Message::SearchDue);
-            if self.followed.is_looked_at() {
-                let _ = messages.send(Message::SearchOutsideDue);
-            }
-        }
-    }
-}
-
-/// Tells the task that a search of the worktrees in no project is due, while somebody follows the tree.
-struct SearchesOutside {
-    messages: mpsc::WeakUnboundedSender<Message>,
-    followed: Arc<FollowedTree>,
-}
-
-impl Controller for SearchesOutside {
-    async fn reconcile_all(&self) {
-        if self.followed.is_followed.load(Ordering::SeqCst)
-            && let Some(messages) = self.messages.upgrade()
-        {
-            let _ = messages.send(Message::SearchOutsideDue);
         }
     }
 }
@@ -333,8 +281,7 @@ impl WorkspacesServer {
     /// Starts the task that owns the workspaces over `context`, on the runtime that the caller runs on, for
     /// `this_machine`, the hub of `projects`: every one, because the first tree that is stated has these alone.
     ///
-    /// The `occupants`, the `forges` and what is `outside` the projects are not in the context, because other features
-    /// fill them.
+    /// The `occupants` and the `forges` are not in the context, because other features fill them.
     ///
     /// The snapshots of its live state name `run_id`, the run of the daemon.
     /// Its events come out of the [`WorkspacesEvents`] it returns.
@@ -342,7 +289,6 @@ impl WorkspacesServer {
         context: C,
         occupants: impl Occupants + 'static,
         forges: impl Merges + ForgeItems + 'static,
-        outside: impl OutsideProjects + 'static,
         this_machine: MachineName,
         projects: StatedProjects,
         run_id: RunId,
@@ -353,25 +299,14 @@ impl WorkspacesServer {
         let sizes = Arc::new(SubjectPublisher::new());
         let files = Arc::new(SubjectPublisher::new());
         let layouts = Arc::new(SubjectPublisher::new());
-        let followed = Arc::new(FollowedTree::default());
-        let searches = Searches {
-            messages: messages.downgrade(),
-            followed: Arc::clone(&followed),
-        };
+        let searches = Searches(messages.downgrade());
         let mut background = JoinSet::new();
         background.spawn(run(searches, Nudge::new(), context.search_every()));
-        let searches = SearchesOutside {
-            messages: messages.downgrade(),
-            followed: Arc::clone(&followed),
-        };
-        let every = context.search_outside_every();
-        background.spawn(run(searches, Nudge::new(), every));
         let task = Task {
-            workspaces: Workspaces::new(this_machine, context.branch_naming()).looking_outside(),
+            workspaces: Workspaces::new(this_machine, context.branch_naming()),
             context: Arc::new(context),
             occupants: Arc::new(occupants),
             forges: Arc::new(forges),
-            outside: Arc::new(outside),
             work: JoinSet::new(),
             _background: background,
             unread: Unread::default(),
@@ -401,7 +336,7 @@ impl WorkspacesServer {
                 sizes,
                 files,
                 layouts,
-                followed,
+                is_followed: Arc::default(),
             },
             WorkspacesEvents { events },
         )
@@ -425,7 +360,7 @@ impl WorkspacesServer {
             sizes,
             files,
             layouts,
-            followed: Arc::default(),
+            is_followed: Arc::default(),
         }
     }
 
@@ -506,24 +441,6 @@ impl WorkspacesServer {
     /// runs may have passed it, and is done again.
     pub fn search_now(&self) {
         let _ = self.messages.send(Message::SearchNow);
-    }
-
-    /// Looks for the worktrees in no project now, as [`search_now`](Self::search_now) does for the others, while somebody
-    /// looks at them. Whoever begins to has them looked for anyway.
-    pub fn search_outside_now(&self) {
-        if self.followed.is_looked_at() {
-            let _ = self.messages.send(Message::SearchOutsideNow);
-        }
-    }
-
-    /// So many follow the rows that are made of the tree, who do not follow the tree itself. The worktrees in no project
-    /// are looked for as the first of them begins.
-    pub fn followed_elsewhere(&self, followers: usize) {
-        let is_followed = &self.followed.is_followed_elsewhere;
-        let was_followed = is_followed.swap(followers > 0, Ordering::SeqCst);
-        if followers > 0 && !was_followed {
-            let _ = self.messages.send(Message::SearchOutsideNow);
-        }
     }
 }
 
@@ -666,10 +583,7 @@ impl FeatureServer for WorkspacesServer {
     }
 
     fn followers_changed(&self, followers: usize) {
-        let was_followed = self
-            .followed
-            .is_followed
-            .swap(followers > 0, Ordering::SeqCst);
+        let was_followed = self.is_followed.swap(followers > 0, Ordering::SeqCst);
         if followers > 0 && !was_followed {
             // It is taken before the snapshot that this follower is given, which so says that it is searched again.
             let _ = self.messages.send(Message::LookedAt);
@@ -678,11 +592,10 @@ impl FeatureServer for WorkspacesServer {
 }
 
 /// What the task holds.
-struct Task<C, O, M, W> {
+struct Task<C, O, M> {
     context: Arc<C>,
     occupants: Arc<O>,
     forges: Arc<M>,
-    outside: Arc<W>,
     workspaces: Workspaces,
     /// What outputs asked for, each of which ends as the input that answers it, and what is done to build directories.
     work: JoinSet<Box<Done>>,
@@ -719,12 +632,11 @@ struct Task<C, O, M, W> {
     next_request: u64,
 }
 
-impl<C, O, M, W> Task<C, O, M, W>
+impl<C, O, M> Task<C, O, M>
 where
     C: WorkspacesContext,
     O: Occupants + 'static,
     M: Merges + ForgeItems + 'static,
-    W: OutsideProjects + 'static,
 {
     /// Starts with `projects`, then takes one message or the end of one piece of work at a time until every handle is
     /// gone. The live state closes with it, also when it breaks off.
@@ -814,8 +726,6 @@ where
             }
             Message::LookedAt => self.take(Input::LookedAt),
             Message::SearchNow => self.take(Input::SearchNow),
-            Message::SearchOutsideDue => self.take(Input::OutsideDue),
-            Message::SearchOutsideNow => self.take(Input::OutsideNow),
             Message::LeftIn(project, answer) => {
                 // Whoever asked and went away takes no answer.
                 let _ = answer.send(self.workspaces.left_in(&project));
@@ -1088,16 +998,6 @@ where
                     checkouts,
                 }
             }),
-            Output::SearchOutside => {
-                let outside = Arc::clone(&self.outside);
-                self.spawn(async move {
-                    let found = outside.find().await;
-                    if let Err(error) = &found {
-                        tracing::warn!(%error, "the worktrees in no project stay as they were known");
-                    }
-                    Input::OutsideFound { found }
-                });
-            }
             Output::Save { id, workspace } => self.spawn(async move {
                 let saved = context.stores().workspaces().save(&workspace).await;
                 if let Err(error) = &saved {

@@ -13,8 +13,8 @@ use crate::client::Context;
 use crate::client::handed::{Places, UnusableDirectory, usable};
 use crate::client::open::OpenSessionError;
 use crate::client::run::{NotAnswered, Run};
+use crate::shell_names::shell_names;
 use crate::terminals::{PtyTerminals, terminal_name};
-use crate::workspace::shell_names;
 
 /// At which seat a terminal is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,9 +103,8 @@ async fn open_shell<C: Context>(
         .map_err(|error| OpenShellError::NotLoaded {
             reason: error.reason,
         })?;
-    let in_project = ctx.config().projects.name_of(&directory);
     let home = dirs::home_dir();
-    let names = shell_names(home.as_deref(), &directory, in_project.as_deref());
+    let names = shell_names(home.as_deref(), &directory);
     let request = Request::OpenShell {
         names: names.iter().map(terminal_name).collect(),
         directory,

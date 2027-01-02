@@ -59,6 +59,8 @@ mod modes;
 mod mouse;
 mod size;
 mod state;
+#[cfg(any(test, all(feature = "ui", target_os = "macos")))]
+mod symbols;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod ui;
 mod view;
