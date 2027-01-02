@@ -1,14 +1,15 @@
 //! The JSON of the questions on the control plane, fixed.
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
-use komrade_kernel::{ItemNumber, QuestionId, TicketKey};
+use komrade_kernel::{CommitId, ItemNumber, QuestionId, TicketKey};
 use komrade_questions_api::{
-    Advice, Answer, AnswerError, Answered, AnsweredWhere, Ask, AskError, Asked, Asker, Change,
-    Choice, DialogEnded, DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping,
-    LogPage, OneQuestion, OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick,
-    Question, QuestionRef, QuestionText, QuestionsChange, QuestionsOperation, Reached, ReadLog,
-    ReadLogError, ReadQuestion, ReadQuestionError, Sent, Speaker, Standing, StandsStillOn,
-    Terminals, Timestamp, TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer, Waited,
+    Advice, Answer, AnswerError, Answered, AnsweredWhere, Ask, AskError, Asked, AskedCode, Asker,
+    Change, Choice, CodeFrom, CodeLines, CodePiece, CodePlace, CodeShown, DialogEnded,
+    DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping, LogPage, OneQuestion,
+    OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef,
+    QuestionText, QuestionsChange, QuestionsOperation, Reached, ReadLog, ReadLogError,
+    ReadQuestion, ReadQuestionError, Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp,
+    TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer, Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -129,6 +130,7 @@ fn question() -> Question {
             parts: vec![part()],
         },
         facts: Facts::default(),
+        code: vec![],
         asked_at: at(),
     }
 }
@@ -187,6 +189,87 @@ fn what_an_agent_says_around_its_question() {
     );
 }
 
+const COMMIT: &str = "4f2c1e9a0b3d5c7e9f1a2b4c6d8e0f1a3b5c7d9e";
+
+fn place(from: CodeFrom) -> CodePlace {
+    CodePlace {
+        repository: Some("github.com/acme/widgets".parse().expect("a repository")),
+        path: "src/sync.rs".to_owned(),
+        from,
+        first: 88.try_into().expect("a number"),
+    }
+}
+
+#[test]
+fn a_question_has_the_code_that_it_is_about() {
+    let committed = CodeFrom::Commit {
+        commit: CommitId::new(COMMIT).expect("a commit"),
+    };
+    let here = CodePiece {
+        place: place(committed.clone()),
+        lines: CodeLines::Here {
+            text: vec![text("fn sync() {"), text("}")],
+            shown: CodeShown::AsRead,
+        },
+    };
+    let left_out = CodePiece {
+        place: CodePlace {
+            repository: None,
+            ..place(CodeFrom::NotCommitted)
+        },
+        lines: CodeLines::LeftOut { count: 33 },
+    };
+    let code = json!([
+        {
+            "repository": "github.com/acme/widgets",
+            "path": "src/sync.rs",
+            "from": { "is": "commit", "commit": COMMIT },
+            "first": 88,
+            "lines": { "are": "here", "text": ["fn sync() {", "}"], "shown": "as-read" },
+        },
+        {
+            "path": "src/sync.rs",
+            "from": { "is": "not-committed" },
+            "first": 88,
+            "lines": { "are": "left-out", "count": 33 },
+        },
+    ]);
+    let question = Question {
+        code: vec![here, left_out],
+        ..question()
+    };
+    is_written_as(&question, &with(&json!({ "code": code })));
+    is_written_as(&CodeShown::Cleaned, &json!("cleaned"));
+
+    let asked = AskedCode {
+        place: place(committed),
+        lines: vec![text("fn sync() {"), text("}")],
+    };
+    let json = json!({
+        "repository": "github.com/acme/widgets",
+        "path": "src/sync.rs",
+        "from": { "is": "commit", "commit": COMMIT },
+        "first": 88,
+        "lines": ["fn sync() {", "}"],
+    });
+    is_written_as(&asked, &json);
+}
+
+#[test]
+fn what_a_later_version_says_of_code_is_read_all_the_same() {
+    let later = json!({
+        "path": "src/sync.rs",
+        "from": { "is": "stashed", "number": 2 },
+        "first": 88,
+        "lines": { "are": "folded", "count": 2 },
+    });
+    let read: CodePiece = serde_json::from_value(later).expect("read");
+    assert_eq!(read.place.from, CodeFrom::Unknown);
+    assert_eq!(read.lines, CodeLines::Unknown);
+    let shown: CodeShown = serde_json::from_value(json!("coloured")).expect("read");
+    assert_eq!(shown, CodeShown::Unknown);
+}
+
 #[test]
 fn what_a_session_asks_for() {
     let ask = Ask {
@@ -197,6 +280,7 @@ fn what_a_session_asks_for() {
             parts: vec![part()],
         },
         facts: Facts::default(),
+        code: vec![],
         asked_at: at(),
         answered: AnsweredWhere::Here,
         ticket: None,

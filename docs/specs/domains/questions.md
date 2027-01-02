@@ -61,6 +61,9 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 - **The same question that is asked again keeps its first lines.**
   A file on the disk may have changed by then, and that makes it no other question.
 - Its lines are the word of its agent, as all of it is, and nobody compares them with the repository.
+- **The list has the lines of the questions that are open.**
+  Of one that is over, the list and a page of the decision log say where its code is and how many lines it has, and [reading that question](#what-the-feature-serves) brings them.
+- Who asks names the first line and not the last one, which follows from how many there are.
 
 ## The states
 
