@@ -7,8 +7,8 @@ use komrade_control_api::{Feature, OperationRequest};
 use komrade_journal_api::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Budget, Class, EntriesAfter, Entry,
     ForgeQuestion, Head, Journal, JournalChange, JournalOperation, Keeping, Kind, MessageKind,
-    Points, PullRequestBecame, ReadAfter, ReadAfterError, RepliesTo, Subject, Tail, Timestamp,
-    UnreadableEntry, Verdict, WaitsFor,
+    Points, PullRequestBecame, ReadAfter, ReadAfterError, Refusal, RepliesTo, Subject, Tail,
+    Timestamp, UnreadableEntry, Verdict, WaitsFor,
 };
 use komrade_kernel::{CommitId, EntryId, ItemNumber, MessageId};
 use serde::Serialize;
@@ -38,6 +38,7 @@ fn tail(most: usize, entries: impl IntoIterator<Item = Entry>) -> Tail {
         most,
         entries: entries.into_iter().collect(),
         budgets: vec![],
+        refusals: vec![],
     }
 }
 
@@ -721,6 +722,7 @@ fn the_state_and_its_change() {
             "most": 2000,
             "entries": [json],
             "budgets": [],
+            "refusals": [],
         }),
     );
     let reason = "the disk is full".to_owned();
@@ -765,7 +767,40 @@ fn what_is_left_at_a_forge_and_its_change() {
 }
 
 #[test]
-fn a_state_of_an_older_daemon_has_no_budgets() {
+fn a_forge_refuses_until_it_answers_again() {
+    let refusal = |host: &str, until: &str| Refusal {
+        host: host.parse().expect("a host"),
+        until: at(until),
+    };
+    let refuses = |refusal| JournalChange::ForgeRefuses { refusal };
+    let json = json!({ "host": "github.com", "until": LATER });
+    is_written_as(
+        &refuses(refusal("github.com", LATER)),
+        &json!({ "change": "forge-refuses", "refusal": json }),
+    );
+    let host = "github.com".parse().expect("a host");
+    let answers = JournalChange::ForgeAnswersAgain { host };
+    is_written_as(
+        &answers,
+        &json!({ "change": "forge-answers-again", "host": "github.com" }),
+    );
+
+    let mut tail = tail(2000, []);
+    for (host, until) in [
+        ("github.com", AT),
+        ("git.example.org", AT),
+        ("github.com", LATER),
+    ] {
+        tail.apply(refuses(refusal(host, until)));
+    }
+    let other = refusal("git.example.org", AT);
+    assert_eq!(tail.refusals, [other.clone(), refusal("github.com", LATER)]);
+    tail.apply(answers);
+    assert_eq!(tail.refusals, [other]);
+}
+
+#[test]
+fn a_state_of_an_older_daemon_has_no_budgets_and_no_refusals() {
     let older = json!({
         "journal": "7f3a9c", "started": 1, "keeping": { "is": "kept" }, "most": 2000, "entries": [],
     });

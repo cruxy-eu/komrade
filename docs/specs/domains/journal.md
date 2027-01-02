@@ -218,7 +218,7 @@ flowchart LR
   An answer says whether its entries are kept, and `komrade journal` names none of them while they are not.
 - **The tail is live state.**
   The journal's live stream sends the last entries, then each new one as it is kept, as every feature of the control plane does.
-  With it comes the [last budget of each forge](#the-budget-of-a-forge), and in the target the totals per kind and hour.
+  With it come the [last budget of each forge](#the-budget-of-a-forge) and until when it refuses, and in the target the totals per kind and hour.
 - **A reader filters.**
   By kind, actor, machine, subject, conversation, and words in any order.
   A filter is the reader's own: the journal keeps everything and sends what is asked.
@@ -228,8 +228,13 @@ flowchart LR
 - **The live state says what each forge said last of its budget**: what was left, out of how much, when it is full again, and when it said so.
   The daemon takes it from the `forge-asked` entries as it shows them, and sends it right after the entry.
 - **It stays when its entry leaves the tail**, for as long as the daemon runs.
-- **An answer that does not say what is left changes nothing**, and neither does a forge that refuses or cannot be reached.
+- **An answer that does not say what is left changes nothing in the budget**, and neither does a forge that refuses or cannot be reached.
   What it said before is still the last that is known.
+  An answer that is of no use and still says what is left does count, because the question may have cost points.
+- **The live state also says until when a forge refuses**, as it said last.
+  What was left says nothing of that: `gh` or an agent can use up the same login.
+  The refusal stays until the forge answers, or its moment is over, which whoever shows it can tell by a clock.
+  A question that got no answer does not end it.
 - **A forge that never says it has none.**
 - **After a restart it is what the tail says**, the last [`journal.tail`](#retention) entries.
   A forge that said it only before those has none until it is asked again and says so.
@@ -239,7 +244,7 @@ flowchart LR
 - **Where a forge counts me in several budgets, it is the one of the last question.**
   So what is left can go up, as it can [from one entry to the next](#kinds).
 
-The feature `journal` serves this on the control plane: the operation `read` (the entries after one of them; by a filter in the target) and the live state (`tail`, `totals`, `budgets`).
+The feature `journal` serves this on the control plane: the operation `read` (the entries after one of them; by a filter in the target) and the live state (`tail`, `totals`, `budgets`, `refusals`).
 `komrade journal` prints the tail and follows it, for me and for my scripts.
 
 ### Who reads it

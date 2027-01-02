@@ -12,6 +12,15 @@ pub(crate) fn tail(journal: &core::Journal) -> api::Tail {
         most: journal.config().tail.get(),
         entries: journal.tail().map(entry).collect(),
         budgets: journal.budgets().map(budget).collect(),
+        refusals: journal.refusals().map(refusal).collect(),
+    }
+}
+
+pub(crate) fn refusal(refusal: &core::Refusal) -> api::Refusal {
+    let core::Refusal { host, until } = refusal;
+    api::Refusal {
+        host: host.clone(),
+        until: *until,
     }
 }
 

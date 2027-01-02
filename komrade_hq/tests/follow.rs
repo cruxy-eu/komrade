@@ -3090,6 +3090,7 @@ impl FeatureServer for MyJournal {
             most: 2000,
             entries: [happened(1)].into(),
             budgets: vec![],
+            refusals: vec![],
         }))
     }
 

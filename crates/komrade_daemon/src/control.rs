@@ -1060,7 +1060,10 @@ pub(crate) mod tests {
                 }
                 StreamMessage::Change(change) => match change.change {
                     JournalChange::EntryAdded { entry } => kinds.push(entry.kind),
-                    JournalChange::BudgetChanged { .. } | JournalChange::KeepingChanged { .. } => {}
+                    JournalChange::BudgetChanged { .. }
+                    | JournalChange::ForgeRefuses { .. }
+                    | JournalChange::ForgeAnswersAgain { .. }
+                    | JournalChange::KeepingChanged { .. } => {}
                     JournalChange::Unknown => panic!("this build knows every change"),
                 },
             }

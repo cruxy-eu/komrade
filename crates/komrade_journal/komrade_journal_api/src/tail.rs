@@ -11,7 +11,7 @@ use crate::{Entry, Timestamp};
 /// The live state: the last entries, the oldest first, and what is left at each forge.
 ///
 /// `{ "journal": "7f3a9c", "started": 814, "keeping": { "is": "kept" }, "most": 2000, "entries": [ … ],
-/// "budgets": [ … ] }`
+/// "budgets": [ … ], "refusals": [ … ] }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tail {
     /// Which journal this is. A number means something only next to it.
@@ -28,6 +28,21 @@ pub struct Tail {
     /// none.
     #[serde(default)]
     pub budgets: Vec<Budget>,
+    /// Until when each forge said last that it refuses, by the name of its host, where it has not answered since. An older
+    /// daemon has none.
+    #[serde(default)]
+    pub refusals: Vec<Refusal>,
+}
+
+/// A forge answers nothing until then, as it said last.
+///
+/// `{ "host": "github.com", "until": "2026-12-28T14:51:53Z" }`
+///
+/// What was left before says nothing of it. Once `until` is over the forge may answer again, and nothing tells so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    pub host: ForgeHost,
+    pub until: Timestamp,
 }
 
 /// What was left at a forge after the last question whose answer said so.
@@ -72,6 +87,14 @@ pub enum JournalChange {
     BudgetChanged {
         budget: Budget,
     },
+    /// It comes right after the entry that says it.
+    ForgeRefuses {
+        refusal: Refusal,
+    },
+    /// It answered, whether or not its refusal was over.
+    ForgeAnswersAgain {
+        host: ForgeHost,
+    },
     KeepingChanged {
         keeping: Keeping,
     },
@@ -104,6 +127,18 @@ impl Tail {
                     Ok(at) => self.budgets[at] = budget,
                     Err(at) => self.budgets.insert(at, budget),
                 }
+            }
+            JournalChange::ForgeRefuses { refusal } => {
+                let place = self
+                    .refusals
+                    .binary_search_by(|it| it.host.cmp(&refusal.host));
+                match place {
+                    Ok(at) => self.refusals[at] = refusal,
+                    Err(at) => self.refusals.insert(at, refusal),
+                }
+            }
+            JournalChange::ForgeAnswersAgain { host } => {
+                self.refusals.retain(|it| it.host != host);
             }
             JournalChange::KeepingChanged { keeping } => self.keeping = keeping,
             JournalChange::Unknown => {}

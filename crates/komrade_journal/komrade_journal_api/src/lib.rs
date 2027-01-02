@@ -8,6 +8,7 @@
 //! | [`Tail`], [`JournalChange`] | The live state, and what one part of it is now. |
 //! | [`Keeping`] | Whether what happens now is kept. |
 //! | [`Budget`] | What a forge said was left, the last time that it did. |
+//! | [`Refusal`] | Until when a forge answers nothing. |
 //! | [`Entry`] | What happened: its number, its moment, [who](Actor) did it, [to what](Subject), its [`Class`] and its [`Kind`]. |
 //! | [`words`] | An entry as one line, for whoever shows it. |
 //!
@@ -25,7 +26,7 @@ pub use entry::{
     MessageKind, Points, PullRequestBecame, RepliesTo, Subject, Verdict, WaitsFor,
 };
 pub use operation::{EntriesAfter, JournalOperation, ReadAfter, ReadAfterError, UnreadableEntry};
-pub use tail::{Budget, JournalChange, Keeping, Tail};
+pub use tail::{Budget, JournalChange, Keeping, Refusal, Tail};
 
 use komrade_control_api::Feature;
 

@@ -257,6 +257,51 @@ async fn a_follower_is_told_what_is_left_at_a_forge_and_who_comes_later_has_it_t
 }
 
 #[tokio::test]
+async fn a_follower_is_told_that_a_forge_refuses_and_that_it_answers_again() {
+    let served = Served::start(10, 256).await;
+    let mut stream = served.client().follow().await.expect("a stream");
+    let StreamMessage::Snapshot(Snapshot { mut state, .. }) = next(&mut stream).await else {
+        panic!("the snapshot comes first");
+    };
+    let host: komrade_kernel::ForgeHost = "github.com".parse().expect("a host");
+    let until: Timestamp = "2026-12-28T14:51:53Z".parse().expect("a moment");
+    let refusal = client::Refusal {
+        host: host.clone(),
+        until,
+    };
+    for (outcome, says) in [
+        (
+            AskOutcome::MustWait { until },
+            JournalChange::ForgeRefuses { refusal },
+        ),
+        (
+            AskOutcome::Answered { points: None },
+            JournalChange::ForgeAnswersAgain { host: host.clone() },
+        ),
+    ] {
+        served.journal.record(Happened {
+            actor: Some(Actor::Daemon),
+            subject: Some(Subject::Forge { host: host.clone() }),
+            kind: Kind::ForgeAsked {
+                question: ForgeQuestion::PullRequests,
+                because: AskedBecause::ToldToAsk,
+                took_ms: 412,
+                outcome,
+            },
+        });
+        let (_, entry) = added(&mut stream).await;
+        let entry = Box::new(entry);
+        state.apply(JournalChange::EntryAdded { entry });
+        let StreamMessage::Change(change) = next(&mut stream).await else {
+            panic!("it comes after its entry");
+        };
+        assert_eq!(change.change, says);
+        state.apply(change.change);
+        assert_eq!(served.client().tail().await, Ok(state.clone()));
+    }
+}
+
+#[tokio::test]
 async fn an_entry_says_who_did_what_to_what() {
     let served = Served::start(2, 256).await;
     let address: komrade_kernel::WorkspaceAddress = "kp/0.19/radio".parse().expect("an address");

@@ -249,6 +249,15 @@ impl Shared {
                     self.publish(&mut held, JournalChange::BudgetChanged { budget });
                     continue;
                 }
+                Output::Refuses(refusal) => {
+                    let refusal = wire::refusal(&refusal);
+                    self.publish(&mut held, JournalChange::ForgeRefuses { refusal });
+                    continue;
+                }
+                Output::AnswersAgain(host) => {
+                    self.publish(&mut held, JournalChange::ForgeAnswersAgain { host });
+                    continue;
+                }
                 Output::Keeping(keeping) => {
                     match &keeping {
                         Keeping::Kept => tracing::info!("the journal is kept again"),
