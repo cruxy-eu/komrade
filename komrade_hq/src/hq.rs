@@ -875,7 +875,8 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::MayBeInTheArchive { question, reason }) => {
             vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("question:{}", question.as_str())),
-                tone: ToastTone::Warning,
+                // Nothing else says it, and I have to do something.
+                tone: ToastTone::Failed,
                 title: "The question may still be in the archive".to_owned(),
                 reason: format!(
                     "{reason}. `komrade delete-question {question}` deletes it again, and says when it is gone."
@@ -893,6 +894,19 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::FieldEntered) => goes_to_a_field(Focus::TextInPlace),
         Event::Questions(QuestionsEvent::FieldLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
+        Event::Questions(QuestionsEvent::NotAnsweredIsOver { question, nth }) => {
+            let about = ToastSubject::new(format!("answer:{}:{nth}", question.as_str()));
+            vec![Routed::Shell(ShellInput::Unsay(about))]
+        }
+        Event::Questions(QuestionsEvent::WentWithItsQuestion { question }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("answer:{}", question.as_str())),
+                tone: ToastTone::Failed,
+                title: "Your answer was not sent".to_owned(),
+                reason: "Its question was deleted.".to_owned(),
+                button: None,
+            }))]
         }
         Event::Questions(QuestionsEvent::NotAnswered {
             question,

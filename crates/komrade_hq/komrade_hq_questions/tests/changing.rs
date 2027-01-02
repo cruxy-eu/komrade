@@ -3,9 +3,9 @@
 use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
-    Another, AnswerIs, AnswerOutcome, Field, Filter, ItemId, LogSaid, PartGiven, QuestionText,
-    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, RowView, Shown,
-    Undoing, WritingIs, fixtures, words,
+    Another, AnswerIs, AnswerOutcome, Deletion, Field, Filter, ItemId, LogSaid, PartGiven,
+    QuestionText, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, RowView,
+    Shown, Undoing, WritingIs, fixtures, words,
 };
 use komrade_hq_shell::{Focus, Timestamp, Zone};
 use komrade_kernel::SessionId;
@@ -671,4 +671,37 @@ fn the_one_that_counts_is_the_answer_and_the_first_one_is_below_it() {
     assert_eq!(says, "Your answer before", "it is no time of this one");
     let events = state.handle(QuestionsInput::TimePassed, at(28));
     assert_eq!(answers(&events), [(number(1).as_slice(), Some(at(5)))]);
+}
+
+#[test]
+fn an_answer_that_had_not_left_is_said_to_be_lost_with_its_question() {
+    let mut state = at_it(over(1));
+    does(&mut state, QuestionsCommand::Change, 0);
+    does(&mut state, QuestionsCommand::Choose(2), 1);
+    let deleted = StreamMessage::Change(Change {
+        revision: Revision::new(9),
+        change: QuestionsChange::QuestionDeleted {
+            id: fixtures::id_of("a"),
+        },
+    });
+
+    let events = state.handle(QuestionsInput::Said(deleted), at(2));
+
+    let question = fixtures::id_of("a");
+    let says = QuestionsEvent::WentWithItsQuestion { question };
+    assert!(events.contains(&says), "{events:?}");
+    let later = state.handle(QuestionsInput::TimePassed, at(20));
+    assert_eq!(answers(&later), []);
+}
+
+#[test]
+fn a_question_that_is_being_deleted_takes_no_other_answer() {
+    let mut state = at_it(over(1));
+    does(&mut state, QuestionsCommand::Delete, 1);
+    does(&mut state, QuestionsCommand::DeleteForGood, 2);
+    assert_eq!(row(&state).deletion, Deletion::OnItsWay);
+
+    assert_eq!(row(&state).another, Another::NotOffered);
+    does(&mut state, QuestionsCommand::Change, 3);
+    assert!(!row(&state).takes_an_answer());
 }

@@ -24,7 +24,7 @@ use komrade_hq_inbox::{InboxCommand, QuestionCommand};
 use komrade_hq_journal::ui::JournalPane;
 use komrade_hq_mail::ui::MailPane;
 use komrade_hq_questions::ui::QuestionsPane;
-use komrade_hq_questions::{Filter, ItemId, Look, QuestionsInput};
+use komrade_hq_questions::{Filter, ItemId, Look, QuestionsCommand, QuestionsInput};
 use komrade_hq_shell::{
     Area, Clock, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
     ShownToast, Tab, TabCommand, ToastButton, ToastCommand, ToastTone, Zone,
@@ -803,8 +803,18 @@ impl HqWindow {
         if matches!(keystroke.key.as_str(), "enter" | "escape") && (self.is_held)() {
             return true;
         }
+        let name = keystroke.unparse(OperatingSystem::Mac);
         if self.hq.focus() != Focus::Menu {
-            return false;
+            // ⇥ would take the keys elsewhere before the window hears of it.
+            let Some(command @ Command::Questions(QuestionsCommand::OtherAnswer)) =
+                self.hq.command_for(&name)
+            else {
+                return false;
+            };
+            if !(self.is_held)() {
+                self.command(command, window, cx);
+            }
+            return true;
         }
         let view = self.hq.view();
         let has_the_keys = match (view.palette, view.start) {
@@ -822,7 +832,6 @@ impl HqWindow {
             return true;
         }
         // The keys of the dialog work in each of its fields, which have some of them for themselves.
-        let name = keystroke.unparse(OperatingSystem::Mac);
         if let Some(
             command @ (Command::Start(_) | Command::Inbox(InboxCommand::InTheQuestion(_))),
         ) = self.hq.command_for(&name)
@@ -1820,10 +1829,16 @@ mod tests {
             cx.update(|_, cx| hq.read(cx).hq.view().questions.rows.len())
         };
         let before = rows(&mut cx);
-        cx.simulate_keystrokes("backspace backspace");
+        let presses = |keys: &str, cx: &mut VisualTestContext| {
+            std::thread::sleep(komrade_hq_questions::ANSWERS_REST_FOR.to_std().unwrap());
+            cx.simulate_keystrokes(keys);
+        };
+        presses("backspace backspace", &mut cx);
+        presses("enter", &mut cx);
         cx.run_until_parked();
         assert_eq!(rows(&mut cx), before);
-        cx.simulate_keystrokes("enter");
+        presses("backspace tab", &mut cx);
+        presses("enter", &mut cx);
         cx.run_until_parked();
         assert_eq!(rows(&mut cx), before - 1);
     }

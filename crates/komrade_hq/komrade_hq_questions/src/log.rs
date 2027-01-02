@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use komrade_hq_shell::Timestamp;
 use komrade_kernel::QuestionId;
 use komrade_questions_api::{LogPage, Over, ReadLog};
 
@@ -22,6 +23,14 @@ pub enum LogSaid {
     },
 }
 
+/// Which daemon was asked for what is on the way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum AskedOf {
+    #[default]
+    TheOneThatRuns,
+    AnEarlierOne,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Log {
     kept: Kept,
@@ -36,6 +45,7 @@ pub(crate) struct Log {
     unreadable: BTreeSet<QuestionId>,
     not_read: Option<String>,
     on_the_way: Option<ReadLog>,
+    asked_of: AskedOf,
     /// Whether what I read before may have changed since without anybody telling it.
     was_not_told: bool,
     /// Those before this one were read, and are to be read again.
@@ -78,6 +88,11 @@ impl Log {
     /// The stream begins anew, and says only what ended a moment ago: an answer to an older one may have changed meanwhile.
     pub(crate) fn was_not_told(&mut self) {
         self.was_not_told = !self.read.is_empty();
+    }
+
+    /// Another daemon runs now, and what is on the way may be from the one before.
+    pub(crate) fn is_another_daemon(&mut self) {
+        self.asked_of = AskedOf::AnEarlierOne;
     }
 
     /// The question `id` was deleted. I go on to the one after it.
@@ -132,10 +147,7 @@ impl Log {
                     *same = row;
                     continue;
                 }
-                let is_not_after = |it: &RowView| match &it.is {
-                    RowIs::Decided(ended) => ended.at <= at,
-                    RowIs::Open { .. } | RowIs::Left => false,
-                };
+                let is_not_after = |it: &RowView| ended_at(it).is_some_and(|it| it <= at);
                 match self.rows.iter().position(is_not_after) {
                     Some(place) => self.rows.insert(place, row),
                     // It is among the older ones, which are read as a whole.
@@ -187,6 +199,7 @@ impl Log {
 
     fn asks(&mut self, read: ReadLog) -> Option<ReadLog> {
         self.on_the_way = Some(read.clone());
+        self.asked_of = AskedOf::TheOneThatRuns;
         Some(read)
     }
 
@@ -196,6 +209,11 @@ impl Log {
             return None;
         }
         self.on_the_way = None;
+        match (self.asked_of, &read.before) {
+            (AskedOf::TheOneThatRuns, _) => {}
+            (AskedOf::AnEarlierOne, None) => return self.read_the_last(),
+            (AskedOf::AnEarlierOne, Some(_)) => return self.asks(read.clone()),
+        }
         self.not_read = None;
         match said {
             LogSaid::Page(page) => {
@@ -303,13 +321,17 @@ impl Log {
         else {
             return;
         };
-        let last = rows.last().filter(|_| older.is_some());
-        let to = last.and_then(|it| place(&it.question.id));
-        let to = to.unwrap_or(self.read.len() - 1);
-        let is_in_it = |id: &ItemId| rows.iter().any(|it| it.question.id == *id);
-        let gone = self.read.iter().take(to + 1).skip(from + 1);
-        let gone = gone.map(|it| it.question.id.clone());
-        let gone: Vec<_> = gone.filter(|it| !is_in_it(it)).collect();
+        let last = rows.last().and_then(ended_at);
+        // The part says nothing of what ended before its last one, unless nothing is older.
+        let is_of_it = |row: &RowView| match (older, last) {
+            (None, _) => true,
+            (Some(_), Some(last)) => ended_at(row).is_some_and(|it| it > last),
+            (Some(_), None) => false,
+        };
+        let is_in_it = |row: &RowView| rows.iter().any(|it| it.question.id == row.question.id);
+        let gone = self.read.iter().skip(from + 1);
+        let gone = gone.filter(|it| is_of_it(it) && !is_in_it(it));
+        let gone: Vec<_> = gone.map(|it| it.question.id.clone()).collect();
         gone.iter().for_each(|it| self.takes_out(it));
     }
 
@@ -317,8 +339,14 @@ impl Log {
     fn take_again(&mut self, rows: Vec<RowView>, older: Option<QuestionId>) {
         for row in rows {
             let mut read = self.read.iter_mut();
-            match read.find(|it| it.question.id == row.question.id) {
-                Some(same) => *same = row,
+            if let Some(same) = read.find(|it| it.question.id == row.question.id) {
+                *same = row;
+                continue;
+            }
+            let is_before = |it: &RowView| ended_at(it) < ended_at(&row);
+            match self.read.iter().position(is_before) {
+                // It was deleted, and the next daemon has it again.
+                Some(place) => self.read.insert(place, row),
                 // The parts begin elsewhere now, so this one goes further than the last did.
                 None => {
                     self.read.push(row);
@@ -340,5 +368,12 @@ impl Log {
         if !self.rows.iter().any(|it| at == Some(&it.question.id)) {
             self.select_the_first();
         }
+    }
+}
+
+fn ended_at(row: &RowView) -> Option<Timestamp> {
+    match &row.is {
+        RowIs::Decided(ended) => Some(ended.at),
+        RowIs::Open { .. } | RowIs::Left => None,
     }
 }

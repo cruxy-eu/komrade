@@ -106,6 +106,14 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
     )
     .with_keys("⌫", &["backspace"]),
     Named::new(
+        "Go to the other answer",
+        Group::Questions,
+        Kind::Moves,
+        QuestionsCommand::OtherAnswer,
+        QuestionsState::is_asked_to_delete,
+    )
+    .with_keys("⇥", &["tab", "shift-tab"]),
+    Named::new(
         "Go to the session that asks",
         Group::Questions,
         Kind::Often,

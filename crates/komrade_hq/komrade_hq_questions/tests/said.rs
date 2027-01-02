@@ -379,6 +379,16 @@ fn a_question_that_ended_stays_on_its_row_and_an_answer_to_it_names_it_also_when
         });
         let reason = told.expect("it is told");
         assert!(reason.contains("Blue"), "{reason}");
+
+        // What I said about it goes with the question.
+        let id = asked("a", 0).question.id;
+        let deleted = QuestionsChange::QuestionDeleted { id: id.clone() };
+        let events = questions.handle(QuestionsInput::Said(change(deleted)), at(5));
+        let over = QuestionsEvent::NotAnsweredIsOver {
+            question: id,
+            nth: 1,
+        };
+        assert!(events.contains(&over), "{events:?}");
     }
 }
 

@@ -964,6 +964,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `A` | What I decided, and back to what is open |
 | `C` | [Changes the answer](#taking-an-answer-back) that its agent has, at a question in `Decided` |
 | `⌫` | [Deletes the question](#deleting-a-question), at one in `Decided`, once I said that I mean it |
+| `⇥` | The other answer, while I am asked whether to delete it |
 | `Space` | All of [the code](#the-briefing) of the question, and back to its first lines |
 | `←` / `→` | Scrolls that code sideways, as two fingers do, and `⇧` with the wheel |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
@@ -998,14 +999,20 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 - **A question in `Decided` can be [deleted for good](questions.md#i-delete-a-question)**, with "Delete" under it, or `⌫`.
   *Assumed*: it is not offered in the table, where the question is not in sight, nor on a row of `Open` whose question ended while I was there.
 - **I am asked once**, in the place of the button: what goes, that nothing brings it back, and that a secret in it has to be replaced in any case.
-  `⏎` or "Delete for good" does it, and `esc` or "Keep it" does not.
-  `⌫` a second time does nothing, and going to another question takes that back.
+  "Keep it" is the answer I am on, each time that it asks, so `⏎` alone never deletes anything, and `esc` keeps the question too.
+  `⇥` goes to "Delete for good", and back.
+  `⌫` a second time does nothing, and going to another question or to another place, such as a safehouse, takes that back.
+  No answer counts for 700 ms after HQ asked, as a key pressed twice would agree to what I did not read.
 - **Every HQ lets go of it at once**, also of its code, of my answer to it and of what I typed there.
-  I am at the table then, at the question that came after it.
+  I am at the table then, at the question that came after it, and so I am whenever the question in sight leaves the log.
 - When the daemon could not delete it, the question says why, and I can do it again.
-  When the archive may still have it, a [toast](#toasts) says so with the command that tries it again, as no list has the question any more.
+- **When the archive may still have it, a [toast](#toasts) says so**, with the command that tries it again, and stays until I dismiss it.
+  That is so as well when the daemon took it off the list, and nobody heard whether the archive did it.
+- **A question that the next daemon has again is shown again**, in its place.
 - One that was deleted while HQ was cut off goes once HQ reads that part of the log again.
-- *Assumed*: while another answer to it is written or on its way, it cannot be deleted from here.
+- An answer of mine that did not leave yet goes with a question that is deleted elsewhere, and a toast says so without what I said.
+  A toast that has what I said to it goes.
+- *Assumed*: while another answer to it is written or on its way, it cannot be deleted from here, and while it is being deleted it takes no other answer.
 
 ### The order
 

@@ -1,10 +1,12 @@
 //! Deleting a question for good, from what is decided.
 
+use std::ops::{Deref, DerefMut};
+
 use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
-    Deletion, DeletionOutcome, Filter, ItemId, LogSaid, Look, QuestionId, QuestionsCommand,
-    QuestionsEvent, QuestionsInput, QuestionsState, Shown, fixtures,
+    Deletion, DeletionAnswer, DeletionOutcome, Filter, ItemId, LogSaid, Look, QuestionId,
+    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, Shown, fixtures,
 };
 use komrade_hq_shell::{Focus, Timestamp};
 use komrade_questions_api::{LogPage, OpenQuestions, QuestionsChange, ReadLog};
@@ -54,22 +56,53 @@ fn does(state: &mut QuestionsState, command: QuestionsCommand) -> Vec<QuestionsE
     state.handle(QuestionsInput::Command(command), at(0))
 }
 
-fn presses(state: &mut QuestionsState, key: &str) -> Vec<QuestionsEvent> {
+/// A window, in which a second goes by before each key.
+struct Desk {
+    questions: QuestionsState,
+    now: Timestamp,
+}
+
+impl Deref for Desk {
+    type Target = QuestionsState;
+
+    fn deref(&self) -> &QuestionsState {
+        &self.questions
+    }
+}
+
+impl DerefMut for Desk {
+    fn deref_mut(&mut self) -> &mut QuestionsState {
+        &mut self.questions
+    }
+}
+
+fn presses(state: &mut Desk, key: &str) -> Vec<QuestionsEvent> {
+    state.now += TimeDelta::seconds(1);
+    presses_at_once(state, key)
+}
+
+fn presses_at_once(state: &mut Desk, key: &str) -> Vec<QuestionsEvent> {
     let back = state.goes_back_by(key);
     let command = state.command_for(key, Focus::Tab).or(back);
-    command.map_or_else(Vec::new, |it| does(state, it))
+    let now = state.now;
+    command.map_or_else(Vec::new, |it| {
+        state.handle(QuestionsInput::Command(it), now)
+    })
 }
 
 /// `Decided` in front, with nothing read yet and the daemon telling of nothing that ended.
-fn at_decided() -> QuestionsState {
-    let mut state = QuestionsState::default();
+fn at_decided() -> Desk {
+    let mut state = Desk {
+        questions: QuestionsState::default(),
+        now: at(0),
+    };
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     does(&mut state, QuestionsCommand::Show(Filter::Decided));
     state
 }
 
 /// The same, at the question `id` of the whole log.
-fn at_the(id: &QuestionId) -> QuestionsState {
+fn at_the(id: &QuestionId) -> Desk {
     let mut state = at_decided();
     reads(&mut state, ReadLog::default(), LogSaid::Page(log()));
     does(
@@ -109,6 +142,16 @@ fn is_deleted_elsewhere(state: &mut QuestionsState, id: &QuestionId) -> Vec<Ques
     state.handle(QuestionsInput::Said(deleted), at(1))
 }
 
+/// The stream begins anew, with the daemon of this `run`.
+fn begins_anew(state: &mut QuestionsState, run: u64) {
+    let anew = StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(run),
+        revision: Revision::new(1),
+        state: OpenQuestions::default(),
+    });
+    state.handle(QuestionsInput::Said(anew), at(5));
+}
+
 fn without(id: &QuestionId) -> Vec<QuestionId> {
     all().into_iter().filter(|it| it != id).collect()
 }
@@ -121,13 +164,15 @@ fn i_am_asked_once_and_the_key_that_asks_does_not_delete() {
 
     for _ in 0..2 {
         assert_eq!(presses(&mut state, "backspace"), []);
-        assert_eq!(stands(&state), Deletion::IsAsked);
+        let at = DeletionAnswer::KeepIt;
+        assert_eq!(stands(&state), Deletion::IsAsked { at });
     }
     assert_eq!(presses(&mut state, "escape"), []);
     assert_eq!(stands(&state), Deletion::Offered);
     assert_eq!(presses(&mut state, "enter"), []);
 
     presses(&mut state, "backspace");
+    presses(&mut state, "tab");
     let deletes = QuestionsEvent::Deletes {
         question: id.clone(),
     };
@@ -135,6 +180,30 @@ fn i_am_asked_once_and_the_key_that_asks_does_not_delete() {
     assert_eq!(stands(&state), Deletion::OnItsWay);
     assert_eq!(presses(&mut state, "backspace"), []);
     assert_eq!(presses(&mut state, "enter"), []);
+}
+
+#[test]
+fn it_starts_on_keeping_the_question_each_time_that_it_asks() {
+    let id = all()[1].clone();
+    let mut state = at_the(&id);
+    let keep = Deletion::IsAsked {
+        at: DeletionAnswer::KeepIt,
+    };
+
+    presses(&mut state, "backspace");
+    assert_eq!(presses(&mut state, "enter"), []);
+    assert_eq!(stands(&state), Deletion::Offered);
+
+    presses(&mut state, "backspace");
+    presses(&mut state, "tab");
+    let at = DeletionAnswer::DeleteForGood;
+    assert_eq!(stands(&state), Deletion::IsAsked { at });
+    presses(&mut state, "shift-tab");
+    assert_eq!(stands(&state), keep);
+    presses(&mut state, "tab");
+    presses(&mut state, "escape");
+    presses(&mut state, "backspace");
+    assert_eq!(stands(&state), keep);
 }
 
 #[test]
@@ -157,6 +226,7 @@ fn a_question_that_is_deleted_is_gone_and_what_was_asked_for_before_brings_nothi
     let id = all()[1].clone();
     let mut state = at_the(&id);
     presses(&mut state, "backspace");
+    presses(&mut state, "tab");
     presses(&mut state, "enter");
     // Asked for before it was deleted.
     does(&mut state, QuestionsCommand::Show(Filter::Open));
@@ -202,6 +272,7 @@ fn a_question_that_was_not_deleted_says_why_and_can_be_deleted_again() {
     let id = all()[1].clone();
     let mut state = at_the(&id);
     presses(&mut state, "backspace");
+    presses(&mut state, "tab");
     presses(&mut state, "enter");
     let failed = DeletionOutcome::NotDeleted {
         reason: "no daemon answers".to_owned(),
@@ -212,11 +283,145 @@ fn a_question_that_was_not_deleted_says_why_and_can_be_deleted_again() {
     let reason = "no daemon answers".to_owned();
     assert_eq!(stands(&state), Deletion::NotDeleted { reason });
     presses(&mut state, "backspace");
+    presses(&mut state, "tab");
     assert_eq!(presses(&mut state, "enter").len(), 1);
-    // The daemon did it, though nobody heard its answer.
+}
+
+#[test]
+fn when_the_request_fails_for_a_question_that_left_the_list_that_is_said() {
+    let id = all()[1].clone();
+    let mut state = at_the(&id);
+    presses(&mut state, "backspace");
+    presses(&mut state, "tab");
+    presses(&mut state, "enter");
+    // The daemon takes it off the list before the archive does it.
     is_deleted_elsewhere(&mut state, &id);
-    came(&mut state, &id, failed);
+    let reason = "no daemon answers".to_owned();
+    let failed = DeletionOutcome::NotDeleted {
+        reason: reason.clone(),
+    };
+
+    let question = id.clone();
+    let says = QuestionsEvent::MayBeInTheArchive { question, reason };
+    assert_eq!(came(&mut state, &id, failed), [says]);
     assert_eq!(rows(&state), without(&id));
+}
+
+#[test]
+fn a_question_that_the_next_daemon_has_again_is_shown_again() {
+    let all = all();
+    let mut state = at_decided();
+    begins_anew(&mut state, 1);
+    reads(&mut state, ReadLog::default(), LogSaid::Page(log()));
+    is_deleted_elsewhere(&mut state, &all[1]);
+    does(&mut state, QuestionsCommand::Show(Filter::Open));
+    does(&mut state, QuestionsCommand::Show(Filter::Decided));
+
+    begins_anew(&mut state, 2);
+
+    // Asked for before, so it is the page of the daemon that is gone.
+    let again = QuestionsEvent::LogAsked(ReadLog::default());
+    let old = part(&without(&all[1]), None);
+    assert_eq!(reads(&mut state, ReadLog::default(), old), [again]);
+    reads(&mut state, ReadLog::default(), LogSaid::Page(log()));
+    assert_eq!(rows(&state), all);
+}
+
+#[test]
+fn one_that_is_back_in_an_older_part_has_its_place_there() {
+    let all = all();
+    let mut state = at_decided();
+    begins_anew(&mut state, 1);
+    let first = || part(&all[..1], Some(&all[0]));
+    // The stream began while the first part was on its way, so it is read once more.
+    reads(&mut state, ReadLog::default(), first());
+    reads(&mut state, ReadLog::default(), first());
+    does(&mut state, QuestionsCommand::ShowOlder);
+    reads(&mut state, before(&all[0]), part(&all[1..], None));
+    is_deleted_elsewhere(&mut state, &all[1]);
+
+    begins_anew(&mut state, 2);
+    reads(&mut state, ReadLog::default(), first());
+    reads(&mut state, before(&all[0]), part(&all[1..], None));
+
+    assert_eq!(rows(&state), all);
+}
+
+#[test]
+fn a_part_of_which_nothing_can_be_read_takes_out_nothing() {
+    let all = all();
+    let mut state = at_decided();
+    begins_anew(&mut state, 1);
+    let first = || part(&all[..1], Some(&all[0]));
+    // The stream began while the first part was on its way, so it is read once more.
+    reads(&mut state, ReadLog::default(), first());
+    reads(&mut state, ReadLog::default(), first());
+    does(&mut state, QuestionsCommand::ShowOlder);
+    reads(&mut state, before(&all[0]), part(&all[1..], None));
+
+    begins_anew(&mut state, 1);
+    reads(&mut state, ReadLog::default(), first());
+    reads(&mut state, before(&all[0]), part(&[], Some(&all[1])));
+
+    assert_eq!(rows(&state), all);
+}
+
+#[test]
+fn a_key_that_i_press_twice_does_not_agree() {
+    let id = all()[1].clone();
+    let mut state = at_the(&id);
+    let asked = |at| Deletion::IsAsked { at };
+    let (keep, delete) = (DeletionAnswer::KeepIt, DeletionAnswer::DeleteForGood);
+
+    // Both answers rest, also when I press the button.
+    presses(&mut state, "backspace");
+    assert_eq!(presses_at_once(&mut state, "enter"), []);
+    assert_eq!(stands(&state), asked(keep));
+    presses_at_once(&mut state, "tab");
+    assert_eq!(presses_at_once(&mut state, "enter"), []);
+    let now = state.now;
+    let button = QuestionsInput::Command(QuestionsCommand::DeleteForGood);
+    assert_eq!(state.handle(button, now), []);
+    assert_eq!(stands(&state), asked(delete));
+    assert_eq!(presses(&mut state, "enter").len(), 1);
+}
+
+#[test]
+fn a_question_that_came_into_sight_just_now_is_not_asked_about() {
+    let id = all()[1].clone();
+    let mut state = at_the(&id);
+    presses_at_once(&mut state, "backspace");
+    assert_eq!(stands(&state), Deletion::Offered);
+}
+
+#[test]
+fn when_the_question_in_sight_leaves_the_log_i_am_at_the_table() {
+    let id = all()[1].clone();
+    let mut state = at_the(&id);
+    does(&mut state, QuestionsCommand::Show(Filter::Open));
+    does(&mut state, QuestionsCommand::Show(Filter::Decided));
+    does(
+        &mut state,
+        QuestionsCommand::GoTo(ItemId::Question(id.clone())),
+    );
+    assert_eq!(state.view().look, Look::WithTheQuestion);
+
+    reads(&mut state, ReadLog::default(), part(&without(&id), None));
+
+    assert_eq!(rows(&state), without(&id));
+    assert_eq!(state.view().look, Look::Table);
+    presses(&mut state, "backspace");
+    assert_eq!(stands(&state), Deletion::Offered);
+}
+
+#[test]
+fn a_visit_to_another_place_takes_back_what_i_am_asked() {
+    let id = all()[1].clone();
+    let mut state = at_the(&id);
+    presses(&mut state, "backspace");
+    state.handle(QuestionsInput::Shown(Shown::BehindAnotherPlace), at(3));
+    state.handle(QuestionsInput::Shown(Shown::List), at(4));
+    assert_eq!(stands(&state), Deletion::Offered);
 }
 
 #[test]
@@ -224,6 +429,7 @@ fn one_that_may_be_in_the_archive_still_is_gone_here_and_that_is_said() {
     let id = all()[1].clone();
     let mut state = at_the(&id);
     presses(&mut state, "backspace");
+    presses(&mut state, "tab");
     presses(&mut state, "enter");
     let reason = "the disk is full".to_owned();
     let outcome = DeletionOutcome::MayBeInTheArchive {
@@ -282,12 +488,7 @@ fn what_was_deleted_while_the_daemon_was_away_goes_when_its_part_is_read_again()
     assert_eq!(rows(&state), all);
 
     // The stream begins anew, and a question of the older part is gone.
-    let anew = StreamMessage::Snapshot(Snapshot {
-        run: RunId::from_random_bits(7),
-        revision: Revision::new(1),
-        state: OpenQuestions::default(),
-    });
-    state.handle(QuestionsInput::Said(anew), at(5));
+    begins_anew(&mut state, 1);
     let mut left = all[2..].to_vec();
     let gone = left.remove(0);
     let first = part(&all[..2], Some(&all[1]));
