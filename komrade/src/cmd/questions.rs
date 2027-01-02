@@ -3,6 +3,7 @@
 //! The daemon makes the list. This prints it, with what an agent wrote behind `>`, so that none of it looks like a line of
 //! komrade.
 
+mod delete;
 mod log;
 
 use std::collections::BTreeSet;
@@ -22,6 +23,8 @@ use komrade_questions_client::{
 };
 use serde::Serialize;
 use tokio::time::Instant;
+
+pub use delete::{DeleteQuestionArgs, delete_question};
 
 use crate::cmd::Heard;
 use crate::cmd::radio::{ago, line_width};
@@ -780,8 +783,8 @@ fn opened_by(asker: &Asker) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use komrade_control_api::{Actor, RunId, Token};
     use komrade_control_server::{
@@ -847,6 +850,7 @@ mod tests {
 
     struct Daemon {
         went_on: Arc<AtomicBool>,
+        store: core::MemoryQuestionStore,
         _server: ControlServer,
     }
 
@@ -907,7 +911,7 @@ mod tests {
         let run = RunId::from_random_bits(7);
         let store = core::MemoryQuestionStore::new();
         let askers = WentOn(Arc::clone(&went_on));
-        let started = QuestionsServer::start(askers, NoMail, store, config, run).await;
+        let started = QuestionsServer::start(askers, NoMail, store.clone(), config, run).await;
         let (questions, _) = started.unwrap();
         let ask = core::Ask {
             id: id(),
@@ -931,6 +935,7 @@ mod tests {
         let listener = UnixListener::bind(socket).unwrap();
         Daemon {
             went_on,
+            store,
             _server: ControlServer::start(plane, listener),
         }
     }
@@ -1079,6 +1084,62 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let agent = ControlPlane::showing(at(&socket), token).unwrap();
         let refused = log::read(&agent, None).await.unwrap_err().to_string();
         assert!(refused.contains("for the user alone"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_question_is_deleted_once_it_is_over_and_i_agreed() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let of_it = daemon_at(&socket).await;
+        let daemon = ControlPlane::at(at(&socket)).unwrap();
+        let refused = delete::deleted(&daemon, id(), &|_| panic!("nobody is asked")).await;
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("is open"), "{refused}");
+
+        of_it.went_on.store(true, Ordering::SeqCst);
+        while !daemon
+            .questions()
+            .list()
+            .await
+            .unwrap()
+            .questions
+            .is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let asked = Mutex::new(String::new());
+        let refuse = |it: &str| {
+            it.clone_into(&mut asked.lock().unwrap());
+            false
+        };
+        let said = delete::deleted(&daemon, id(), &refuse).await.unwrap();
+        assert_eq!(said, "Aborted.");
+        let asked = asked.into_inner().unwrap();
+        assert!(asked.contains("How do people log in?"), "{asked}");
+        assert!(asked.contains("has to be replaced"), "{asked}");
+        assert!(log::one(&daemon, id()).await.is_ok(), "it is still there");
+
+        // The archive has it after the first time, and the command can be repeated until it has not.
+        of_it.store.fails("the disk is full");
+        for agree in [true, false] {
+            let refused = delete::deleted(&daemon, id(), &|_| agree).await;
+            let refused = refused.unwrap_err().to_string();
+            assert!(refused.contains("may still be in the archive"), "{refused}");
+        }
+        of_it.store.works_again();
+        let said = loop {
+            match delete::deleted(&daemon, id(), &|_| panic!("I agreed")).await {
+                Ok(said) => break said,
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        };
+        assert_eq!(said, "q-4k2m9x7a is deleted.");
+        let gone = log::one(&daemon, id()).await.unwrap_err().to_string();
+        assert!(gone.contains("there is no question"), "{gone}");
+        let nobody = "q-77777777777777777777777777777777".parse().unwrap();
+        let none = delete::deleted(&daemon, nobody, &|_| panic!("there is none")).await;
+        let none = none.unwrap_err().to_string();
+        assert!(none.contains("there is no question"), "{none}");
     }
 
     #[tokio::test]

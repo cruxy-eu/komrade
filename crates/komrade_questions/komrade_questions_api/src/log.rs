@@ -95,7 +95,7 @@ pub enum OneQuestion {
     Over {
         over: Box<Over>,
     },
-    /// It is over, and is nothing that this daemon reads: `{ "is": "unreadable", "reason": "it is damaged" }`.
+    /// It is kept, and is nothing that this daemon reads: `{ "is": "unreadable", "reason": "it is damaged" }`.
     Unreadable {
         reason: String,
     },
@@ -113,6 +113,43 @@ pub enum ReadQuestionError {
     #[error("the decision log could not be read: {reason}")]
     NotRead { reason: String },
     #[error("the daemon refused to read it, for a reason that this komrade does not know")]
+    #[serde(other)]
+    Unknown,
+}
+
+/// `delete-question`: deletes a question that is over, or that cannot be read, with its text, its code and its answers, for good. It is refused to a
+/// session. One that was deleted before is deleted again without an error.
+///
+/// `{ "operation": "delete-question", "id": "q-4k2m9x7a…" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteQuestion {
+    pub id: QuestionId,
+}
+
+impl Operation for DeleteQuestion {
+    type Feature = Questions;
+    const NAME: &'static str = "delete-question";
+    type Answer = ();
+    type Error = DeleteQuestionError;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum DeleteQuestionError {
+    #[error("only the user deletes a question")]
+    NotYours,
+    #[error("there is no question `{id}`")]
+    NoSuchQuestion { id: QuestionId },
+    #[error("`{id}` is open, and its agent waits for the answer")]
+    Open { id: QuestionId },
+    /// It may be there or not, and nothing was deleted.
+    #[error("the decision log could not be read: {reason}")]
+    NotRead { reason: String },
+    /// Nobody is shown it any more, and the archive may still have it. The daemon goes on trying for as long as it
+    /// runs, and where the archive is damaged only when the question is deleted again.
+    #[error("`{id}` may still be in the archive: {reason}")]
+    NotYetForGood { id: QuestionId, reason: String },
+    #[error("the daemon refused to delete it, for a reason that this komrade does not know")]
     #[serde(other)]
     Unknown,
 }

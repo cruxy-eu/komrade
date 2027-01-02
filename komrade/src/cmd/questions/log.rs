@@ -35,15 +35,29 @@ pub(super) async fn read(
 
 /// The question `id`, open or over.
 pub(super) async fn one(daemon: &ControlPlane, id: QuestionId) -> Result<OneQuestion, CmdError> {
+    let read = read_one(daemon, id).await?;
+    Ok(read.map_err(|error| not_read(&error))?)
+}
+
+/// What the daemon says of the question `id`.
+pub(super) async fn read_one(
+    daemon: &ControlPlane,
+    id: QuestionId,
+) -> Result<std::result::Result<OneQuestion, ReadQuestionError>, CmdError> {
     let read = daemon.questions().read_question(id).await;
-    let read = read.map_err(|error| match &error {
+    Ok(read.map_err(|error| match &error {
         SendError::NotProven { reason } => not_known_who_asks(Some(reason)),
         error => daemon.unsent(error),
-    })?;
-    Ok(read.map_err(|error| match error {
-        ReadQuestionError::NotYours => for_the_user_alone(),
-        error => CmdError::failed(format!("Nothing was read: {error}.")),
     })?)
+}
+
+pub(super) fn not_read(error: &ReadQuestionError) -> CmdError {
+    match error {
+        ReadQuestionError::NotYours => for_the_user_alone(),
+        ReadQuestionError::NoSuchQuestion { .. }
+        | ReadQuestionError::NotRead { .. }
+        | ReadQuestionError::Unknown => CmdError::failed(format!("Nothing was read: {error}.")),
+    }
 }
 
 /// The questions by the day on which each ended, in the time of `zone`.

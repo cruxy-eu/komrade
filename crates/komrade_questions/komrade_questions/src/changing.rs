@@ -242,6 +242,10 @@ impl Telling {
         })
     }
 
+    pub(crate) fn forget(&mut self, id: &QuestionId) {
+        self.by_id.remove(id);
+    }
+
     /// The questions of which one may be due.
     pub(crate) fn all(&self) -> Vec<QuestionId> {
         self.by_id.keys().cloned().collect()

@@ -4,12 +4,13 @@ use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::{CommitId, ItemNumber, QuestionId, TicketKey};
 use komrade_questions_api::{
     Advice, Answer, AnswerError, Answered, AnsweredWhere, Ask, AskError, Asked, AskedCode, Asker,
-    Change, Choice, CodeFrom, CodeLines, CodePiece, CodePlace, CodeShown, DialogEnded,
-    DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping, LogPage, OneQuestion,
-    OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef,
-    QuestionText, QuestionsChange, QuestionsOperation, Reached, ReadLog, ReadLogError,
-    ReadQuestion, ReadQuestionError, Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp,
-    TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer, Waited,
+    Change, Choice, CodeFrom, CodeLines, CodePiece, CodePlace, CodeShown, DeleteQuestion,
+    DeleteQuestionError, DialogEnded, DialogOpened, EndedWith, Facts, FindQuestion, How,
+    InTerminal, Keeping, LogPage, OneQuestion, OpenQuestion, OpenQuestions, Opened, Over, Part,
+    PartGiven, Pick, Question, QuestionRef, QuestionText, QuestionsChange, QuestionsOperation,
+    Reached, ReadLog, ReadLogError, ReadQuestion, ReadQuestionError, Sent, Speaker, Standing,
+    StandsStillOn, Terminals, Timestamp, TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer,
+    Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -497,6 +498,7 @@ fn every_operation_is_one_that_a_server_reads() {
         "answer",
         "read-log",
         "read-question",
+        "delete-question",
     ];
     assert_eq!(QuestionsOperation::NAMES, names);
 }
@@ -697,6 +699,60 @@ fn one_question_is_read_by_its_id() {
     ] {
         is_written_as(&error, &json);
     }
+}
+
+#[test]
+fn a_question_is_deleted_by_its_id_and_leaves_every_list() {
+    let delete = DeleteQuestion { id: id() };
+    is_asked_as(
+        &delete,
+        &QuestionsOperation::DeleteQuestion(delete.clone()),
+        &json!({ "operation": "delete-question", "id": ID }),
+    );
+    let reason = || "the disk is full".to_owned();
+    for (error, json) in [
+        (
+            DeleteQuestionError::NotYours,
+            json!({ "error": "not-yours" }),
+        ),
+        (
+            DeleteQuestionError::NoSuchQuestion { id: id() },
+            json!({ "error": "no-such-question", "id": ID }),
+        ),
+        (
+            DeleteQuestionError::Open { id: id() },
+            json!({ "error": "open", "id": ID }),
+        ),
+        (
+            DeleteQuestionError::NotRead { reason: reason() },
+            json!({ "error": "not-read", "reason": "the disk is full" }),
+        ),
+        (
+            DeleteQuestionError::NotYetForGood {
+                id: id(),
+                reason: reason(),
+            },
+            json!({ "error": "not-yet-for-good", "id": ID, "reason": "the disk is full" }),
+        ),
+    ] {
+        is_written_as(&error, &json);
+    }
+
+    let change = QuestionsChange::QuestionDeleted { id: id() };
+    is_written_as(&change, &json!({ "change": "question-deleted", "id": ID }));
+    let over = Over {
+        changes: Vec::new(),
+        question: question(),
+        sent: None,
+        how: How::WentOn,
+        at: at(),
+    };
+    let mut list = OpenQuestions {
+        over: vec![over],
+        ..OpenQuestions::default()
+    };
+    list.apply(change);
+    assert_eq!(list.over, []);
 }
 
 #[test]
