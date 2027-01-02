@@ -5,17 +5,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::replies::{Drafts, ReplyCommand};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, StreamMessage};
-use komrade_hq_shell::{Attention, Names, RESTS_AFTER, SentBy, Timestamp, Within};
+use komrade_hq_shell::{Attention, Names, RESTS_AFTER, SentBy, Timestamp, Toast, Within};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
-    ListMessages, ListSafehouses, ListedMessages, ListedSafehouses, MailText, Mark, MessagesOf,
-    MyMail, MyMailChange, Newest, NewestChange, Scope,
+    ListMessages, ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses, MailText,
+    Mark, MessagesOf, MyMail, MyMailChange, Newest, NewestChange, Scope,
 };
 
 use crate::answering::{Answering, Brings, ReplyTo};
 use crate::list::{Filter, List, Listed, Toward};
 use crate::reading::{Knows, QuestionId, Reading};
-use crate::view::{Contact, MailView, Older, OpenView, ReplyAt, Shown};
+use crate::view::{Contact, MailView, Older, OpenView, ReplyAt, Shown, Writing};
+use crate::words;
 
 /// How many safehouses of a workspace are listed.
 const MOST_OF_A_WORKSPACE: usize = 50;
@@ -41,6 +42,15 @@ pub enum MailInput {
     Window(Attention),
     /// The keys went out of the mail that is in sight, to another part of the window.
     KeysLeft,
+    /// Show this safehouse in the place, also one that I have no part in.
+    GoTo {
+        safehouse: SafehouseId,
+    },
+    /// The answer to a [`MailEvent::SafehouseAsked`].
+    Found {
+        safehouse: SafehouseId,
+        answer: Result<ListedSafehouses, NoAnswer>,
+    },
     /// The place lists what is within this alone.
     ListWithin(Within),
     /// The stream of the messages of `scope`, which [`MailEvent::Follow`] named, said this.
@@ -206,6 +216,11 @@ pub enum MailEvent {
         workspace: WorkspaceAddress,
         list: ListSafehouses,
     },
+    /// Ask the daemon for `safehouse`, which is not among my mail. What it says is taken in as [`MailInput::Found`].
+    SafehouseAsked {
+        safehouse: SafehouseId,
+        list: ListSafehouses,
+    },
     /// Ask the daemon for messages of `safehouse`. What it says is taken in as [`MailInput::Messages`], and nothing more is
     /// asked until then: a question that the app gives up is answered too, with [`NoAnswer::NotNow`].
     MessagesAsked {
@@ -222,10 +237,13 @@ pub enum MailEvent {
     },
     /// I want to go to this workspace.
     WorkspaceAsked(WorkspaceAddress),
+    Say(Toast),
     /// I did this with a reply. The app holds what I have for each message, and hands it back as [`MailInput::Drafts`].
     Reply(ReplyCommand),
     /// Put this on the clipboard.
-    Copied { text: MailText },
+    Copied {
+        text: MailText,
+    },
     /// The keys went into a field.
     FieldEntered,
     /// The keys left the field.
@@ -324,6 +342,8 @@ pub struct MailState {
     revision: Revision,
     within: Within,
     in_sight: Option<Shown>,
+    /// The safehouse that I wait for, until I go to another one or leave the place.
+    awaited: Option<SafehouseId>,
     window: Attention,
     /// The list of each place where mail was in sight, which is as I left it when it is again.
     lists: BTreeMap<Shown, List>,
@@ -355,6 +375,7 @@ impl MailState {
             revision: Revision::INITIAL,
             within: Within::Everything,
             in_sight: None,
+            awaited: None,
             window: Attention::InFront,
             readings: BTreeMap::new(),
             opened: 0,
@@ -401,8 +422,14 @@ impl MailState {
                     let list = self.lists.entry(shown.clone());
                     list.or_insert_with(|| List::new(shown));
                 }
+                match &shown {
+                    Some(Shown::Place) => {}
+                    Some(Shown::Workspace(_)) | None => self.awaited = None,
+                }
                 self.in_sight = shown;
             }
+            MailInput::GoTo { safehouse } => events.extend(self.seeks(safehouse)),
+            MailInput::Found { safehouse, answer } => events.extend(self.found(&safehouse, answer)),
             MailInput::Window(attention) => self.window = attention,
             MailInput::KeysLeft => self.keys_left(),
             MailInput::ListWithin(within) => {
@@ -512,6 +539,13 @@ impl MailState {
             let workspace = self.workspace_of_the_open();
             return workspace.cloned().map(MailEvent::WorkspaceAsked);
         }
+        match &command {
+            MailCommand::Next
+            | MailCommand::Previous
+            | MailCommand::OpenSelected
+            | MailCommand::Choose { .. } => self.awaited = None,
+            _ => {}
+        }
         let list = self.lists.get_mut(self.in_sight.as_ref()?)?;
         match command {
             MailCommand::Next => list.go(Toward::Next, now + RESTS_AFTER),
@@ -557,6 +591,55 @@ impl MailState {
             | MailCommand::LeaveReply => {}
         }
         None
+    }
+
+    /// Goes to `safehouse` in the place, or asks the daemon for it first.
+    fn seeks(&mut self, safehouse: SafehouseId) -> Option<MailEvent> {
+        let mut mine = self.mine.iter().flat_map(|it| &it.safehouses);
+        if let Some(listed) = mine.find(|it| it.id == safehouse).cloned() {
+            self.goes_to_safehouse(&listed);
+            return None;
+        }
+        self.awaited = Some(safehouse.clone());
+        let id = safehouse.clone();
+        Some(MailEvent::SafehouseAsked {
+            safehouse,
+            list: ListSafehouses {
+                of: Some(MessagesOf::Scope(Scope::Safehouse { id })),
+                only: BTreeSet::new(),
+                most: 1,
+            },
+        })
+    }
+
+    fn found(
+        &mut self,
+        safehouse: &SafehouseId,
+        answer: Result<ListedSafehouses, NoAnswer>,
+    ) -> Option<MailEvent> {
+        self.awaited.take_if(|it| it == safehouse)?;
+        let reason = match answer {
+            Ok(listed) => {
+                let mut found = listed.safehouses.iter();
+                if let Some(found) = found.find(|it| it.id == *safehouse) {
+                    self.goes_to_safehouse(found);
+                    return None;
+                }
+                match listed.unreadable.contains(safehouse) {
+                    true => words::UNREADABLE.to_owned(),
+                    false => words::NOT_THERE.to_owned(),
+                }
+            }
+            Err(NoAnswer::NotNow { reason } | NoAnswer::Refused { reason }) => reason,
+        };
+        Some(MailEvent::Say(words::not_opened(safehouse, reason)))
+    }
+
+    fn goes_to_safehouse(&mut self, safehouse: &ListedSafehouse) {
+        self.awaited = None;
+        let place = self.lists.entry(Shown::Place);
+        let place = place.or_insert_with(|| List::new(&Shown::Place));
+        place.goes_to(safehouse, self.mine.as_ref());
     }
 
     fn time_passed(&mut self, now: Timestamp) -> Vec<MailEvent> {
@@ -689,6 +772,17 @@ impl MailState {
         self.readings.get_mut(&id)?.marks(unread)
     }
 
+    /// Whether I can write in the selected safehouse. One that I have no part in came to the place to be read.
+    pub(crate) fn writing(&self) -> Option<Writing> {
+        let with = &self.list_in_sight()?.selected()?.safehouse().with;
+        let takes_part = || self.mine.as_ref().is_some_and(|it| with.contains(&it.me));
+        Some(match self.in_sight.as_ref()? {
+            Shown::Workspace(_) => Writing::Open,
+            Shown::Place if takes_part() => Writing::Open,
+            Shown::Place => Writing::ReadOnly,
+        })
+    }
+
     fn open_view(&self) -> Option<OpenView> {
         let safehouse = self.list_in_sight()?.selected()?.safehouse();
         let reading = self.readings.get(&safehouse.id);
@@ -709,6 +803,7 @@ impl MailState {
             names: Names::new(take_part.chain(wrote), me),
             marked: marked.map(|it| it.message.clone()),
             field,
+            writing: self.writing()?,
             messages: messages.clone(),
             opens_at: reading.and_then(Reading::opens_at),
             goes_on_at: reading.and_then(Reading::goes_on_at),

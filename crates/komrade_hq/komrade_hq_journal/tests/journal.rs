@@ -591,7 +591,13 @@ fn an_entry_leads_to_its_session_and_to_its_changes() {
         (about(free, Kind::SessionStarted), vec![], "g s", None),
         (
             sent(2, 1, RepliesTo::Nothing),
-            both,
+            vec![Way::Safehouse, Way::Session, Way::Workspace],
+            "g m",
+            Some(JournalEvent::SafehouseAsked("sh-7f3a9c-1".parse().unwrap())),
+        ),
+        (
+            sent(2, 1, RepliesTo::Nothing),
+            vec![Way::Safehouse, Way::Session, Way::Workspace],
             "g s",
             Some(to_the_sender),
         ),

@@ -57,7 +57,9 @@ use komrade_kernel::{Repository, SafehouseId, SessionId, WorkspaceAddress};
 use komrade_questions_client::ReadLog;
 use komrade_review_client::{FileAtHead, ItemText, ReadItemText};
 use komrade_start_api::Runs;
-use komrade_walkie_talkie_client::{ListMessages, MailText, Mark, MessageId, Scope};
+use komrade_walkie_talkie_client::{
+    ListMessages, ListSafehouses, MailText, Mark, MessageId, Scope,
+};
 use komrade_workspaces_client::{
     BranchesToStartFrom, Consent, ListBranches, Proposals, ProposeWorkspace, StartWorkspace,
 };
@@ -346,6 +348,11 @@ pub enum Effect {
     /// Follow the messages of each of these scopes, and of no other. The stream of one that is followed already stays open,
     /// and one that ends is opened again. What each says comes back as [`MailInput::Scope`].
     FollowMessages { scopes: BTreeSet<Scope> },
+    /// Ask for `safehouse`, which I want to read. The answer comes back as [`MailInput::Found`], always.
+    AskSafehouse {
+        safehouse: SafehouseId,
+        list: ListSafehouses,
+    },
     /// Ask for messages of `safehouse`. The answer comes back as [`MailInput::Messages`], always: one that did not come is
     /// answered as not now.
     AskMessages {
@@ -801,6 +808,13 @@ pub fn route(event: Event) -> Vec<Routed> {
                 session,
             })]
         }
+        Event::Journal(JournalEvent::SafehouseAsked(safehouse)) => {
+            let shows = ShellCommand::Show(Screen::WalkieTalkie);
+            vec![
+                Routed::Shell(ShellInput::Command(shows)),
+                Routed::Mail(MailInput::GoTo { safehouse }),
+            ]
+        }
         Event::Journal(JournalEvent::SenderAsked(sender)) => {
             vec![Routed::Inbox(InboxInput::GoToSessionOfThen {
                 workspace: sender.workspace,
@@ -959,6 +973,10 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Mail(MailEvent::Follow(scopes)) => {
             vec![Routed::Task(Effect::FollowMessages { scopes })]
         }
+        Event::Mail(MailEvent::SafehouseAsked { safehouse, list }) => {
+            vec![Routed::Task(Effect::AskSafehouse { safehouse, list })]
+        }
+        Event::Mail(MailEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
         Event::Mail(MailEvent::MessagesAsked {
             question,
             safehouse,
@@ -2762,6 +2780,10 @@ pub mod fixtures {
                         path,
                         read,
                     })
+                }
+                Effect::AskSafehouse { safehouse, .. } => {
+                    let answer = Ok(komrade_hq_mail::fixtures::found_at(&safehouse, now));
+                    Some(Input::Messages(MailInput::Found { safehouse, answer }))
                 }
                 Effect::AskMessages {
                     question,

@@ -4631,6 +4631,27 @@ fn an_entry_of_the_journal_leads_to_its_workspace() {
 }
 
 #[test]
+fn a_message_of_the_journal_leads_to_its_safehouse_and_back() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_journal();
+    let entries = hq.view().journal.entries.clone().expect("the fixtures");
+    let sent = entries
+        .iter()
+        .find(|it| matches!(it.kind, komrade_journal_client::Kind::MessageSent { .. }));
+    let presses = Command::Journal(JournalCommand::Press(sent.expect("one").number));
+    hq.handle(Input::Command(presses), morning());
+    keys(&mut hq, &["g", "m"], morning(), made_up);
+
+    let view = hq.view();
+    assert_eq!(view.front, Screen::WalkieTalkie);
+    let open = view.mail.open.as_ref().expect("it is open");
+    assert_eq!(open.id.to_string(), "sh-7f3a9c-813");
+    assert!(!open.messages.is_empty());
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().front, Screen::Journal);
+}
+
+#[test]
 fn a_session_of_the_journal_that_is_gone_leads_to_its_workspace_with_the_keys_in_the_list_and_says_so()
  {
     let mut hq = at_the_journal();

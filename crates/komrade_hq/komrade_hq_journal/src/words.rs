@@ -578,6 +578,7 @@ pub fn sign_of(topic: Topic) -> Sign {
 /// What the button of a way says.
 pub fn leads(way: Way) -> &'static str {
     match way {
+        Way::Safehouse => "Its safehouse",
         Way::Session => "Its session",
         Way::Changes => "Its changes",
         Way::Workspace => "Its workspace",

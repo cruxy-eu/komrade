@@ -26,6 +26,17 @@ fn pressed(id: String, command: MailCommand, run: &Run) -> Stateful<Div> {
         .on_click(click)
 }
 
+/// What is under the messages of a safehouse that I have no part in.
+pub(super) fn read_only(theme: &Theme) -> Div {
+    no_field(words::READ_ONLY, theme)
+}
+
+fn no_field(says: &'static str, theme: &Theme) -> Div {
+    let says = div().text_color(theme.faint).child(says);
+    let nothing = div().id("field:none").px(px(10.)).py(px(6.)).child(says);
+    div().flex().child(edge(nothing, theme))
+}
+
 /// The field under the messages with its button, over it which message it replies to, and under it why it was not sent.
 /// `reply` is what it is for, to the one at `name`, about `title`, and never one that is on its way.
 pub(super) fn field(
@@ -37,9 +48,7 @@ pub(super) fn field(
     run: &Run,
 ) -> Div {
     let Some(reply) = reply else {
-        let says = div().text_color(theme.faint).child(words::FOR_NOTHING);
-        let nothing = div().id("field:none").px(px(10.)).py(px(6.)).child(says);
-        return div().flex().child(edge(nothing, theme));
+        return no_field(words::FOR_NOTHING, theme);
     };
     let draft = &reply.draft;
     let id = &reply.message;

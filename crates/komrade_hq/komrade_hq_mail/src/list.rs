@@ -288,6 +288,14 @@ impl List {
         }
     }
 
+    /// Selects `safehouse` as I do, also one that is not among my mail. It is in the list until I select another one.
+    pub(crate) fn goes_to(&mut self, safehouse: &ListedSafehouse, mine: Option<&MyMail>) {
+        match &mut self.selected {
+            Some(selected) if *selected.id() == safehouse.id => selected.chosen = Chosen::ByMe,
+            _ => self.selected = Some(Selected::new(Row::new(safehouse, mine), Chosen::ByMe)),
+        }
+    }
+
     pub(crate) fn choose_selected(&mut self) {
         if let Some(selected) = &mut self.selected {
             selected.chosen = Chosen::ByMe;

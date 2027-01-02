@@ -44,5 +44,5 @@ pub use reading::{QuestionId, is_whole};
 pub use state::{MailCommand, MailEvent, MailInput, MailMessage, MailState, NoAnswer, ScopeSaid};
 pub use view::{
     Contact, Empty, FilterView, ListView, MailView, Older, OpenView, OpensAt, ReplyAt, ReplyView,
-    RowView, Shown,
+    RowView, Shown, Writing,
 };

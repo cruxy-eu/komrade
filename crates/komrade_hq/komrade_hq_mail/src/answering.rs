@@ -7,7 +7,7 @@ use komrade_walkie_talkie_api::{Message, Writer};
 
 use crate::reading::Reading;
 use crate::state::{MailCommand, MailEvent, MailState};
-use crate::view::{ReplyAt, ReplyView};
+use crate::view::{ReplyAt, ReplyView, Writing};
 
 /// Which message I want to write to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +103,7 @@ impl MailState {
 
     /// Goes to the reply to `message`, unless what I have for that is on its way.
     fn is_at(&mut self, message: &MessageId) -> Option<MailEvent> {
-        let about = self.message(message).filter(|it| can_be_replied_to(it));
+        let about = self.message(message).filter(|it| self.can_reply_to(it));
         let about = about.map(|it| (it.safehouse.clone(), it.from.clone()));
         let (safehouse, to) = about.filter(|_| !self.is_closed(message))?;
         let was_writing = self.is_writing();
@@ -169,6 +169,15 @@ impl MailState {
         is_gone.then(|| self.leaves_the_reply()).flatten()
     }
 
+    /// Not to what I wrote myself, and to nothing where I only read.
+    fn can_reply_to(&self, message: &Message) -> bool {
+        let writes_here = match self.writing() {
+            Some(Writing::Open) => true,
+            Some(Writing::ReadOnly) | None => false,
+        };
+        writes_here && message.written_by != Writer::User
+    }
+
     fn is_closed(&self, message: &MessageId) -> bool {
         self.drafts.of(message).is_some_and(Draft::is_closed)
     }
@@ -189,7 +198,7 @@ impl MailState {
         let newest = || {
             let me = &self.mine()?.me;
             let is_it =
-                |it: &&Message| can_be_replied_to(it) && it.to == *me && !self.is_closed(&it.id);
+                |it: &&Message| self.can_reply_to(it) && it.to == *me && !self.is_closed(&it.id);
             self.open_messages().rev().find(is_it)
         };
         let at = self.writes_to().cloned();
@@ -210,7 +219,7 @@ impl MailState {
 
     /// What I began, for each message that I can reply to.
     pub(crate) fn replies(&self) -> Vec<ReplyView> {
-        let messages = self.open_messages().filter(|it| can_be_replied_to(it));
+        let messages = self.open_messages().filter(|it| self.can_reply_to(it));
         let replies = messages.map(|it| self.reply_view(&it.id, &it.from));
         let is_begun =
             |it: &ReplyView| self.drafts.of(&it.message).is_some() || it.is_at == ReplyAt::Field;
@@ -227,11 +236,6 @@ impl MailState {
         };
         Some(self.reply_view(&id, to))
     }
-}
-
-/// I wrote the others myself.
-fn can_be_replied_to(message: &Message) -> bool {
-    message.written_by != Writer::User
 }
 
 /// The message that the view scrolls to.

@@ -9,6 +9,8 @@ use crate::words::workspace_of;
 /// What of an entry I can go to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way {
+    /// That of a message, which has its words.
+    Safehouse,
     /// The session that it is about, or the one that sent the message.
     Session,
     Changes,
@@ -16,7 +18,12 @@ pub enum Way {
 }
 
 impl Way {
-    const ALL: [Self; 3] = [Self::Session, Self::Changes, Self::Workspace];
+    const ALL: [Self; 4] = [
+        Self::Safehouse,
+        Self::Session,
+        Self::Changes,
+        Self::Workspace,
+    ];
 
     /// Those that `entry` has.
     pub(crate) fn of(entry: &Entry) -> Vec<Self> {
@@ -27,6 +34,16 @@ impl Way {
     /// What the app is asked when I go this way from `entry`.
     pub(crate) fn from(self, entry: &Entry) -> Option<JournalEvent> {
         match self {
+            Self::Safehouse => match entry.subject.as_ref()? {
+                Subject::Message { safehouse, .. } => {
+                    safehouse.clone().map(JournalEvent::SafehouseAsked)
+                }
+                Subject::Forge { .. }
+                | Subject::Change { .. }
+                | Subject::Workspace { .. }
+                | Subject::Session { .. }
+                | Subject::Unknown => None,
+            },
             Self::Session => session(entry),
             Self::Changes => match entry.subject.as_ref()? {
                 Subject::Change { repository, branch } => {

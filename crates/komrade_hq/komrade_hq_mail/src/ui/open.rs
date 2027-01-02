@@ -20,7 +20,7 @@ use crate::answering::Brings;
 use crate::reading;
 use crate::state::MailCommand;
 use crate::talk::{self, Head, Part, Talk};
-use crate::view::{Contact, OpenView, OpensAt, ReplyAt, ReplyView};
+use crate::view::{Contact, OpenView, OpensAt, ReplyAt, ReplyView, Writing};
 use crate::words;
 
 /// The room at the left and the right of the messages and of the field.
@@ -110,6 +110,7 @@ impl Messages {
             replies: open.replies.clone(),
             field: open.field.as_ref().map(|it| it.message.clone()),
             marked: open.marked.clone(),
+            writing: open.writing,
             names: open.names.clone(),
             run: Rc::clone(run),
             around,
@@ -120,7 +121,10 @@ impl Messages {
         // Its message may be on its way again.
         let about = reply.and_then(|it| talk::message_of(&open.messages, &it.message));
         let title = about.map(talk::title);
-        let field = reply::field(reply, &name, title.as_deref(), &pane.reply, theme, run);
+        let field = match open.writing {
+            Writing::Open => reply::field(reply, &name, title.as_deref(), &pane.reply, theme, run),
+            Writing::ReadOnly => reply::read_only(theme),
+        };
         let trouble = match &open.contact {
             Contact::Live | Contact::Connecting => None,
             Contact::Lost { reason } => Some(format!("This may not be current: {reason}")),
@@ -427,6 +431,7 @@ struct Drawing {
     /// The message that the field is for.
     field: Option<MessageId>,
     marked: Option<MessageId>,
+    writing: Writing,
     names: Names,
     run: Run,
     around: Around,
@@ -506,7 +511,10 @@ impl Drawing {
         let group = SharedString::from(format!("message:{}", message.id));
         let is_mine = message.written_by == Writer::User;
         let time = head.is_none().then(|| self.time(message));
-        let begins = (!is_mine).then(|| reply::begins(message, theme, &self.run));
+        let begins = match self.writing {
+            Writing::Open => (!is_mine).then(|| reply::begins(message, theme, &self.run)),
+            Writing::ReadOnly => None,
+        };
         let pointed_at = div()
             .absolute()
             .top_0()

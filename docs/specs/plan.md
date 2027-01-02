@@ -952,8 +952,7 @@ Delivers:
   3. The budget of each forge, which the live state of the journal says then.
   4. The conversation: which message an entry replies to is kept, and drawn as a thread.
      Built: an entry of a message keeps and says which one it replies to, and `komrade journal` prints it.
-     In HQ an open message has its conversation, and an entry leads to its session, its changes and its workspace.
-     Not yet: the way to its safehouse.
+     In HQ an open message has its conversation, and an entry leads to its safehouse, its session, its changes and its workspace.
 
 Depends on: C1.
 

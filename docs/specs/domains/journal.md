@@ -316,11 +316,13 @@ The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: 
   Where has the repositories next to the projects for that.
 - **An entry opens next to the list**, with what it holds.
 - **An open entry leads to what it is about**, with a button for each way that it has.
-  `G` `S` goes to its session, `G` `C` to its changes, and `G` `W` to its workspace.
+  `G` `M` goes to its safehouse, `G` `S` to its session, `G` `C` to its changes, and `G` `W` to its workspace.
   A session that ended has no way to it.
   The session of a message is the one that sent it.
   It is found by its name of then, so another session that took the name opens.
   When the workspace has no such session any more, HQ goes to the workspace, and a toast says that the session is gone.
+- **The safehouse of a message has its words**, because the journal has none.
+  It opens in the Walkie Talkie, also [one that I have no part in](hq.md#reading-a-safehouse).
 - **An open message has its conversation under it**: every message of its safehouse in the tail, and when each was handed over, whether the filter lets them in or not.
   A reply stands under the message that it replies to, and what is under the same one is in the order in which it happened.
   A message that is alone has none, unless its conversation began before.

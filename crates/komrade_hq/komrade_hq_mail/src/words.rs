@@ -1,6 +1,7 @@
 //! What the window says of the mail, in words.
 
-use komrade_hq_shell::{Connection, Timestamp, Zone, words};
+use komrade_hq_shell::{Connection, Timestamp, Toast, ToastSubject, ToastTone, Zone, words};
+use komrade_kernel::SafehouseId;
 use komrade_walkie_talkie_api::{Kind, MailText, Message};
 
 use crate::list::Filter;
@@ -55,6 +56,23 @@ pub fn replies_to(title: &str) -> String {
 
 /// What the field says while there is no message that it is for.
 pub const FOR_NOTHING: &str = "Click “Reply” at a message to write to it";
+
+/// What stands in place of the field in a safehouse that I have no part in.
+pub const READ_ONLY: &str = "You have no part in this safehouse. You can read it.";
+
+/// Why a safehouse that I went to does not open.
+pub const NOT_THERE: &str = "The daemon does not have it.";
+pub const UNREADABLE: &str = "The daemon cannot read it.";
+
+pub fn not_opened(safehouse: &SafehouseId, reason: String) -> Toast {
+    Toast {
+        about: ToastSubject::new(format!("safehouse:{safehouse}")),
+        tone: ToastTone::Warning,
+        title: format!("`{safehouse}` was not opened"),
+        reason,
+        button: None,
+    }
+}
 
 /// What is said under something that I wrote to a message and did not send.
 pub const NOT_SENT_YET: &str = "Not sent yet";
