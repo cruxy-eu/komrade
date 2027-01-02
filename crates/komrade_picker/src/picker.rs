@@ -1025,6 +1025,8 @@ mod tests {
         #[test]
         fn why_something_is_missing_is_said_next_to_the_hints_and_the_search() {
             let mut picker = with_a_session();
+            // The daemon goes, and what it said stays.
+            refuse(&mut picker);
             press(&mut picker, "/log");
             picker.handle(Input::Key(Key::Enter));
 
