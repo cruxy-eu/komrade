@@ -359,6 +359,8 @@ Those that are built are described in [the control plane](../architecture/contro
 - **Nothing is typed in my shell for that.**
   tmux starts the terminal with my shell and the command as its argument, so the command runs whatever the shell does while it starts, and no time is waited for it.
   When the command ends, by itself or by `Ctrl-C`, the shell that tmux starts for a session of my own follows in its place, with a prompt.
+  It is another shell, so `↑` does not bring the command back there.
+  What the command or my configuration leaves in the background goes on, and the shell that follows does not list it under `jobs`.
 - **The command has the environment that it would have at my prompt.**
   The shell is a login shell that takes keys, as tmux starts one, so it reads the whole of my configuration, and what I have it do before each prompt, as `direnv` and `mise` want, comes before the command.
   `default-shell` and `default-command` of tmux say which shell that is.
@@ -372,7 +374,8 @@ Those that are built are described in [the control plane](../architecture/contro
   The terminal then has that other shell alone.
 - **A start that tmux does not answer in time is not known, and never "not started".**
   So is one whose answer cannot be read.
-  The refusal, `not-known`, says so, and the session stays on the list: with its terminal when that started after all. A command runs there then, and an agent does not.
+  The refusal, `not-known`, says so, and the session stays on the list: with its terminal when that started after all.
+  A command runs there then, and an agent does not.
   Nobody starts another one by themselves, because there could be two.
 - **A rename that tmux does not answer is not known, and never "not renamed".**
   The refusal is `not-known`: its tmux session may have the new name already.

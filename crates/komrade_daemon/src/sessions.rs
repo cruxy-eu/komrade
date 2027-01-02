@@ -144,17 +144,18 @@ fn shell_not_answered(error: DaemonStops) -> OpenShellError {
     }
 }
 
-/// The session whose terminal was started again, also when its record could not be kept then.
-fn started_again(started: &Result<RunningSession, OpenSessionError>) -> Option<&Session> {
+/// Whether a terminal was started again, or may have been, so that what it runs first may run.
+fn may_have_started(started: &Result<RunningSession, OpenSessionError>) -> bool {
     match started {
         Ok(running) => match &running.opened {
-            OpenSessionOutput::Shown { .. } => None,
-            OpenSessionOutput::Restarted { session } => Some(session),
+            OpenSessionOutput::Shown { .. } => false,
+            OpenSessionOutput::Restarted { .. } => true,
         },
-        Err(OpenSessionError::Refused {
-            error: Refusal::RestartedNotKept { session, .. },
-        }) => Some(session),
-        Err(_) => None,
+        Err(OpenSessionError::Refused { error }) => matches!(
+            error,
+            Refusal::RestartedNotKept { .. } | Refusal::StartUnclear { .. }
+        ),
+        Err(_) => false,
     }
 }
 
@@ -180,18 +181,23 @@ async fn start_again<C: Context + Send + Sync + 'static>(
     };
     let (first, waits) = goes_on.unzip();
     let started = client.start_terminal(id.clone(), first).await;
-    if let (Some((agent, goes_on)), Some(_)) = (waits, started_again(&started)) {
+    if let Some((agent, goes_on)) = waits
+        && may_have_started(&started)
+    {
+        let id = id.clone();
         // Its command says when it runs, and to nobody when it does not.
         tokio::spawn(async move {
-            agent.stays_for(TAKEN_WITHIN).await;
+            if let Err(error) = agent.starts_within(TAKEN_WITHIN).await {
+                tracing::warn!(%id, %error, "an agent did not go on with its conversation");
+            }
             drop(goes_on);
         });
     }
     started
 }
 
-/// The agent CLI that the session `id` was in a conversation with last. What cannot be read now is none: whoever starts
-/// the terminal reads it too, and says so.
+/// The agent CLI that the session `id` was in a conversation with last. What cannot be read now is none, so the terminal
+/// starts with my shell alone.
 async fn goes_on_with<C: Context>(
     client: &Client<C>,
     agents: &AgentsSeen,
@@ -200,8 +206,13 @@ async fn goes_on_with<C: Context>(
     if let Some(last) = agents.conversation(id) {
         return Some(last.cli);
     }
-    let kept = client.session_kept(id).await.ok()??;
-    Some(kept.session.conversation?.cli)
+    match client.session_kept(id).await {
+        Ok(kept) => Some(kept?.session.conversation?.cli),
+        Err(error) => {
+            tracing::warn!(%id, %error, "whether an agent goes on with a conversation could not be read");
+            None
+        }
+    }
 }
 
 /// Refuses to start the terminal of the session `id` again in a worktree that is `going`, and while the daemon stops. One
@@ -497,7 +508,7 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                         let taken = expected.within(TAKEN_WITHIN).await;
                         if taken.is_ok() {
                             // It still asks for its token.
-                            tokio::spawn(agent.stays_for(TAKEN_WITHIN));
+                            tokio::spawn(agent.starts_within(TAKEN_WITHIN));
                         }
                         taken
                     })
@@ -2623,6 +2634,23 @@ pub(crate) mod tests {
 
         let not_kept = matches!(started, Err(api::StartTerminalError::StartedNotKept { .. }));
         assert!(not_kept, "{started:?}");
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_may_go_on_is_waited_for_when_tmux_does_not_say_whether_its_terminal_started()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let pty = MockPtyBackend::new().with_start_not_known("tmux did not answer");
+        let sessions = in_a_conversation(machine(&dir, pty).await).await;
+        let id = || SessionId::from(SESSION);
+
+        let started = sessions.start_terminal(id()).await;
+
+        let not_known = matches!(started, Err(api::StartTerminalError::NotKnown { .. }));
+        assert!(not_known, "{started:?}");
+        assert!(sessions.starting.is_pending(&id()));
+        let waits = sessions.last_starts().done(Duration::from_millis(20)).await;
+        assert!(waits.is_err(), "its command may still ask");
     }
 
     #[tokio::test]

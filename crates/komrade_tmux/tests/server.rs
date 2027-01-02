@@ -822,6 +822,18 @@ impl MyShell {
         })
     }
 
+    /// Its configuration does `line` too, as the last thing.
+    fn configured(&self, line: &str) {
+        use std::io::Write as _;
+
+        for file in [".bash_profile", ".zshrc", ".config/fish/config.fish"] {
+            let mut opened = std::fs::OpenOptions::new();
+            if let Ok(mut file) = opened.append(true).open(self.home.join(file)) {
+                writeln!(file, "{line}").unwrap();
+            }
+        }
+    }
+
     fn runs_first(&self, line: &str) {
         let name = PtyName::new("shell");
         let sessions = self.server.sessions();
@@ -893,6 +905,42 @@ fn a_program_that_i_stop_comes_back_and_the_pane_is_never_without_it() {
 
         shell.press(&["C-c"]);
         shell.takes_my_keys();
+    }
+}
+
+#[test]
+fn a_program_that_stops_itself_comes_back_next_to_a_job_in_the_background() {
+    for shell in my_shells() {
+        shell.configured("sleep 60 &");
+        shell.runs_first("sh -c 'kill -STOP $$; touch back; cat > typed'");
+        until("it is back", || shell.has("back"));
+
+        shell.press(&["hello", "Enter"]);
+        until("it gets what i type", || shell.read("typed") == "hello\n");
+
+        shell.press(&["C-c"]);
+        shell.takes_my_keys();
+    }
+}
+
+#[test]
+fn my_shell_follows_whatever_job_is_left_in_the_background() {
+    for (configured, line) in [
+        ("sleep 60 &", "touch ran"),
+        ("true &", "sleep 1; touch ran"),
+        ("", "sh -c 'sleep 4; touch kept' & touch ran"),
+    ] {
+        for shell in my_shells() {
+            shell.configured(configured);
+            shell.runs_first(line);
+            until("the line runs", || shell.has("ran"));
+            shell.takes_my_keys();
+            if line.contains("kept") {
+                until(&format!("the job goes on in {}", shell.program), || {
+                    shell.has("kept")
+                });
+            }
+        }
     }
 }
 

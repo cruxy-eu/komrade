@@ -498,8 +498,10 @@ fn client_in(
     })
 }
 
-/// How long the daemon waits until the agents start whose terminals it just started. A shell may take ten seconds, and
-/// what comes after this needs its part of the [one end](StopEnd).
+/// How long the daemon waits until the agents start whose terminals it just started. The configuration of a shell may take
+/// longer, up to the twenty seconds that an agent has, but launchd kills the daemon after twenty, and what comes after
+/// this needs its part of the [one end](StopEnd). An agent that asks later finds the next daemon, which does not have its
+/// first message: its terminal says so.
 const AGENTS_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// How long the daemon takes to tell the other machines that it goes.

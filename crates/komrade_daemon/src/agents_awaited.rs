@@ -36,6 +36,11 @@ pub(crate) struct Changing;
 #[error("the daemon stops, so it starts no terminal")]
 pub(crate) struct DaemonStops;
 
+/// It may still start after that.
+#[derive(Debug, thiserror::Error)]
+#[error("it did not say in time that it starts")]
+pub(crate) struct NotStarted;
+
 /// An agent is waited for until this is dropped, or it starts.
 pub(crate) struct AgentAwaited {
     awaited: AgentsAwaited,
@@ -81,9 +86,16 @@ impl AgentsAwaited {
 }
 
 impl AgentAwaited {
-    /// Has the agent waited for `limit` longer, unless it starts before: a command that failed says nothing.
-    pub(crate) async fn stays_for(self, limit: Duration) {
-        tokio::time::sleep(limit).await;
+    /// Has the agent waited for until it starts, for `limit` at most: a command that failed says nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`NotStarted`] when it did not start by then.
+    pub(crate) async fn starts_within(self, limit: Duration) -> Result<(), NotStarted> {
+        let mut awaited = self.awaited.0.subscribe();
+        let starts = awaited.wait_for(|awaited| !awaited.open.contains_key(&self.number));
+        let started = tokio::time::timeout(limit, starts).await;
+        started.map(drop).map_err(|_| NotStarted)
     }
 }
 
@@ -146,6 +158,20 @@ mod tests {
         assert!(done(soon).await.is_err(), "one still starts");
         agents.agent_starts(&other);
         assert!(done(Duration::from_secs(10)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_starts_is_told_from_one_that_does_not() {
+        let agents = AgentsAwaited::default();
+        let [one, other] = ["one", "other"].map(SessionId::from);
+        let [starts, does_not] = [&one, &other].map(|id| agents.begin(id.clone()));
+
+        agents.agent_starts(&one);
+
+        assert!(starts.starts_within(Duration::from_secs(10)).await.is_ok());
+        let soon = Duration::from_millis(20);
+        assert!(does_not.starts_within(soon).await.is_err());
+        assert!(agents.0.borrow().open.is_empty(), "neither is waited for");
     }
 
     #[test]

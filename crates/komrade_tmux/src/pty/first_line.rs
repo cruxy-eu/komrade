@@ -34,12 +34,14 @@ impl Dialect {
     /// handed its line shows no prompt.
     fn before(self) -> &'static str {
         match self {
-            Self::Fish => "emit fish_prompt",
+            // For a line that it is handed, fish gives a program no group of its own, so nothing could bring one back.
+            Self::Fish => "status job-control full\nemit fish_prompt",
             Self::Bash => {
                 r#"for __komrade in "${PROMPT_COMMAND[@]}"; do eval "$__komrade"; done; unset __komrade"#
             }
+            // zsh ends with the line, and would take the jobs with it that the line leaves in the background.
             Self::Zsh => {
-                "for __komrade in precmd $precmd_functions; do typeset -f $__komrade >/dev/null && $__komrade; done; unset __komrade"
+                "setopt nohup; for __komrade in precmd $precmd_functions; do typeset -f $__komrade >/dev/null && $__komrade; done; unset __komrade"
             }
             Self::Posix => "",
         }
@@ -47,11 +49,32 @@ impl Dialect {
 
     /// What brings a program back that `C-z` stopped: this shell ends with its line, and the next one does not know the
     /// program, so nothing would. bash leaves a loop when a program stops, so this is none there.
+    ///
+    /// A job in the background is left alone, and when `fg` fails this is over, or my shell would never follow.
+    ///
+    /// It is there after each line: bash becomes the last program that it is told to run, and would not take the terminal
+    /// back from that, so that the next shell could not read it.
     fn after(self) -> &'static str {
         match self {
-            Self::Fish => "while jobs -q; fg >/dev/null 2>&1; end",
-            Self::Bash | Self::Zsh | Self::Posix => {
-                r#"__komrade() { [ -z "$(jobs)" ] || { fg; __komrade; }; }; __komrade >/dev/null 2>&1"#
+            // Its `jobs` says what is stopped in the language of the user alone.
+            Self::Fish => {
+                "function __komrade
+  for job in (jobs -p)
+    string match -q 'T*' -- (ps -o stat= -p $job); or continue
+    fg $job; or test $status -gt 128; or return
+    __komrade
+    return
+  end
+end
+__komrade >/dev/null 2>&1"
+            }
+            Self::Bash | Self::Zsh => {
+                r#"__komrade() { [ -n "$(jobs -s)" ] || return 0; fg; case $? in 0 | 1[3-9]? | 2??) __komrade ;; esac; }
+__komrade >/dev/null 2>&1"#
+            }
+            Self::Posix => {
+                r#"__komrade() { case "$(jobs)" in *Stopped* | *Suspended*) ;; *) return 0 ;; esac; fg; case $? in 0 | 1[3-9]? | 2??) __komrade ;; esac; }
+__komrade >/dev/null 2>&1"#
             }
         }
     }

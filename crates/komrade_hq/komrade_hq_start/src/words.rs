@@ -468,7 +468,7 @@ pub(crate) fn half_way(outcome: &Outcome, not_told: Option<&NotTold>) -> Option<
             workspace, reason, ..
         } => Some(HalfWay {
             title: format!("{workspace} is made, and Claude did not start"),
-            reason: format!("Its session runs with a plain shell: {}", sentence(reason)),
+            reason: sentence(reason),
             go_on: AgentCli::Claude.by_hand(),
         }),
         Outcome::Made { .. } | Outcome::NotMade { .. } | Outcome::NotAnswered { .. } => None,

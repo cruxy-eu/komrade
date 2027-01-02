@@ -167,6 +167,7 @@ Nothing that was said in it is kept.
   For a long one Claude Code can first ask "Resume this conversation?", and waits for my answer.
   It does so too in a terminal that could not be shown, because the next open finds it running.
   A daemon that is told to stop meanwhile starts no other terminal, and answers until the agent starts, for twelve seconds at most.
+  A new agent whose shell takes longer than that finds its first message gone, and its terminal says so.
 - **Several opens at once give one agent.**
   The daemon does one at a time: the first starts the terminal, and each later one finds that it runs, also while its shell still starts.
   A second `komrade agent` in a session with an agent refuses, whoever types it.
