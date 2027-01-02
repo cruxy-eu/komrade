@@ -399,6 +399,7 @@ Built so far, of the CLI of workspaces and sessions:
   `komrade workspace list --needs-me` came with [step B1](#b1-hooks-and-status).
 - [`komrade hq`](cli.md#the-daemon-and-its-clients), and `komrade_hq` in the archives of a release for macOS.
   It is a plain binary, with no signature or notarisation by Apple.
+  It has [one window](domains/hq.md#one-window) for each daemon, which a second start brings to the front.
 
 Built so far, of the inbox:
 

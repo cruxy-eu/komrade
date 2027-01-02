@@ -4,12 +4,16 @@ use std::process::ExitCode;
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::ExitCode;
 
     use clap::Parser;
     use komrade_dirs::KomradeDirs;
     use komrade_hq::follow::FollowConfiguration;
+    use komrade_hq::only_window::{
+        self, OnlyWindow, OnlyWindowConfiguration, OnlyWindowFiles, Place,
+    };
+    use komrade_hq::second_start::{Found, Outcome, Started, outcome};
     use komrade_hq::{KeptIn, Source};
 
     #[derive(Parser)]
@@ -20,6 +24,11 @@ mod mac {
         /// Unix socket of the daemon to follow [default: $XDG_RUNTIME_DIR/komrade/daemon.sock]
         #[arg(long, env = "KOMRADE_SOCKET", conflicts_with = "fixtures")]
         socket: Option<PathBuf>,
+
+        /// Bring the window that is open for the same daemon to the front, and open none. It ends with 3 when none is open,
+        /// and with 4 when that one stays where it is
+        #[arg(long, conflicts_with = "fixtures")]
+        bring_to_front: bool,
 
         /// Show the inbox that the app holds itself, and follow no daemon
         #[arg(long)]
@@ -383,6 +392,41 @@ mod mac {
         ))
     }
 
+    /// That this is the only window for the daemon on `socket`, or how this process ends because it opens none. When it cannot
+    /// be told the app opens all the same: two windows are better than none.
+    fn the_only_one(
+        started: Started,
+        socket: &Path,
+        dirs: &KomradeDirs,
+    ) -> Result<Option<OnlyWindow>, ExitCode> {
+        let daemon = only_window::one_path(socket);
+        let files = OnlyWindowFiles {
+            lock: dirs.hq_lock(&daemon),
+            socket: dirs.hq_socket(&daemon),
+        };
+        let program = std::env::current_exe().unwrap_or_default();
+        let mine = only_window::build_of(env!("CARGO_PKG_VERSION"), &program);
+        let (found, only) =
+            match only_window::take(files, mine.clone(), &OnlyWindowConfiguration::default()) {
+                Ok(Place::Mine(only)) => (Found::Nothing, Some(only)),
+                Ok(Place::Taken(found)) => (found, None),
+                Err(error) => {
+                    eprintln!("komrade_hq: {error}");
+                    (Found::Nothing, None)
+                }
+            };
+        let outcome = outcome(started, &found, &mine);
+        match &outcome {
+            Outcome::OpensAWindow | Outcome::NoneIsOpen => {}
+            Outcome::IsInFront(says) => println!("{says}"),
+            Outcome::StaysWhereItIs(says) => eprintln!("{says}"),
+        }
+        match outcome.exit_code() {
+            Some(code) => Err(ExitCode::from(code.0)),
+            None => Ok(only),
+        }
+    }
+
     pub fn main() -> ExitCode {
         let args = Args::parse();
         komrade_logging::init();
@@ -560,7 +604,29 @@ mod mac {
             recently_opened: dirs.hq_recently_opened(),
             in_front: dirs.hq_in_front(),
         };
-        match komrade_hq::run(source, kept) {
+        let started = match args.bring_to_front {
+            true => Started::Question,
+            false => Started::App,
+        };
+        let only = match &source {
+            Source::Daemon(daemon) => match the_only_one(started, &daemon.socket, &dirs) {
+                Ok(only) => only,
+                Err(ended) => return ended,
+            },
+            // What is made up is no window on a daemon: it stands next to one, and next to others like it.
+            Source::Fixtures
+            | Source::LargeFixtures
+            | Source::FixturesWithoutProject
+            | Source::FixturesAdopting(_)
+            | Source::FixturesEnding(_)
+            | Source::FixturesCreating(_)
+            | Source::FixturesTerminal(_)
+            | Source::FixturesOfThreeSessions
+            | Source::FixturesQuestions(_)
+            | Source::FixturesSending(_)
+            | Source::FixturesRestoring(_) => None,
+        };
+        match komrade_hq::run(source, kept, only) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("komrade_hq: {error:?}");
