@@ -86,11 +86,7 @@ impl PaintedRow {
             paint_under(origin, columns, *underline, metrics, window);
         }
         for (column, drawn, colour) in &self.lines {
-            let cell = Bounds::new(
-                origin + point(metrics.x(*column), px(0.)),
-                size(metrics.column, metrics.row),
-            );
-            paint_drawn(cell, drawn, *colour, metrics, window);
+            paint_drawn(origin, *column, drawn, *colour, metrics, window);
         }
         for Text { column, off, line } in &self.texts {
             let at = origin + point(metrics.x(*column), px(0.)) + *off;
@@ -299,13 +295,19 @@ fn paint_under(
     }
 }
 
+/// Paints `drawn` in the cell of `column`, in a row that starts at `origin`.
 fn paint_drawn(
-    cell: Bounds<Pixels>,
+    origin: Point<Pixels>,
+    column: usize,
     drawn: &Drawn,
     colour: Hsla,
     metrics: &Metrics,
     window: &mut Window,
 ) {
+    let cell = Bounds::new(
+        origin + point(metrics.x(column), px(0.)),
+        size(metrics.column, metrics.row),
+    );
     match drawn {
         Drawn::Shade(much) => window.paint_quad(fill(cell, colour.opacity(*much))),
         Drawn::Blocks(parts) => {
@@ -335,12 +337,15 @@ fn paint_drawn(
             }
         }
         Drawn::Round(arms) => paint_round(cell, *arms, colour, metrics, window),
-        Drawn::Separator(separator) => paint_separator(cell, *separator, colour, metrics, window),
+        Drawn::Separator(separator) => {
+            let cell = metrics.cell_on_pixels(origin, column);
+            paint_separator(cell, *separator, colour, metrics, window)
+        }
     }
 }
 
-/// It goes to whole pixels at the sides of the cell, as the colour behind the cells next to it does: a side in the middle of
-/// a pixel would be a seam between the two.
+/// The `cell` is [on whole pixels](Metrics::cell_on_pixels), as the colour behind the cells next to it is: a side in the
+/// middle of a pixel would be a seam between the two.
 fn paint_separator(
     cell: Bounds<Pixels>,
     separator: Separator,
@@ -348,7 +353,6 @@ fn paint_separator(
     metrics: &Metrics,
     window: &mut Window,
 ) {
-    let cell = window.pixel_snap_bounds(cell);
     let at = |(x, y): At| cell.origin + point(cell.size.width * x, cell.size.height * y);
     let mut path = match separator.inked {
         Inked::Within => PathBuilder::fill(),
