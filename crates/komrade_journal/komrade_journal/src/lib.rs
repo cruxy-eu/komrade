@@ -33,8 +33,8 @@ pub use contracts::{
 };
 pub use entry::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Class, Entry, EntryNumber, ForgeQuestion,
-    Happened, Head, Kind, MessageKind, Points, PullRequestBecame, ReviewNumber, Subject, Verdict,
-    WaitsFor,
+    Happened, Head, Kind, MessageKind, Points, PullRequestBecame, RepliesTo, ReviewNumber, Subject,
+    Verdict, WaitsFor,
 };
 pub use journal::{Input, Journal, JournalConfig, Keeping, Output, TailLimit, TailLimitError};
 #[cfg(feature = "memory")]
