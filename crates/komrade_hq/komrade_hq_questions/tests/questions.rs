@@ -2,6 +2,7 @@
 
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
+use komrade_hq_prose::WebPage;
 use komrade_hq_questions::{
     ANSWERS_REST_FOR, AnsweredWhere, Asked, COMES_IN, Filter, ItemId, Kept, Kind, NotKnown,
     OpenQuestion, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Section,
@@ -442,4 +443,30 @@ fn a_daemon_that_is_away_since_yesterday_is_said_with_the_day() {
         words::may_be_old(NotKnown::Connecting { as_of }, now, zone),
         "Connecting to the daemon. What came since 08:52 is not known."
     );
+}
+
+#[test]
+fn what_an_agent_wrote_in_markdown_is_one_line_without_its_marks_in_a_list() {
+    let mut question = asked("port", 0).question;
+    let Asked::Choice { parts } = &mut question.asked else {
+        panic!("one to choose in");
+    };
+    parts[0].text = QuestionText::new("Return **this** `Vec<Order>`\nor that?\n\n```\nlet a;\n```");
+    for choice in &mut parts[0].choices {
+        choice.answer = QuestionText::new("The `old` one.");
+    }
+    assert_eq!(words::asks(&question), "Return this Vec<Order> or that?");
+    assert_eq!(
+        words::recommended(&question).as_deref(),
+        Some("The old one")
+    );
+}
+
+#[test]
+fn a_page_that_a_text_links_to_is_asked_for_and_nothing_is_answered() {
+    let mut state = with(vec![asked("port", 0)]);
+    let page = WebPage::new("https://example.com/x").expect("a page");
+    let asks = does(&mut state, QuestionsCommand::OpenPage(page.clone()));
+    assert_eq!(asks, [QuestionsEvent::PageAsked(page)]);
+    assert!(state.view().leaves.is_none());
 }

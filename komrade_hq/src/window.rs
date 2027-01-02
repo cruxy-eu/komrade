@@ -1646,6 +1646,42 @@ mod tests {
         assert_eq!(later(&mut cx), 0);
     }
 
+    #[gpui::test]
+    fn a_sketch_in_a_choice_is_code_and_a_link_in_it_opens_and_answers_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_keystrokes("g b");
+        cx.run_until_parked();
+        let questions = cx.update(|_, cx| hq.read(cx).hq.view().questions.rows.len());
+        for _ in 0..questions {
+            if cx.debug_bounds("leads-to:0:2-1-code").is_some() {
+                break;
+            }
+            cx.simulate_keystrokes("j");
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        let of = |cx: &mut VisualTestContext, name| cx.debug_bounds(name).expect("it is drawn");
+        let long = of(&mut cx, "leads-to:0:1-1-lines");
+        let short = of(&mut cx, "leads-to:0:2-1-lines");
+        let room = of(&mut cx, "leads-to:0:1-1-code");
+        assert!(long.size.width > room.size.width, "no line is broken");
+        assert_eq!(long.size.height, short.size.height * 2.);
+
+        let link = of(&mut cx, "leads-to:0:2-0");
+        let at = point(link.left() + px(5.), link.center().y);
+        cx.simulate_click(at, gpui::Modifiers::default());
+        cx.run_until_parked();
+        let opened = cx.opened_url();
+        assert_eq!(opened.as_deref(), Some("https://example.com/ports"));
+        cx.update(|_, cx| {
+            let leaves = &hq.read(cx).hq.view().questions.leaves;
+            assert!(leaves.is_none(), "it answered");
+        });
+    }
+
     /// Turns the wheel over the question to the next one.
     fn turns_to_the_next(cx: &mut VisualTestContext) {
         cx.simulate_event(ScrollEvent {
@@ -2377,12 +2413,12 @@ mod tests {
         assert_eq!(cx.debug_bounds("open-entry"), None);
         let row = cx.debug_bounds(NEWEST_FACT).expect("the newest is drawn");
         click(&mut cx, row.center(), 1);
-        assert!(journal(&hq, &mut cx).open.is_some());
+        assert!(journal(&hq, &mut cx).open().is_some());
         let open = cx.debug_bounds("open-entry").expect("it is drawn");
         let row = cx.debug_bounds(NEWEST_FACT).expect("the list stays");
         assert!(row.right() <= open.left(), "{row:?} {open:?}");
         click(&mut cx, row.center(), 1);
-        assert!(journal(&hq, &mut cx).open.is_none());
+        assert!(journal(&hq, &mut cx).open().is_none());
     }
 
     #[gpui::test]

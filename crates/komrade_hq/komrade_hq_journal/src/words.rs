@@ -567,6 +567,7 @@ mod tests {
 
     use super::*;
     use crate::fixtures::entries_at;
+    use komrade_journal_api::Class;
 
     fn clock() -> Clock {
         Clock {
@@ -581,6 +582,7 @@ mod tests {
             at: clock().now,
             actor,
             subject,
+            class: Class::Fact,
             kind,
         }
     }

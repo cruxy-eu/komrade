@@ -38,7 +38,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.4.0"
 edition = "2024"
 authors = ["Tom Verelst"]
 license = "MIT OR Apache-2.0"
@@ -100,6 +100,7 @@ komrade-counter = { path = "crates/komrade-counter" }
 komrade_events = { path = "crates/komrade_events" }
 komrade_hq_change = { path = "crates/komrade_hq/komrade_hq_change" }
 komrade_hq_code = { path = "crates/komrade_hq/komrade_hq_code" }
+komrade_hq_prose = { path = "crates/komrade_hq/komrade_hq_prose" }
 komrade_hq_questions = { path = "crates/komrade_hq/komrade_hq_questions" }
 komrade_hq_inbox = { path = "crates/komrade_hq/komrade_hq_inbox" }
 komrade_hq_journal = { path = "crates/komrade_hq/komrade_hq_journal" }

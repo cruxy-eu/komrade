@@ -83,7 +83,7 @@ impl JournalPane {
     /// Remembers what has to come in sight, when `view` has another entry selected or went to the newest.
     pub fn show(&self, view: &JournalView) {
         let entries = view.entries.as_ref();
-        let selected = view.selected.and_then(|at| entries?.get(at));
+        let selected = view.place().and_then(|at| entries?.get(at));
         let selected = selected.map(|it| it.number.get());
         let (selected_before, went_before) = self
             .scrolled_for
@@ -119,7 +119,7 @@ impl JournalPane {
                 .text_color(theme.orange)
                 .child(says)
         });
-        let room = match view.open {
+        let room = match view.open() {
             Some(_) => Room::BesideAnEntry,
             None => Room::Whole,
         };
@@ -158,11 +158,7 @@ impl JournalPane {
                             .child(list)
                             .children(came),
                     )
-                    .children(
-                        view.open
-                            .as_ref()
-                            .map(|it| open(it, around.clock, theme, run)),
-                    ),
+                    .children(view.open().map(|it| open(it, around.clock, theme, run))),
             )
     }
 
@@ -181,7 +177,7 @@ impl JournalPane {
         match self.brings.take() {
             Some(Brings::TheNewest) => self.rows.scroll_to_item(0, ScrollStrategy::Top),
             Some(Brings::TheSelected) => {
-                let selected = view.selected.map(Line::Entry);
+                let selected = view.place().map(Line::Entry);
                 let place = lines.iter().position(|it| Some(it) == selected.as_ref());
                 if let Some(place) = place {
                     // The day over the first entry comes in sight with it.
@@ -192,7 +188,7 @@ impl JournalPane {
             None => {}
         }
         let (entries, theme, run) = (Arc::clone(entries), theme.clone(), Rc::clone(run));
-        let (selected, reading_at) = (view.selected, view.reading_at);
+        let (selected, reading_at) = (view.place(), view.reading_at);
         uniform_list("entries", count, move |range, window, cx| {
             let is_at = match range.start {
                 0 => ReadingAt::TheNewest,

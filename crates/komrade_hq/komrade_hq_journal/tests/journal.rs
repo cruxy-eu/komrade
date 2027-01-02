@@ -6,7 +6,7 @@ use komrade_hq_journal::{
     Sight, fixtures,
 };
 use komrade_hq_shell::{Focus, Timestamp};
-use komrade_journal_api::{Actor, Entry, JournalChange, Keeping, Kind, Tail};
+use komrade_journal_api::{Actor, Class, Entry, JournalChange, Keeping, Kind, Tail};
 
 const MOST: usize = 5;
 
@@ -16,17 +16,19 @@ fn now() -> Timestamp {
 
 /// A fact when `number` is even, and traffic when it is odd.
 fn entry(number: u64) -> Entry {
-    let kind = match number % 2 {
-        0 => Kind::EventsMissed { events: number },
-        _ => Kind::MessageHandedOver {
-            to: "kp/api".parse().unwrap(),
-        },
+    let (class, kind) = match number % 2 {
+        0 => (Class::Fact, Kind::EventsMissed { events: number }),
+        _ => {
+            let to = "kp/api".parse().unwrap();
+            (Class::Traffic, Kind::MessageHandedOver { to })
+        }
     };
     Entry {
         number: number.try_into().unwrap(),
         at: now(),
         actor: Some(Actor::Daemon),
         subject: None,
+        class,
         kind,
     }
 }
@@ -83,15 +85,15 @@ fn listed(view: &JournalView) -> Vec<u64> {
 }
 
 fn selected(view: &JournalView) -> Option<u64> {
-    view.selected.map(|at| listed(view)[at])
+    view.place().map(|at| listed(view)[at])
 }
 
 fn open(view: &JournalView) -> Option<u64> {
-    view.open.as_ref().map(|it| it.entry.number.get())
+    view.open().map(|it| it.entry.number.get())
 }
 
 fn kept(view: &JournalView) -> Kept {
-    view.open.as_ref().expect("an entry is open").kept.clone()
+    view.open().expect("an entry is open").kept.clone()
 }
 
 #[test]
@@ -110,6 +112,24 @@ fn the_facts_are_listed_with_the_newest_first_and_come_in_live() {
     assert_eq!(listed(journal.view()), [6, 4, 2]);
     assert_eq!(journal.view().came, 0);
     assert_eq!(journal.view().older, Older::NotListed, "the first one went");
+}
+
+#[test]
+fn what_the_daemon_says_of_an_entry_decides_whether_it_is_listed_and_not_its_kind() {
+    let classes = [Class::Fact, Class::Traffic, Class::Unknown];
+    let entries = classes.into_iter().zip(1..).map(|(class, number)| Entry {
+        class,
+        kind: Kind::Unknown,
+        ..entry(number)
+    });
+    let tail = Tail {
+        entries: entries.collect(),
+        ..tail([])
+    };
+    let mut journal = JournalState::new();
+    journal.handle(JournalInput::InSight(Sight::InFront));
+    journal.handle(snapshot(1, tail));
+    assert_eq!(listed(journal.view()), [3, 1], "only traffic is left out");
 }
 
 #[test]

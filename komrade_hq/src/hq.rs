@@ -13,7 +13,6 @@ use std::time::Duration;
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::overview::{self, OverviewView};
-use komrade_hq_change::prose::WebPage;
 use komrade_hq_change::{
     Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMark, ChangeMessage,
     ChangeState, ChangeView, FileTree, FilesMessage, FinishingView, MarkWas, NotMarked, NotRead,
@@ -31,6 +30,7 @@ use komrade_hq_mail::{
     MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView, QuestionId,
     Shown as MailShown,
 };
+use komrade_hq_prose::WebPage;
 use komrade_hq_questions::{
     Distance, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsMessage, QuestionsState,
     QuestionsView, Shown, Stands,
@@ -811,6 +811,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Questions(QuestionsEvent::TerminalAsked(session)) => {
             vec![Routed::Task(Effect::OpenSession { session })]
+        }
+        Event::Questions(QuestionsEvent::PageAsked(page)) => {
+            vec![Routed::Task(Effect::OpenPage { page })]
         }
         Event::Questions(QuestionsEvent::BriefingAsked) => {
             vec![Routed::Shell(ShellInput::Command(ShellCommand::Show(
