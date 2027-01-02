@@ -1164,6 +1164,13 @@ impl SessionsContext for Opening {
         })
     }
 
+    async fn what_runs(
+        &self,
+        _: komrade_kernel::SessionId,
+    ) -> Result<komrade_sessions_client::Running, komrade_sessions_client::WhatRunsError> {
+        Err(komrade_sessions_client::WhatRunsError::UnknownSession)
+    }
+
     async fn read_terminal(
         &self,
         _: komrade_sessions_client::TerminalName,

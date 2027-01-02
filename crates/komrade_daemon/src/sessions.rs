@@ -21,10 +21,10 @@ use komrade_session::{
     AgentIs, AttachEnd, AttachTerminalError, AttachedTerminal as _, EndSessionError as EndRefusal,
     ForgetSessionsError, FromTerminal, KnownMains, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
-    ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, SessionStore as _,
-    SessionStoreError, Sessions, SetMainSessionError as MainRefusal, Sizing,
-    StartSessionError as StartRefusal, StartedBy, TerminalName, TerminalSize, TerminalState,
-    TokenKey, UnheardAgent, proven_by,
+    ReadTerminalError, RenameSessionError as RenameRefusal, Running, RunningError, SeatName,
+    Session, SessionStore as _, SessionStoreError, Sessions, SetMainSessionError as MainRefusal,
+    Sizing, StartSessionError as StartRefusal, StartedBy, TerminalName, TerminalSize,
+    TerminalState, TokenKey, UnheardAgent, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -1268,6 +1268,27 @@ where
                     api::ReadTerminalError::NotRead { reason }
                 }
             })
+    }
+
+    async fn what_runs(&self, id: SessionId) -> Result<api::Running, api::WhatRunsError> {
+        let not_known = |reason: String| api::WhatRunsError::NotKnown { reason };
+        self.carry_out(move |client| async move {
+            let sessions = client.sessions_now().await;
+            let sessions = sessions.map_err(|error| not_known(error.reason))?;
+            let session = sessions.records().iter().find(|session| session.id == id);
+            let terminal = session
+                .ok_or(api::WhatRunsError::UnknownSession)?
+                .terminal();
+            match client.running_in(&terminal).await {
+                Ok(Running::AProgram) => Ok(api::Running::AProgram),
+                Ok(Running::Nothing) | Err(RunningError::NotThere { .. }) => {
+                    Ok(api::Running::Nothing)
+                }
+                Err(RunningError::NotKnown { reason, .. }) => Err(not_known(reason)),
+            }
+        })
+        .await
+        .map_err(not_known)?
     }
 
     /// It waits for no other request but an attach, and holds none up: it changes no session. Attaching asks tmux a few things, so it
@@ -4169,6 +4190,23 @@ pub(crate) mod tests {
             })
         );
         assert_eq!(not_there, Err(api::ReadTerminalError::UnknownTerminal));
+    }
+
+    #[tokio::test]
+    async fn what_runs_in_a_session_is_said_by_its_id_and_nothing_does_once_its_tmux_session_ended()
+    {
+        let pty = || MockPtyBackend::new().with_alive(TMUX);
+        for (pty, expected) in [
+            (pty(), api::Running::Nothing),
+            (pty().with_program(TMUX), api::Running::AProgram),
+            (MockPtyBackend::new(), api::Running::Nothing),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = machine(&dir, pty).await;
+            assert_eq!(sessions.what_runs(SESSION.into()).await, Ok(expected));
+            let unknown = sessions.what_runs("nowhere".into()).await;
+            assert_eq!(unknown, Err(api::WhatRunsError::UnknownSession));
+        }
     }
 
     #[tokio::test]

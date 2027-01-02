@@ -1401,6 +1401,12 @@ It refuses with `directory-unusable`, `not-started` and `not-known`.
 `read-terminal` takes the tmux name of a session as `terminal`, whoever started it, and answers what its screen shows now as plain `text`.
 It refuses with `unknown-terminal` and `not-read`.
 
+`what-runs` takes the `id` of a session, and answers whether anything would be lost if it ended now: `running` is `nothing` or `a-program`.
+Nothing runs while each pane of its tmux session has a shell that waits, and when it has no tmux session.
+A program is one in front, one that is stopped, one in the background, and one that took the place of the shell.
+It refuses with `unknown-session`, and with `not-known` and a `reason`.
+It is an operation of its own, and no field of `end-session`: a daemon that does not know it refuses it, and ends nothing.
+
 A name that tmux could not have given is refused with a `400` whose `reason` quotes it, before tmux is asked anything.
 The name of a tmux session is not empty, and has no control character.
 Any that tmux lists is one, `v0.13` and `n:1` among them, and it means the session of exactly that name: never a window, an ID, a client or a pattern.

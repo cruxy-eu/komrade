@@ -11,8 +11,8 @@ use komrade_kernel::{SessionId, SessionName};
 use crate::contracts::{
     AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError, FromTerminal,
     ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError, ResizeTerminalError,
-    SessionStore, SessionStoreError, SetSizingError, Sizing, StartTerminal, StartTerminalError,
-    TerminalSize, Terminals, TokenKeyStore, TokenKeyStoreError, TypeBytesError,
+    Running, RunningError, SessionStore, SessionStoreError, SetSizingError, Sizing, StartTerminal,
+    StartTerminalError, TerminalSize, Terminals, TokenKeyStore, TokenKeyStoreError, TypeBytesError,
 };
 use crate::place::Place;
 use crate::session::Session;
@@ -356,6 +356,14 @@ impl Terminals for MemoryTerminals {
             Ok(String::new())
         } else {
             Err(ReadTerminalError::NotThere { name: name.clone() })
+        }
+    }
+
+    async fn running(&self, name: &TerminalName) -> Result<Running, RunningError> {
+        if self.state().live.contains_key(name) {
+            Ok(Running::Nothing)
+        } else {
+            Err(RunningError::NotThere { name: name.clone() })
         }
     }
 

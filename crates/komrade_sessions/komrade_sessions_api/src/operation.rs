@@ -31,6 +31,7 @@ pub enum SessionsOperation {
     StartShell(StartShell),
     OpenTerminal(OpenTerminal),
     ReadTerminal(ReadTerminal),
+    WhatRuns(WhatRuns),
     ReportAgent(ReportAgent),
     TakeAgentStart(TakeAgentStart),
     TakeSessionToken(TakeSessionToken),
@@ -51,6 +52,7 @@ impl AnyOperation for SessionsOperation {
         StartShell::NAME,
         OpenTerminal::NAME,
         ReadTerminal::NAME,
+        WhatRuns::NAME,
         ReportAgent::NAME,
         TakeAgentStart::NAME,
         TakeSessionToken::NAME,
@@ -297,6 +299,33 @@ impl Operation for ReadTerminal {
     type Error = ReadTerminalError;
 }
 
+/// `what-runs`: whether anything would be lost if the session `id` ended now. Whoever wants to end it asks this first.
+///
+/// `{ "operation": "what-runs", "id": "a1b2c3d4" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhatRuns {
+    pub id: SessionId,
+}
+
+impl Operation for WhatRuns {
+    type Feature = Sessions;
+    const NAME: &'static str = "what-runs";
+    type Answer = Running;
+    type Error = WhatRunsError;
+}
+
+/// What runs in all the windows of a session.
+///
+/// With `serde`: `{ "running": "a-program" }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "running", rename_all = "kebab-case")]
+pub enum Running {
+    /// No more than shells that wait for a line, or its tmux session does not run.
+    Nothing,
+    /// A program, also one that is stopped or in the background.
+    AProgram,
+}
+
 /// What the active pane of a tmux session shows, as plain text, line by line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screen {
@@ -503,6 +532,18 @@ pub enum OpenTerminalError {
     /// It runs, and the client is not there, or no terminal shows tmux.
     #[error("the tmux session could not be shown: {reason}")]
     NotShown { reason: String },
+}
+
+/// Why it is not known what runs in a session.
+///
+/// With `serde`: `{ "error": "unknown-session" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum WhatRunsError {
+    #[error("no session has that ID")]
+    UnknownSession,
+    #[error("what runs in it is not known: {reason}")]
+    NotKnown { reason: String },
 }
 
 /// Why the screen of a tmux session was not read.

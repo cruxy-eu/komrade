@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use komrade_pty::{
-    AliveError, KillError, Pty, PtyName, PtySize, PtyWindow, RenameError, ScreenError, Sizing,
-    StreamError, WindowError, WindowState,
+    AliveError, KillError, Pty, PtyName, PtySize, PtyWindow, RenameError, Running, RunningError,
+    ScreenError, Sizing, StreamError, WindowError, WindowState,
 };
 use komrade_session::SeatError;
 
@@ -12,6 +12,7 @@ use crate::client::{Client, Execute, Operations, Sequence};
 use crate::{CarriedOut, Context, TmuxError, WindowId};
 
 use super::clients::Draws;
+use super::running::running;
 use super::{TmuxSession, TmuxStream, clients, exact};
 
 /// Handle to a komrade session running as a tmux session.
@@ -100,6 +101,12 @@ fn not_changed(error: TmuxError) -> WindowError {
         },
         CarriedOut::No => WindowError::Failed,
     }
+}
+
+/// The terminal of a pane, and the process that tmux started in it.
+fn parse_pane(line: &str) -> Option<(&Path, u32)> {
+    let (tty, first) = line.split_once('\t')?;
+    Some((Path::new(tty), first.parse().ok()?))
 }
 
 /// Parse a `list-windows` line: id, name, whether the pane is dead, and its
@@ -233,6 +240,27 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             reason: error.to_string(),
         })?;
         Ok(screen)
+    }
+
+    fn running(&self) -> exn::Result<Running, RunningError> {
+        let not_known = |reason: String| RunningError::NotKnown { reason };
+        // A pane that is dead stays without a process, and has nothing to lose.
+        let format = "#{pane_dead}\t#{pane_tty}\t#{pane_pid}";
+        let listed = self.client().list_panes(&self.target, format).execute();
+        let listed = listed.map_err(|error| not_known(error.to_string()))?;
+        for line in listed.lines() {
+            let Some(pane) = line.strip_prefix("0\t") else {
+                continue;
+            };
+            let (tty, first) = parse_pane(pane).ok_or_else(|| {
+                not_known(format!("tmux does not say what runs in a pane: {pane:?}"))
+            })?;
+            match running(tty, first).map_err(|error| not_known(error.to_string()))? {
+                Running::Nothing => {}
+                Running::AProgram => return Ok(Running::AProgram),
+            }
+        }
+        Ok(Running::Nothing)
     }
 
     fn rename(&self, to: &PtyName, whom: &str) -> exn::Result<(), RenameError> {

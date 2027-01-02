@@ -32,15 +32,15 @@ pub use komrade_sessions_api::{
     EndSessionError, EndSessionWithWorktree, FirstMessage, FirstMessageError, KomradeName, Lasts,
     Lobby, ModelName, ModelNameError, NestedRepository, OpenTerminal, OpenTerminalError, Opened,
     Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
-    RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session,
-    SessionId, SessionList, SessionListChange, SessionName, SessionRole, SessionTerminal,
+    RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported, Running, Screen,
+    Session, SessionId, SessionList, SessionListChange, SessionName, SessionRole, SessionTerminal,
     SessionTerminalName, SessionToken, Sessions, SetMainSession, SetMainSessionError, Sizing,
     Speaker, StartSession, StartSessionError, StartSessionInWorktree, StartSessionWithAgent,
     StartShell, StartShellError, StartTerminal, StartTerminalError, StartTicket, StartedBy,
     StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError, TakeSessionToken,
     TakeSessionTokenError, Terminal, TerminalEnd, TerminalName, TerminalNameError, TerminalOf,
     TerminalOutcome, TerminalSize, TerminalSizeError, TerminalState, TerminalView, Timestamp,
-    WantsToRun, WhoAmI, WhoAmIError, Window, WorkToLose, WorkspaceAddress,
+    WantsToRun, WhatRuns, WhatRunsError, WhoAmI, WhoAmIError, Window, WorkToLose, WorkspaceAddress,
 };
 
 /// What the terminal of a session draws, and why it ended.
@@ -269,6 +269,18 @@ impl SessionsClient {
         read: ReadTerminal,
     ) -> exn::Result<Result<Screen, ReadTerminalError>, SendError> {
         self.control.send(read).await
+    }
+
+    /// Says what runs in a session.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn what_runs(
+        &self,
+        what: WhatRuns,
+    ) -> exn::Result<Result<Running, WhatRunsError>, SendError> {
+        self.control.send(what).await
     }
 
     /// Attaches to the terminal of the session `id`, which is drawn as `view` says, and returns once the daemon took the

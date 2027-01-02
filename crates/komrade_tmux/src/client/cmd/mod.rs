@@ -26,6 +26,8 @@ pub use kill_window::KillWindow;
 mod list_clients;
 mod literal;
 pub use list_clients::ListClients;
+mod list_panes;
+pub use list_panes::ListPanes;
 mod list_windows;
 pub use list_windows::ListWindows;
 mod move_window;

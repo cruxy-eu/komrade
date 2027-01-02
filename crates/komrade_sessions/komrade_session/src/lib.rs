@@ -33,9 +33,9 @@ pub use agent_is::{AgentIs, UnheardAgent};
 pub use contracts::{
     AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError, FromTerminal,
     ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError, ResizeTerminalError,
-    Runs, SessionStore, SessionStoreError, SessionStores, SetSizingError, Sizing, StartTerminal,
-    StartTerminalError, StartedBy, TerminalSize, TerminalWindow, Terminals, TokenKeyStore,
-    TokenKeyStoreError, TypeBytesError,
+    Running, RunningError, Runs, SessionStore, SessionStoreError, SessionStores, SetSizingError,
+    Sizing, StartTerminal, StartTerminalError, StartedBy, TerminalSize, TerminalWindow, Terminals,
+    TokenKeyStore, TokenKeyStoreError, TypeBytesError,
 };
 pub use komrade_agent_status::{AgentStatusChange, Conversation};
 pub use komrade_kernel::{AskedBy, SessionId, SessionName, WorkspaceAddress};

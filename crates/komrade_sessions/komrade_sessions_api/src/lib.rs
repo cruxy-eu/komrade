@@ -9,6 +9,7 @@
 //! | [`SessionsOperation`] | Every operation of the sessions, as one value. |
 //! | [`StartSession`], [`RenameSession`], [`SetMainSession`], [`EndSession`], [`PruneSessions`] | The operations on sessions. |
 //! | [`StartTerminal`], [`OpenTerminal`], [`ReadTerminal`] | The operations on the terminal of a session, or on one that I started by hand. |
+//! | [`WhatRuns`], [`Running`] | The operation that says whether ending a session loses anything. |
 //! | [`Agent`], [`ReportAgent`] | What the agent of a session does, and the operation with which its hooks say so. |
 //! | [`AgentToStart`], [`TakeAgentStart`] | The agent that a session starts with, and the operation with which the command that becomes it asks what to start it with. |
 //! | [`TakeSessionToken`], [`WhoAmI`] | What a session proves with that a request comes from it, and whom the daemon takes the one who asks for. |
@@ -68,9 +69,10 @@ pub use names::{ClientName, ClientNameError, TerminalName, TerminalNameError};
 pub use operation::{
     Caller, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError, Opened,
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
-    RenameSessionError, Screen, SessionsOperation, SetMainSession, SetMainSessionError,
+    RenameSessionError, Running, Screen, SessionsOperation, SetMainSession, SetMainSessionError,
     StartSession, StartSessionError, StartShell, StartShellError, StartTerminal,
-    StartTerminalError, StartedShell, StartedTerminal, TerminalOf, TerminalOutcome,
+    StartTerminalError, StartedShell, StartedTerminal, TerminalOf, TerminalOutcome, WhatRuns,
+    WhatRunsError,
 };
 pub use token::{SessionToken, TakeSessionToken, TakeSessionTokenError, WhoAmI, WhoAmIError};
 

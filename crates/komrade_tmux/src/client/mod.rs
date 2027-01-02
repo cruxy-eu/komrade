@@ -84,6 +84,7 @@ pub trait Operations<B: Backend> {
     fn kill_session(&self, target: &str) -> KillSession<'_, B>;
     fn kill_window(&self) -> KillWindow<'_, B>;
     fn list_clients(&self) -> ListClients<'_, B>;
+    fn list_panes(&self, session: &str, format: &str) -> ListPanes<'_, B>;
     fn list_windows(&self) -> ListWindows<'_, B>;
     fn move_window(&self, source: &str, target: &str) -> MoveWindow<'_, B>;
     fn new_session(&self) -> NewSession<'_, B>;
@@ -150,6 +151,10 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn list_clients(&self) -> ListClients<'_, B> {
         ListClients::new(&self.backend)
+    }
+
+    fn list_panes(&self, session: &str, format: &str) -> ListPanes<'_, B> {
+        ListPanes::new(&self.backend, session, format)
     }
 
     fn list_windows(&self) -> ListWindows<'_, B> {

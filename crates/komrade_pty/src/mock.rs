@@ -1,8 +1,8 @@
 use crate::{
     AliveError, AlivePty, AliveWindow, ConnectError, KillError, Pty, PtyBackend, PtyName, PtySize,
-    PtyStream, PtyWindow, RenameError, ResizeStreamError, ScreenError, SetSizingError, Sizing,
-    SpawnError, StartedBy, StreamEnd, StreamError, Streamed, WindowError, WindowState,
-    WriteStreamError,
+    PtyStream, PtyWindow, RenameError, ResizeStreamError, Running, RunningError, ScreenError,
+    SetSizingError, Sizing, SpawnError, StartedBy, StreamEnd, StreamError, Streamed, WindowError,
+    WindowState, WriteStreamError,
 };
 use exn::{Result, bail};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -85,6 +85,8 @@ struct Inner {
     not_listed: Option<String>,
     windows: HashMap<PtyName, Vec<PtyWindow>>,
     screens: HashMap<PtyName, String>,
+    /// Those in which more than a shell runs.
+    with_program: HashSet<PtyName>,
     /// Why it is not known whether any session started, when it is not.
     start_not_known: Option<String>,
     /// Why it is not known whether a session was renamed, when it is not.
@@ -166,6 +168,12 @@ impl MockPtyBackend {
         let mut inner = self.inner.lock().unwrap();
         inner.screens.insert(name.into(), screen.to_string());
         drop(inner);
+        self
+    }
+
+    /// Have a program run in the session called `name`. In any other a shell waits.
+    pub fn with_program(self, name: impl Into<PtyName>) -> Self {
+        self.inner.lock().unwrap().with_program.insert(name.into());
         self
     }
 
@@ -566,6 +574,14 @@ impl Pty for MockPty {
     fn screen(&self) -> Result<String, ScreenError> {
         let inner = self.inner.lock().unwrap();
         Ok(inner.screens.get(&self.name).cloned().unwrap_or_default())
+    }
+
+    fn running(&self) -> Result<Running, RunningError> {
+        let inner = self.inner.lock().unwrap();
+        Ok(match inner.with_program.contains(&self.name) {
+            true => Running::AProgram,
+            false => Running::Nothing,
+        })
     }
 
     fn rename(&self, to: &PtyName, whom: &str) -> Result<(), RenameError> {

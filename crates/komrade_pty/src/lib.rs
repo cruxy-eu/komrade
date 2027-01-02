@@ -55,6 +55,21 @@ pub enum ScreenError {
     NotRead { reason: String },
 }
 
+/// Whether anything would be lost if a session ended now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Running {
+    /// No more than shells that wait for a line.
+    Nothing,
+    /// A program next to a shell or in place of it, also one in the background.
+    AProgram,
+}
+
+#[derive(Error, Debug)]
+pub enum RunningError {
+    #[error("what runs in the session is not known: {reason}")]
+    NotKnown { reason: String },
+}
+
 #[derive(Error, Debug)]
 pub enum RenameError {
     #[error("failed to rename the session to '{0}'")]
@@ -184,6 +199,9 @@ pub trait Pty: Debug {
 
     /// What is on the screen of its current window now, as text.
     fn screen(&self) -> Result<String, ScreenError>;
+
+    /// What runs in all of its windows now.
+    fn running(&self) -> Result<Running, RunningError>;
 
     /// Call this session `to`, and have it say that this was for `whom`. It never has the new name without saying so.
     /// What runs in it and the clients that show it stay. This handle has the old name.

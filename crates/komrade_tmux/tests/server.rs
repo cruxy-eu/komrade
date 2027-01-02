@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
-    Pty, PtyBackend, PtyName, PtySize, PtyStream, RenameError, Sizing, StreamEnd, Streamed,
+    Pty, PtyBackend, PtyName, PtySize, PtyStream, RenameError, Running, Sizing, StreamEnd, Streamed,
 };
 use komrade_session::{
     Question, QuestionAnswer, Seat as _, SeatError, SeatName, Show, Sits, TerminalName,
@@ -595,6 +595,23 @@ fn a_session_fits_the_window_that_i_am_in_without_a_key_typed_there() {
 }
 
 #[test]
+fn a_program_in_any_window_runs_in_the_session_and_a_shell_that_waits_does_not() {
+    let server = Server::with(&["program"]);
+    let running = |name: &str| server.session(name).running().unwrap();
+    assert_eq!(running("program"), Running::AProgram);
+
+    let new = ["new-session", "-d", "-s", "shell"];
+    let made = server.tmux.backend.command(&Line(&new)).status();
+    assert!(made.unwrap().success());
+    until("the shell waits", || running("shell") == Running::Nothing);
+
+    let behind = ["new-window", "-d", "-t", "=shell:", "cat"];
+    let made = server.tmux.backend.command(&Line(&behind)).status();
+    assert!(made.unwrap().success());
+    until("`cat` runs", || running("shell") == Running::AProgram);
+}
+
+#[test]
 fn whether_the_size_counts_can_be_said_as_soon_as_a_stream_is_open() {
     let server = Server::with(&["fix", "notes"]);
     let other = server.stream("notes");
@@ -962,5 +979,22 @@ fn a_line_that_fails_leaves_my_shell() {
             shell.runs_first(line);
             shell.takes_my_keys();
         }
+    }
+}
+
+#[test]
+fn a_line_runs_in_the_session_until_it_ends_and_my_shell_that_follows_is_nothing() {
+    for shell in my_shells() {
+        shell.runs_first("touch runs; cat");
+        until("the line runs", || shell.has("runs"));
+        let session = shell.server.session("shell");
+        let what = &shell.program;
+        assert_eq!(session.running().unwrap(), Running::AProgram, "{what}");
+
+        shell.press(&["C-d"]);
+        shell.takes_my_keys();
+        until("my shell waits", || {
+            session.running().unwrap() == Running::Nothing
+        });
     }
 }

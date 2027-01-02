@@ -16,12 +16,13 @@ use komrade_sessions_client::{
     Agent, AgentCli, AgentEvent, AgentState, AgentToStart, Caller, ClientName, EndSession,
     EndSessionError, Lasts, Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
     PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, Received, RenameSession,
-    RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
-    SessionList, SessionListChange, SessionName, SessionRole, SessionsClient, SetMainSession,
-    SetMainSessionError, Sizing, Speaker, StartSession, StartSessionError, StartSessionWithAgent,
-    StartShell, StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell,
-    StartedTerminal, StreamMessage, SubjectStreamError, Terminal, TerminalEnd, TerminalName,
-    TerminalOf, TerminalOutcome, TerminalSize, TerminalState, TerminalView, Timestamp, Window,
+    RenameSessionError, ReportAgent, ReportAgentError, Reported, Running, Screen, Session,
+    SessionId, SessionList, SessionListChange, SessionName, SessionRole, SessionsClient,
+    SetMainSession, SetMainSessionError, Sizing, Speaker, StartSession, StartSessionError,
+    StartSessionWithAgent, StartShell, StartShellError, StartTerminal, StartTerminalError,
+    StartedBy, StartedShell, StartedTerminal, StreamMessage, SubjectStreamError, Terminal,
+    TerminalEnd, TerminalName, TerminalOf, TerminalOutcome, TerminalSize, TerminalState,
+    TerminalView, Timestamp, WhatRuns, WhatRunsError, Window,
 };
 use komrade_sessions_server::{
     AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionAddresses,
@@ -399,6 +400,13 @@ impl SessionsContext for Told {
             })
         } else {
             Err(ReadTerminalError::UnknownTerminal)
+        }
+    }
+
+    async fn what_runs(&self, id: SessionId) -> Result<Running, WhatRunsError> {
+        match id.as_str() {
+            SESSION => Ok(Running::AProgram),
+            _ => Err(WhatRunsError::UnknownSession),
         }
     }
 
@@ -781,7 +789,7 @@ async fn sessions_are_pruned_and_a_terminal_is_started_shown_and_read() {
 }
 
 #[tokio::test]
-async fn reading_a_terminal_looks_at_no_session_also_while_somebody_follows() {
+async fn what_a_terminal_shows_and_runs_looks_at_no_session_also_while_somebody_follows() {
     let told = Told::default();
     let served = Served::start(told.clone());
     let mut stream = served.client.follow().await.unwrap();
@@ -792,6 +800,16 @@ async fn reading_a_terminal_looks_at_no_session_also_while_somebody_follows() {
             terminal: TerminalName::new("notes").unwrap(),
         };
         served.client.read_terminal(read).await.unwrap().unwrap();
+    }
+    for (id, running) in [
+        (SESSION, Ok(Running::AProgram)),
+        ("nowhere", Err(WhatRunsError::UnknownSession)),
+    ] {
+        let id = SessionId::from(id);
+        assert_eq!(
+            served.client.what_runs(WhatRuns { id }).await.unwrap(),
+            running
+        );
     }
 
     assert_eq!(*told.looks.borrow(), 1);

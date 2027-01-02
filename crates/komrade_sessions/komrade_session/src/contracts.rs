@@ -88,6 +88,12 @@ pub trait Terminals: Send + Sync {
         name: &TerminalName,
     ) -> impl Future<Output = Result<String, ReadTerminalError>> + Send;
 
+    /// What runs in a terminal now, in all of its windows.
+    fn running(
+        &self,
+        name: &TerminalName,
+    ) -> impl Future<Output = Result<Running, RunningError>> + Send;
+
     /// Starts a terminal, detached.
     fn start(
         &self,
@@ -278,6 +284,24 @@ pub enum ReadTerminalError {
     NotThere { name: TerminalName },
     #[error("the screen of the terminal `{name}` could not be read: {reason}")]
     NotRead { name: TerminalName, reason: String },
+}
+
+/// Whether anything would be lost if a terminal ended now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Running {
+    /// No more than shells that wait for a line.
+    Nothing,
+    /// A program, also one in the background.
+    AProgram,
+}
+
+/// Why it is not known what runs in a terminal.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RunningError {
+    #[error("no terminal is called `{name}`")]
+    NotThere { name: TerminalName },
+    #[error("what runs in the terminal `{name}` is not known: {reason}")]
+    NotKnown { name: TerminalName, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

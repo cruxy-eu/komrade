@@ -387,6 +387,14 @@ impl<C: Context> Client<C> {
         terminal::read_terminal(&self.context, name).await
     }
 
+    /// What runs in the terminal that is called `name`, in all of its windows.
+    pub async fn running_in(
+        &self,
+        name: &komrade_session::TerminalName,
+    ) -> std::result::Result<komrade_session::Running, komrade_session::RunningError> {
+        terminal::running_in(&self.context, name).await
+    }
+
     /// Attach to the terminal that is called `name` as a stream of bytes, drawn at `size`, whoever started it. It is not
     /// started when it is down. Dropping what this returns detaches, and ends nothing.
     pub async fn attach_terminal(
