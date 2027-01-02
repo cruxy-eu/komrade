@@ -71,7 +71,8 @@ globset = "0.4"
 humantime-serde = "1"
 axum = "0.8"
 tower-http = { version = "0.7", features = ["trace"] }
-turso = "0.6.1"
+# Without its default feature `fts`: nothing here searches full text, and `tantivy` and the C of zstd come with it.
+turso = { version = "0.6.1", default-features = false, features = ["mimalloc"] }
 komrade-agent = { path = "crates/komrade-agent" }
 komrade_agent_status = { path = "crates/komrade_sessions/komrade_agent_status" }
 komrade_agents = { path = "crates/komrade_agents" }
