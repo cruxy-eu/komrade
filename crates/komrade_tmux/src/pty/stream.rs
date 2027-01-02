@@ -26,7 +26,7 @@ use rustix::termios::{OptionalActions, OutputModes, Winsize, tcgetattr, tcsetatt
 use crate::client::{Backend, Client, Execute, FollowSession, Operations};
 use crate::{Context, TmuxError};
 
-use super::clients;
+use super::clients::{self, Draws, TmuxClient};
 
 /// The terminal that tmux draws for. Its description is on every machine, and says what terminal emulators have.
 /// A daemon that the system starts has no `TERM` of its own.
@@ -272,20 +272,28 @@ impl<C: Context> StreamClient<C> {
         self.child.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether tmux lists the client with another session, or not at all, as one that is suspended.
-    fn is_elsewhere(&self) -> Result<bool, TmuxError> {
+    /// The client while it shows its session: tmux may list it with another one, or not at all, as one that is suspended.
+    fn here(&self) -> Result<Option<TmuxClient>, TmuxError> {
         let clients = clients::all(&self.tmux())?;
-        Ok(!clients
-            .iter()
-            .any(|client| client.name == self.tty && client.session == self.session))
+        Ok(clients
+            .into_iter()
+            .find(|client| client.name == self.tty && client.session == self.session))
     }
 
+    /// Lets the client go when it does not show its session, and otherwise has it marked.
+    ///
+    /// It marks itself as it is attached, and that mark is empty when tmux had no time for it. Without one it would count
+    /// as a terminal window of mine.
     fn let_go_if_elsewhere(&self) -> Result<Watched, TmuxError> {
-        if !self.is_elsewhere()? {
-            return Ok(Watched::Shows);
+        let Some(client) = self.here()? else {
+            self.let_go();
+            return Ok(Watched::Over);
+        };
+        match client.draws {
+            Draws::Stream => {}
+            Draws::Window => clients::mark(&self.tmux(), client.process)?,
         }
-        self.let_go();
-        Ok(Watched::Over)
+        Ok(Watched::Shows)
     }
 
     fn let_go(&self) {

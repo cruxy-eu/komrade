@@ -17,9 +17,11 @@ use komrade_session::{
 };
 use komrade_session_conformance::{SeatUnderTest, check_seat};
 use komrade_tmux::client::{
-    Args, Backend, Client, CmdBuilder, Execute, Hangs, Operations, RawBackend,
+    Args, Backend, Client, CmdBuilder, Execute, Hangs, Operations, RawBackend, Swapped,
 };
-use komrade_tmux::{Context, TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream};
+use komrade_tmux::{
+    Context, TmuxEnvironment, TmuxError, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream,
+};
 use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
 
@@ -137,42 +139,21 @@ impl Server {
     }
 
     fn says(&self, session: &str, format: &str) -> String {
-        Client::with_backend(self.tmux.backend())
-            .display_message(format)
-            .target(&format!("={session}:"))
-            .execute()
-            .unwrap()
+        let tmux = Client::with_backend(self.tmux.backend());
+        let target = format!("={session}:");
+        told(|| tmux.display_message(format).target(&target).execute())
     }
 
     /// What tmux says of each client, for `format`.
-    ///
-    /// Since 3.7 tmux takes 100 ms for a line, and leaves out what it does not reach in that time, as on a machine with much
-    /// to do. A client always has flags, so a line without them was cut, and tmux is asked again.
     fn clients(&self, format: &str) -> Vec<String> {
-        let format = format!("{format}\t#{{client_flags}}");
-        let mut whole = Vec::new();
-        until("tmux tells all of each client", || {
-            let listed = Client::with_backend(self.tmux.backend())
-                .list_clients()
-                .format(&format)
-                .execute()
-                .unwrap();
-            whole.clear();
-            listed.iter().all(|line| match line.rsplit_once('\t') {
-                None | Some((_, "")) => false,
-                Some((said, _)) => {
-                    whole.push(said.to_owned());
-                    true
-                }
-            })
-        });
-        whole
+        let tmux = Client::with_backend(self.tmux.backend());
+        told(|| tmux.list_clients(format).execute())
     }
 
     /// The process of each client that shows `session`.
     fn clients_of(&self, session: &str) -> Vec<u32> {
-        let listed = self.clients("#{client_session} #{client_pid}");
-        let shown = listed.iter().filter_map(|line| line.split_once(' '));
+        let listed = self.clients("#{client_session}\t#{client_pid}");
+        let shown = listed.iter().filter_map(|line| line.split_once('\t'));
         shown
             .filter(|(shows, _)| *shows == session)
             .map(|(_, process)| process.parse().unwrap())
@@ -226,6 +207,20 @@ fn until(what: &str, mut is_so: impl FnMut() -> bool) {
         )
         .call();
     assert!(seen.is_ok(), "it does not come to this: {what}");
+}
+
+/// What `ask` has tmux tell. It is asked again when it had no time to tell all.
+#[track_caller]
+fn told<T>(ask: impl Fn() -> Result<T, TmuxError>) -> T {
+    let mut told = None;
+    until("tmux tells all", || match ask() {
+        Err(TmuxError::NotRead { .. }) => false,
+        other => {
+            told = Some(other.unwrap());
+            true
+        }
+    });
+    told.unwrap()
 }
 
 /// What a stream draws, read on a thread, so that a test that waits in vain fails. The stream is detached with it.
@@ -339,8 +334,8 @@ struct WithWindow {
 impl WithWindow {
     /// What tmux says of the window, for `format`.
     fn says(&self, format: &str) -> String {
-        let listed = self.server.clients(&format!("#{{client_pid}} {format}"));
-        let process = format!("{} ", self.window.0.id());
+        let listed = self.server.clients(&format!("#{{client_pid}}\t{format}"));
+        let process = format!("{}\t", self.window.0.id());
         let said = listed.iter().find_map(|line| line.strip_prefix(&process));
         said.unwrap().to_owned()
     }
@@ -550,6 +545,66 @@ fn dropping_a_stream_detaches_its_client_and_leaves_the_session_and_no_mark() {
     assert!(server.clients_of("fix").is_empty());
     assert!(server.session("fix").is_alive().unwrap());
     assert_eq!(server.says("fix", "#{@komrade_streams}").trim(), "");
+}
+
+#[test]
+fn marks_are_only_written_over_those_that_were_read() {
+    let server = Server::with(&["fix"]);
+    let tmux = Client::with_backend(server.tmux.backend());
+    let option = "@komrade_streams";
+    let holds = || server.says("fix", "#{@komrade_streams}|");
+    server.run(&["set-option", "-s", option, " 40  41 "]);
+
+    let swapped = tmux.swap_option(option, " 40 ", "").execute().unwrap();
+    assert_eq!(swapped, Swapped::Changed);
+    assert_eq!(holds(), " 40  41 |", "another one was marked meanwhile");
+
+    let swapped = tmux.swap_option(option, " 40  41 ", " 41 ").execute();
+    assert_eq!(swapped.unwrap(), Swapped::Set);
+    assert_eq!(holds(), " 41 |");
+    tmux.swap_option(option, " 41 ", "").execute().unwrap();
+    assert_eq!(holds(), "|");
+}
+
+#[test]
+fn streams_that_end_together_leave_no_mark() {
+    let server = Server::with(&["fix"]);
+    for _ in 0..5 {
+        let streams: Vec<_> = (0..4).map(|_| server.stream("fix")).collect();
+        until("they are attached", || {
+            server.clients_of("fix").len() == streams.len()
+        });
+
+        let ends = streams
+            .into_iter()
+            .map(|it| std::thread::spawn(|| drop(it)));
+        for end in ends.collect::<Vec<_>>() {
+            end.join().unwrap();
+        }
+
+        until("no mark is left", || {
+            server.says("fix", "#{@komrade_streams}").trim().is_empty()
+        });
+    }
+}
+
+#[test]
+fn a_stream_that_has_no_mark_gets_it_back_while_it_is_drawn() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let _drawn = Drawn::by(&stream);
+    let is_marked = || {
+        let marks = server.says("fix", "#{@komrade_streams}");
+        let clients = server.clients_of("fix");
+        !clients.is_empty() && clients.iter().all(|it| marks.contains(&format!(" {it} ")))
+    };
+    until("it is marked", is_marked);
+
+    // As when tmux had no time to say the process of the client while it was attached.
+    server.run(&["set-option", "-s", "@komrade_streams", ""]);
+    server.run(&["send-keys", "-t", "=fix:", "x"]);
+
+    until("it is marked again", is_marked);
 }
 
 #[test]
@@ -996,6 +1051,29 @@ fn a_line_that_fails_leaves_my_shell() {
             shell.runs_first(line);
             shell.takes_my_keys();
         }
+    }
+}
+
+#[test]
+fn a_directory_with_line_breaks_takes_no_session_out_of_the_list() {
+    let server = Server::with(&["fix"]);
+    for (name, directory) in [
+        ("one", "a\nb"),
+        ("empty", "a\n\nb"),
+        ("ends", "a\n\n"),
+        ("tab", "a\t\nb"),
+    ] {
+        let directory = server.dir.path().join(directory);
+        std::fs::create_dir(&directory).unwrap();
+        let directory = directory.to_str().unwrap();
+        server.run(&["new-session", "-d", "-s", name, "-c", directory, "cat"]);
+    }
+
+    let alive = server.sessions().alive().unwrap();
+
+    let names: Vec<_> = alive.iter().map(|it| it.name.as_str()).collect();
+    for name in ["empty", "ends", "fix", "one"] {
+        assert!(names.contains(&name), "{name}: {names:?}");
     }
 }
 

@@ -1,5 +1,4 @@
 use super::*;
-use std::io::Read;
 
 /// display-message -p [-t target-pane] message
 /// (alias: display)
@@ -15,7 +14,7 @@ impl<'b, B: Backend> DisplayMessage<'b, B> {
         Self {
             backend,
             target: None,
-            message: message.to_string(),
+            message: whole::framed(message),
         }
     }
 
@@ -43,20 +42,13 @@ impl<B: Backend> Args for DisplayMessage<'_, B> {
 }
 
 impl<B: Backend> Cmd for DisplayMessage<'_, B> {
-    /// The expanded message, without its line end.
+    /// The expanded message. It is empty when tmux has nothing to say, as of a target that is not there.
     type Output = String;
 
-    fn handle(mut process: CmdProcess) -> Result<String, TmuxError> {
-        let mut printed = String::new();
-        process.stdout.read_to_string(&mut printed)?;
-        if let Some(mut child) = process.child
-            && !child.wait()?.success()
-        {
-            let mut err = String::new();
-            process.stderr.read_to_string(&mut err)?;
-            return Err(TmuxError::CommandError(err));
-        }
-        Ok(printed.trim_end_matches('\n').to_string())
+    fn handle(process: CmdProcess) -> Result<String, TmuxError> {
+        let mut printed = whole::listed(process, "what it was asked")?.into_iter();
+        let printed = printed.next();
+        printed.ok_or_else(|| not_read("it said nothing".to_owned()))
     }
 }
 
@@ -75,7 +67,13 @@ mod tests {
         assert_eq!(printed, "gmq/fix-foo");
         assert_eq!(
             backend.last_args(),
-            vec!["display-message", "-p", "-t", "%3", "#{session_name}"]
+            vec![
+                "display-message",
+                "-p",
+                "-t",
+                "%3",
+                "#{pid}\t#{session_name}\t#{pid}"
+            ]
         );
     }
 }

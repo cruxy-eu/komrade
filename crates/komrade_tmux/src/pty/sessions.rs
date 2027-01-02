@@ -131,13 +131,12 @@ impl<C: Context> TmuxPtyBackend<C> {
 
     /// Every session on the tmux server, by name, with its windows.
     pub(super) fn sessions(&self) -> Result<Vec<TmuxSession>, TmuxError> {
-        let output = self
+        let lines = self
             .client()
-            .list_windows()
+            .list_windows(TmuxSession::FORMAT)
             .all()
-            .format(TmuxSession::FORMAT)
             .execute()?;
-        Ok(TmuxSession::parse(&output.lines))
+        Ok(TmuxSession::parse(&lines))
     }
 
     /// The session that the pane `pane` (as `$TMUX_PANE` names it, `%3`)
@@ -210,12 +209,13 @@ mod tests {
 
     use super::*;
     use crate::MockContext;
+    use crate::client::framed;
     use crate::client::test_helpers::MockBackend;
 
     #[test]
     fn a_popup_asks_on_the_client_of_the_session_that_was_used_last() {
         let responses = vec![
-            "/dev/ttys004\t40\t$1\t20\t0\tattached,UTF-8\n/dev/ttys009\t90\t$1\t10\t0\tattached,UTF-8\n",
+            "/dev/ttys004\t40\t$1\t20\t 7 \tattached,UTF-8\n/dev/ttys009\t90\t$1\t10\t 7 \tattached,UTF-8\n",
             "",
         ];
         let tmux = MockBackend::new().with_responses(responses);
@@ -230,7 +230,13 @@ mod tests {
         let calls = ctx.backend().all_args();
         assert_eq!(
             calls[0],
-            ["list-clients", "-F", clients::FORMAT, "-t", "=gmq/fix-foo:"]
+            [
+                "list-clients",
+                "-F",
+                &framed(clients::FORMAT),
+                "-t",
+                "=gmq/fix-foo:"
+            ]
         );
         assert_eq!(
             &calls[1][..4],

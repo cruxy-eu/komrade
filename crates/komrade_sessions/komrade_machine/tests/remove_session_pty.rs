@@ -94,6 +94,28 @@ async fn a_session_whose_terminal_does_not_end_is_not_said_to_be_removed_and_is_
 }
 
 #[tokio::test]
+async fn a_worktree_stays_while_the_terminals_cannot_be_listed() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = client
+        .start_session("may run", StartSessionOpts::default())
+        .await
+        .unwrap()
+        .session;
+    client.pty().unwrap().fail_to_list("no answer");
+
+    let refused = client
+        .remove_session(started.short_id(), RemoveSessionOpts::default().force(true))
+        .await;
+
+    assert!(started.path.exists(), "{refused:?}");
+    assert!(
+        matches!(&refused, Err(RemoveSessionError::TerminalsNotListed { reason }) if reason.contains("no answer")),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
 async fn the_session_is_killed_once_its_worktree_is_gone() {
     let repo = TempRepo::new();
     let client = repo.client().build();

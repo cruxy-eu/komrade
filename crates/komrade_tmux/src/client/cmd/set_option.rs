@@ -11,7 +11,6 @@ pub struct SetOption<'b, B: Backend> {
     global: bool,
     window: bool,
     server: bool,
-    expanded: bool,
     append: bool,
     unset: bool,
 }
@@ -26,7 +25,6 @@ impl<'b, B: Backend> SetOption<'b, B> {
             global: false,
             window: false,
             server: false,
-            expanded: false,
             append: false,
             unset: false,
         }
@@ -55,12 +53,6 @@ impl<'b, B: Backend> SetOption<'b, B> {
     /// Set an option of the server (`-s`).
     pub fn server(mut self) -> Self {
         self.server = true;
-        self
-    }
-
-    /// Have tmux read the value as a format, and set what it says (`-F`).
-    pub fn expanded(mut self) -> Self {
-        self.expanded = true;
         self
     }
 
@@ -93,9 +85,6 @@ impl<B: Backend> Args for SetOption<'_, B> {
         }
         if self.server {
             builder.arg("-s");
-        }
-        if self.expanded {
-            builder.arg("-F");
         }
         if self.append {
             builder.arg("-a");

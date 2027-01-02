@@ -95,27 +95,31 @@ impl<C: Context> TmuxPtyBackend<C> {
         failed: impl FnOnce(String) -> SpawnError,
     ) -> exn::Result<TmuxPty<C>, SpawnError> {
         let error = match created {
-            Ok(created) => return Ok(self.started(name, created.line, dir)),
+            Ok(created) => {
+                // tmux leaves the ID out when it has no time for it.
+                let id = created.line.or_else(|| self.id_of(name, dir));
+                return Ok(self.started(name, id, dir));
+            }
             Err(error) => error,
         };
         match error.carried_out() {
             CarriedOut::No => bail!(failed(error.to_string().trim().to_owned())),
-            CarriedOut::NotKnown => {
-                let at = TmuxSession::resolved(dir);
-                let is_it = |it: &TmuxSession| it.name == name.as_str() && it.path == at;
-                match self
-                    .sessions()
-                    .ok()
-                    .and_then(|all| all.into_iter().find(is_it))
-                {
-                    Some(found) => Ok(self.started(name, Some(found.id), dir)),
-                    None => bail!(SpawnError::NotKnown {
-                        name: name.clone(),
-                        reason: error.to_string(),
-                    }),
-                }
-            }
+            CarriedOut::NotKnown => match self.id_of(name, dir) {
+                Some(id) => Ok(self.started(name, Some(id), dir)),
+                None => bail!(SpawnError::NotKnown {
+                    name: name.clone(),
+                    reason: error.to_string(),
+                }),
+            },
         }
+    }
+
+    /// The ID of the session called `name` that was started in `dir`, when it is listed.
+    fn id_of(&self, name: &PtyName, dir: &Path) -> Option<String> {
+        let at = TmuxSession::resolved(dir);
+        let is_it = |it: &TmuxSession| it.name == name.as_str() && it.path == at;
+        let found = self.sessions().ok()?.into_iter().find(is_it)?;
+        Some(found.id)
     }
 
     /// The session that was just started for `dir`, by the ID that tmux printed: its name may mean another session to
@@ -290,7 +294,7 @@ mod tests {
 
     use super::*;
     use crate::MockContext;
-    use crate::client::test_helpers::MockBackend;
+    use crate::client::test_helpers::{CUT, MockBackend};
     use komrade_pty::StartedBy;
 
     fn mock_backend(backend: MockBackend) -> TmuxPtyBackend<MockContext> {
@@ -466,6 +470,42 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_tmux_had_no_time_to_tell_of_is_not_gone() {
+        let notes = "$1\tnotes\t0\t/work/notes\t\t5\t0\tzsh\t1\t\t";
+        let mut line = String::new();
+        // `@komrade_started` and `@komrade_session` may be empty, so a line that was cut there looks like a whole one.
+        for field in [
+            "$2\t",
+            "fix\t",
+            "0\t",
+            "/a/secret\t",
+            "\t",
+            "5\t",
+            "0\t",
+            "zsh\t",
+            "1\t",
+            "1\t",
+        ] {
+            let listed = format!("{notes}\n{line}{CUT}\n");
+            line.push_str(field);
+            let backend = mock_backend(MockBackend::new().with_stdout(&listed));
+
+            let alive = backend.alive().map_err(|it| it.to_string());
+            let gone = backend.connect(&PtyName::new("fix")).unwrap_err();
+
+            let said = alive.expect_err(&listed);
+            assert!(
+                said.contains("the windows") && !said.contains("secret"),
+                "{said}"
+            );
+            assert!(
+                matches!(*gone, ConnectError::NotListed { .. }),
+                "{listed}: {gone}"
+            );
+        }
+    }
+
+    #[test]
     fn a_start_whose_answer_was_not_read_is_looked_for_and_never_said_to_have_failed() {
         let start = |tmux: MockBackend| {
             let backend = mock_backend(tmux);
@@ -561,7 +601,23 @@ mod tests {
             .spawn("vim", &PtyName::new("$1"), Path::new("/git/komrade/main"))
             .unwrap();
 
-        assert_eq!(pty_backend.ctx.backend().all_args().len(), 1);
+        let asked = pty_backend.ctx.backend().all_args();
+        assert!(asked.iter().all(|it| it[0] != "set-option"), "{asked:?}");
+    }
+
+    #[test]
+    fn a_started_session_whose_id_was_cut_is_found_and_says_that_komrade_started_it() {
+        let listed = "$7\tfix\t0\t/work/fix\t\t10\t0\tzsh\t1\t\t\n";
+        let tmux = MockBackend::new().with_responses(vec!["", listed, "", ""]);
+        let backend = mock_backend(tmux);
+
+        backend
+            .spawn_shell(&PtyName::new("fix"), Path::new("/work/fix"))
+            .unwrap();
+
+        let asked = backend.ctx.backend().all_args();
+        let started = ["set-option", "-t", "$7:", TmuxSession::STARTED, "1"];
+        assert!(asked.iter().any(|it| *it == started), "{asked:?}");
     }
 
     /// The names that tmux keeps as they are, each of which it would take for something else as a target.

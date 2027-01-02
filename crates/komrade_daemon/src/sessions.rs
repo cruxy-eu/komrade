@@ -4054,6 +4054,24 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_session_that_ends_while_the_terminals_cannot_be_listed_stays_with_its_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        sessions.list().await.unwrap();
+        let pty = sessions.client.pty().unwrap();
+        pty.fail_to_list("it had no time to tell all of the sessions");
+
+        let id = SessionId::from(SESSION);
+        let ended = sessions.end(AskedBy::Me, ending(id, None)).await;
+
+        assert!(
+            matches!(ended, Err(api::EndSessionError::TerminalLeft { .. })),
+            "{ended:?}"
+        );
+        assert_eq!(sessions.list().await.unwrap().sessions.len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_session_whose_tmux_session_does_not_end_stays_and_the_answer_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;

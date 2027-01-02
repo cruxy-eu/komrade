@@ -1,5 +1,3 @@
-use std::io::Read;
-
 use super::*;
 
 /// `list-panes -s -F <format> -t <session>`: a line for each pane of a session, in all of its windows.
@@ -14,7 +12,7 @@ impl<'b, B: Backend> ListPanes<'b, B> {
         Self {
             backend,
             session: session.to_owned(),
-            format: format.to_owned(),
+            format: whole::framed(format),
         }
     }
 }
@@ -35,19 +33,11 @@ impl<B: Backend> Args for ListPanes<'_, B> {
 }
 
 impl<B: Backend> Cmd for ListPanes<'_, B> {
-    type Output = String;
+    /// What is told of each pane.
+    type Output = Vec<String>;
 
-    fn handle(mut process: CmdProcess) -> Result<String, TmuxError> {
-        let mut listed = String::new();
-        process.stdout.read_to_string(&mut listed)?;
-        if let Some(mut child) = process.child
-            && !child.wait()?.success()
-        {
-            let mut said = String::new();
-            process.stderr.read_to_string(&mut said)?;
-            return Err(TmuxError::CommandError(said));
-        }
-        Ok(listed)
+    fn handle(process: CmdProcess) -> Result<Vec<String>, TmuxError> {
+        whole::listed(process, "the panes")
     }
 }
 
@@ -60,8 +50,9 @@ mod tests {
     fn the_panes_of_every_window_of_the_session_are_asked_for() {
         let backend = MockBackend::new().with_stdout("%1\n%2\n");
         let listed = ListPanes::new(&backend, "=notes:", "#{pane_id}").execute();
-        assert_eq!(listed.unwrap(), "%1\n%2\n");
-        let asked = ["list-panes", "-s", "-F", "#{pane_id}", "-t", "=notes:"];
+        assert_eq!(listed.unwrap(), ["%1", "%2"]);
+        let format = "#{pid}\t#{pane_id}\t#{pid}";
+        let asked = ["list-panes", "-s", "-F", format, "-t", "=notes:"];
         assert_eq!(backend.last_args(), asked);
     }
 }

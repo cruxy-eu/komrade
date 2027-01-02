@@ -63,7 +63,7 @@ fn pty_name(name: &TerminalName) -> PtyName {
     PtyName::new(name.as_str())
 }
 
-fn failed(error: TmuxError) -> SeatError {
+pub(super) fn failed(error: TmuxError) -> SeatError {
     SeatError::Failed {
         reason: error.to_string(),
     }
@@ -137,7 +137,7 @@ mod tests {
 
     use super::*;
     use crate::MockContext;
-    use crate::client::test_helpers::MockBackend;
+    use crate::client::test_helpers::{CUT, MockBackend};
 
     const PLAIN: TmuxEnvironment = TmuxEnvironment {
         sits: Sits::Outside,
@@ -195,6 +195,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_pane_whose_session_tmux_had_no_time_to_name_is_in_no_session_without_a_name() {
+        let cut = format!("{CUT}\n");
+        let tmux = MockBackend::new().with_responses(vec![&cut]);
+        let inside = seat(tmux, in_pane("%3"));
+
+        assert!(inside.terminal().await.is_err());
+    }
+
+    #[tokio::test]
     async fn a_terminal_is_shown_at_the_seat_that_is_named_by_the_id_of_its_session() {
         let named = seat(MockBackend::new().with_responses(vec![LISTED, ""]), PLAIN);
         let how = Show::At {
@@ -211,7 +220,7 @@ mod tests {
 
     #[tokio::test]
     async fn everybody_who_looks_at_a_terminal_is_moved_to_the_other_one() {
-        let clients = "/dev/ttys001\t10\t$2\t5\t0\tattached,UTF-8\n";
+        let clients = "/dev/ttys001\t10\t$2\t5\t 7 \tattached,UTF-8\n";
         let responses = vec![LISTED, clients, ""];
         let any = seat(MockBackend::new().with_responses(responses), PLAIN);
         let lobby = TerminalName::new("komrade-lobby");
@@ -244,7 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_question_has_the_room_it_asks_for_inside_the_frame() {
-        let clients = "/dev/ttys004\t40\t$2\t20\t0\tattached,UTF-8\n";
+        let clients = "/dev/ttys004\t40\t$2\t20\t 7 \tattached,UTF-8\n";
         let tmux = MockBackend::new().with_responses(vec![clients, ""]);
         let asks = seat(tmux.with_popup_exit(QuestionAnswer::YES), PLAIN);
         let question = Question {
