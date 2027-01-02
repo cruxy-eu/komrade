@@ -701,6 +701,7 @@ It delivers:
 - HQ, the picker and the CLI know the projects of the fleet alone, and nothing is adopted by itself.
   A worktree outside every project is in none of them.
 - A new shell in a directory is named after its path alone.
+- HQ says [what comes next](domains/hq.md#the-inbox-list) on a first start: how a project is declared, and then that `U` lists the worktrees that are not adopted.
 
 Several worktrees are not [adopted](domains/workspaces.md#made-by-komrade-or-adopted) in one go yet.
 The old agent factory is something else, and leaves in [step D6](#d6-the-old-factory-leaves).
