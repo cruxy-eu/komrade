@@ -719,6 +719,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 19 | [Finished reviews](#review-log), in the document of a review log, and the number of the last one that set the seen mark, in the document of the marks. And the word of the journal for a verdict. No table changed: a build from before cannot read such a log or entry, and would write the marks back without the number. |
 | 20 | [The code that a question is about](questions.md#the-code-it-is-about), in the document of that question. No table changed: a build from before cannot read such a question. |
 | 21 | [Which message a message replies to](journal.md#kinds), in the entry of the journal for it. No table changed: a build from before cannot read such an entry. What is there does not say it, and that reads as not known. |
+| 22 | [The IDs of the questions that I deleted](questions.md#i-delete-a-question). Nothing that is there changes. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.

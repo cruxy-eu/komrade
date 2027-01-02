@@ -52,7 +52,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 
 - **It is 1 to 4 pieces**, each with the lines that follow one another in one file, the number of the first, the path of the file from the root of its repository, and the repository when that has a remote.
 - **The lines themselves are part of the question.**
-  They are values as [the refs](#what-it-refers-to) are: they stay when the branch moves on, the workspace is gone or the clone is deleted, and the decision log has them for good.
+  They are values as [the refs](#what-it-refers-to) are: they stay when the branch moves on, the workspace is gone or the clone is deleted, and the decision log has them until [I delete the question](#i-delete-a-question).
 - **Each piece says where its lines were read**: at a commit, which it names, or on the disk, where the file was not as in the last commit.
 - **All pieces together have at most 200 lines and 16 KiB** (*Assumed*, as the 4 pieces are).
   More is refused, with how much it may be, and nothing is cut.
@@ -282,6 +282,7 @@ While it does not say of an agent that rests whether it could be woken, a row th
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
 | `answer` | Me | Answers, or puts [another answer](#another-answer) in the place of the one that it names, and returns once that is [kept](#what-is-kept) or goes to its agent all the same. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
 | `read-question` | Me | Reads one question by its whole ID, open or over, however long ago it ended. It is refused as `answer` is. |
+| `delete-question` | Me | [Deletes a question](#i-delete-a-question) that is over, by its whole ID, and returns once the archive has nothing of it but its ID. It is refused as `answer` is. |
 | `read-log` | Me | Reads 50 questions of the [decision log](#the-decision-log): the last ones, or those that ended before a question that it names. It is refused as `answer` is. |
 
 The live state is the list: the questions that are not over, who stands still in a terminal, how the last ones ended, and whether what is asked and decided now is kept.
@@ -294,7 +295,8 @@ A question is told to other features by its ID and its session: that it was aske
 | What | Kept |
 |---|---|
 | A question that is open | As soon as it is asked, and with my answer once I gave one. |
-| One that is over | In the same place, for good: that is the decision log. |
+| One that is over | In the same place, until [I delete it](#i-delete-a-question): that is the decision log. |
+| One that I deleted | Its ID alone, for good. |
 | A permission with its command, and that somebody stood still in a terminal | Never. Neither is a question here. |
 
 - **Each has one place under its ID**, from the moment it is asked until long after it is decided.
@@ -341,10 +343,30 @@ It has every question that is over, the one that ended last first, whoever decid
 - One that is kept and cannot be read is said to be there, with why, and hides no other.
 - The log hangs on no event: an event may be lost, and says neither the question nor the answer.
 
+### I delete a question
+
+A question may hold what should not stay: a secret in its code, or a name.
+
+- **The whole question goes**: its text, its code, its answers and how it ended.
+  Nothing takes out its code alone.
+- **I alone do it**, with [`komrade delete-question`](../cli.md), and never a session or whoever an agent runs.
+  I am asked once before, as nothing brings it back.
+- **One that is open is not deleted**, since its agent waits for the answer.
+  One that nobody waits for any more ends by itself, as [its agent is gone](#the-states), and can be deleted then.
+  One that was open and [cannot be read](#what-is-kept) counts as open.
+- **It leaves every list at once**, also while the archive cannot be written.
+  Whoever deleted it is told then that the archive still has it.
+  The daemon tries that again for as long as it runs, and one that stops before that has the question again when it starts.
+- **Its ID stays, so the question never comes back.**
+  An agent that asks it again is told that it is over, and nothing is put on the list.
+- *Assumed*: a change of my answer that its agent was not told yet is not told any more.
+- **What went elsewhere stays there**: what an agent was told, as a dialog or as [mail](walkie-talkie.md), and the [copies of the archive](reviewing.md#the-version-of-the-archive) from before a new version.
+  The database may have the bytes in its file until it writes over them.
+
 ## Aggregates
 
 | Aggregate | Root | Identifier | Holds | Invariants |
 |---|---|---|---|---|
-| Question | `KeptQuestion` | `QuestionId` | The asker, the parts, what it refers to, what I answered, how it ended, and what I answered after that. | The answer that its asker was told counts, until another one takes its place. Each names the one before. Only what its agent did ends it. One that is over stays over. |
+| Question | `KeptQuestion` | `QuestionId` | The asker, the parts, what it refers to, what I answered, how it ended, and what I answered after that. | The answer that its asker was told counts, until another one takes its place. Each names the one before. Only what its agent did ends it. One that is over stays over. One that was deleted never comes back. |
 
-`QuestionStore` keeps it, in the table `questions` of the archive.
+`QuestionStore` keeps it, in the table `questions` of the archive, and the IDs of those that I deleted in `questions_deleted`.

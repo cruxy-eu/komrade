@@ -42,14 +42,23 @@ pub(crate) async fn load<S: QuestionStores>(
     })
 }
 
-/// Saves each question that comes, and tells what came of it, until nobody has the questions any more.
+/// What becomes of a question in the store.
+pub(crate) enum Keep {
+    Saved(Box<KeptQuestion>),
+    Deleted(QuestionId),
+}
+
+/// Saves or deletes each question that comes, and tells what came of it, until nobody has the questions any more.
 pub(crate) async fn keep<S: QuestionStores>(
     stores: Arc<S>,
-    mut waiting: mpsc::UnboundedReceiver<Box<KeptQuestion>>,
+    mut waiting: mpsc::UnboundedReceiver<Keep>,
     shared: Weak<Shared>,
 ) {
-    while let Some(question) = waiting.recv().await {
-        let saved = stores.questions().save(&question).await;
+    while let Some(keep) = waiting.recv().await {
+        let saved = match keep {
+            Keep::Saved(question) => stores.questions().save(&question).await,
+            Keep::Deleted(id) => stores.questions().delete(&id).await,
+        };
         let Some(shared) = shared.upgrade() else {
             return;
         };

@@ -170,6 +170,10 @@ pub(crate) const STEPS: &[Step] = &[
         // are there do not say it: the mail has it only of messages that it still keeps.
         statements: &[],
     },
+    Step {
+        version: 22,
+        statements: &[QUESTIONS_DELETED],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
@@ -184,6 +188,11 @@ pub(crate) const POLLING_SINCE: i64 = 3;
 pub(crate) fn newest(steps: &[Step]) -> i64 {
     steps.last().map_or(0, |step| step.version)
 }
+
+/// The IDs of the questions that I deleted, so that none of them is asked again.
+const QUESTIONS_DELETED: &str = "CREATE TABLE questions_deleted (
+    id TEXT PRIMARY KEY
+)";
 
 /// The document of each root of review's known pull requests, under the host of its forge.
 const KNOWN_PULL_REQUESTS: &str = "CREATE TABLE IF NOT EXISTS review_known_pull_requests (

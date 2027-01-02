@@ -1838,6 +1838,7 @@ fn ends(message: &QuestionsMessage, id: &QuestionId) -> bool {
         StreamMessage::Change(change) => match &change.change {
             QuestionsChange::QuestionLeft { over } => over.question.id == *id,
             QuestionsChange::QuestionChanged { .. }
+            | QuestionsChange::QuestionDeleted { .. }
             | QuestionsChange::InTerminalsChanged { .. }
             | QuestionsChange::KeepingChanged { .. }
             | QuestionsChange::Unknown => false,

@@ -882,7 +882,7 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
 1. The list: the core, the wire, the server and the client, with `komrade questions` and `komrade answer`.
 2. The hook that waits: a dialog of Claude Code comes to the list, and my answer goes back to it.
    With it, the daemon looks at who is at the other end of its socket, so that no agent answers itself.
-3. The decision log: a question is kept as soon as it is asked, and for good with what was answered once it is over, so an open one survives a restart.
+3. The decision log: a question is kept as soon as it is asked, and with what was answered once it is over, until I delete it, so an open one survives a restart.
 4. The questions in HQ with the decision log, and one command to ask with.
    The Walkie Talkie only sends messages then.
 

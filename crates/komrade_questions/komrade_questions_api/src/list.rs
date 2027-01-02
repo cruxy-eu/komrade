@@ -71,6 +71,8 @@ pub enum QuestionsChange {
     QuestionChanged { question: Box<OpenQuestion> },
     /// It ended, or how it did is known better now: `{ "change": "question-left", "over": { … } }`.
     QuestionLeft { over: Box<Over> },
+    /// I deleted it, and nobody has it any more: `{ "change": "question-deleted", "id": "q-4k2m9x7a…" }`.
+    QuestionDeleted { id: QuestionId },
     /// These are all of them now: `{ "change": "in-terminals-changed", "in_terminals": [ … ], "terminals": "known" }`.
     InTerminalsChanged {
         in_terminals: Vec<InTerminal>,
@@ -113,6 +115,9 @@ impl OpenQuestions {
                 }
                 let too_many = self.over.len().saturating_sub(Self::MOST_OVER);
                 self.over.drain(..too_many);
+            }
+            QuestionsChange::QuestionDeleted { id } => {
+                self.over.retain(|it| it.question.id != id);
             }
             QuestionsChange::InTerminalsChanged {
                 in_terminals,

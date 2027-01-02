@@ -25,9 +25,9 @@ use komrade_control_server::{
 };
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
-    Asker, Askers, Couriers, Input, InsteadOf, Keeping, KeptQuestion, Letter, LetterId, LogRow,
-    Mailed, Now, Output, QuestionRef, QuestionStores, Questions, QuestionsConfig, QuestionsEvent,
-    Reaches, Replied, StillAsks, Waited, Watched,
+    Asker, Askers, Couriers, InTheLog, Input, InsteadOf, Keeping, Letter, LetterId, LogRow, Mailed,
+    Now, Output, QuestionRef, QuestionStoreError, QuestionStores, Questions, QuestionsConfig,
+    QuestionsEvent, Reaches, Replied, StillAsks, Waited, Watched,
 };
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
@@ -35,7 +35,7 @@ use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::Instant;
 
 pub use crate::store::LoadQuestionsError;
-use crate::store::Log;
+use crate::store::{Keep, Log};
 
 /// How long one request waits for an answer at most. A client asks again, and gives up a request after 30 seconds.
 const WAITS_WITHIN: Duration = Duration::from_secs(20);
@@ -72,7 +72,7 @@ struct Shared {
     held: Mutex<Held>,
     publisher: Publisher<QuestionsChange>,
     emitted: mpsc::UnboundedSender<QuestionsEvent>,
-    to_keep: mpsc::UnboundedSender<Box<KeptQuestion>>,
+    to_keep: mpsc::UnboundedSender<Keep>,
     refs: Refs,
     post: Post,
     /// Changes when somebody who waits for an answer or for a save has to look again.
@@ -382,12 +382,51 @@ impl QuestionsServer {
             return Ok(known);
         }
         let read = self.log.one(id.clone()).await;
+        // The store may still have one that I deleted.
+        if self.shared.held().questions.is_deleted(&id) {
+            return Err(api::ReadQuestionError::NoSuchQuestion { id });
+        }
         let read = read.map_err(|error| api::ReadQuestionError::NotRead {
             reason: error.reason,
         })?;
         match read {
             Some(row) => Ok(wire::one_of_the_log(row)),
             None => Err(api::ReadQuestionError::NoSuchQuestion { id }),
+        }
+    }
+
+    /// Returns once nothing keeps it any more, or says that the archive still has it.
+    async fn delete_question(&self, id: QuestionId) -> Result<(), api::DeleteQuestionError> {
+        let in_the_log = match self.knows(&id) {
+            true => InTheLog::HasNot,
+            false => match self.log.one(id.clone()).await {
+                Ok(Some(_)) => InTheLog::Has,
+                Ok(None) => InTheLog::HasNot,
+                Err(QuestionStoreError { reason }) => {
+                    return Err(api::DeleteQuestionError::NotRead { reason });
+                }
+            },
+        };
+        let delete = Input::Delete {
+            id: id.clone(),
+            in_the_log,
+        };
+        match self.shared.tell(delete) {
+            Some(Replied::Deleted(deleted)) => deleted.map_err(wire::delete_error)?,
+            _ => return Err(api::DeleteQuestionError::Unknown),
+        }
+        let came = |it: &Questions| it.is_kept(&id) || is_not_kept(it).is_some();
+        loop {
+            self.shared.until(came).await;
+            let held = self.shared.held();
+            match (held.questions.is_kept(&id), is_not_kept(&held.questions)) {
+                (true, _) => return Ok(()),
+                (false, Some(reason)) => {
+                    return Err(api::DeleteQuestionError::NotYetForGood { id, reason });
+                }
+                // The archive works again since, and has not come to it yet.
+                (false, None) => {}
+            }
         }
     }
 
@@ -413,10 +452,23 @@ impl QuestionsServer {
         })?;
         let keeping = wire::keeping(self.shared.held().questions.keeping());
         match (page, before) {
-            (Some(page), _) => Ok(wire::log_page(page, keeping)),
+            (Some(mut page), _) => {
+                // As of one question.
+                let held = self.shared.held();
+                page.rows.retain(|it| !held.questions.is_deleted(it.id()));
+                Ok(wire::log_page(page, keeping))
+            }
             (None, Some(id)) => Err(api::ReadLogError::NotInIt { id }),
             (None, None) => Err(api::ReadLogError::Unknown),
         }
+    }
+}
+
+/// Why what is decided is not kept now, when it is not.
+fn is_not_kept(questions: &Questions) -> Option<String> {
+    match questions.keeping() {
+        Keeping::Kept => None,
+        Keeping::NotKept { reason } => Some(reason.clone()),
     }
 }
 
@@ -512,6 +564,10 @@ impl Shared {
                     self.publish(&mut held, QuestionsChange::QuestionLeft { over });
                     self.news.send_replace(());
                 }
+                Output::Deleted(id) => {
+                    self.publish(&mut held, QuestionsChange::QuestionDeleted { id });
+                    self.news.send_replace(());
+                }
                 Output::StandStill(stand_still) => {
                     let change = QuestionsChange::InTerminalsChanged {
                         in_terminals: wire::in_terminals(&stand_still.all),
@@ -554,7 +610,11 @@ impl Shared {
                 Output::WakeIn(pause) => self.tell_in(pause, Input::TimePassed),
                 Output::Save(question) => {
                     // Without the task the save is late, which is said, and holds back no answer.
-                    let _ = self.to_keep.send(question);
+                    let _ = self.to_keep.send(Keep::Saved(question));
+                }
+                Output::Delete(id) => {
+                    // As above.
+                    let _ = self.to_keep.send(Keep::Deleted(id));
                 }
                 Output::WakeKeepingIn(pause) => self.tell_in(pause, Input::KeepingWoke),
                 Output::Keeping(keeping) => {
@@ -664,6 +724,7 @@ impl FeatureServer for QuestionsServer {
             | QuestionsOperation::Answer(_)
             | QuestionsOperation::ReadLog(_)
             | QuestionsOperation::ReadQuestion(_)
+            | QuestionsOperation::DeleteQuestion(_)
             | QuestionsOperation::TookAnswer(_)
             | QuestionsOperation::FindQuestion(_) => WhenStopped::Finishes,
         }
@@ -734,6 +795,12 @@ impl FeatureServer for QuestionsServer {
             }
             (QuestionsOperation::ReadQuestion(_), Actor::Session { .. }) => {
                 Reply::of::<api::ReadQuestion>(Err(api::ReadQuestionError::NotYours))
+            }
+            (QuestionsOperation::DeleteQuestion(delete), Actor::Me) => {
+                Reply::of::<api::DeleteQuestion>(self.delete_question(delete.id).await)
+            }
+            (QuestionsOperation::DeleteQuestion(_), Actor::Session { .. }) => {
+                Reply::of::<api::DeleteQuestion>(Err(api::DeleteQuestionError::NotYours))
             }
         }
     }

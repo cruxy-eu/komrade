@@ -126,6 +126,13 @@ enum Commands {
         #[command(flatten)]
         args: cmd::AnswerArgs,
     },
+    /// Delete a question that is over from the decision log, with its code and its answers. For the user alone
+    ///
+    /// It asks first, as nothing brings the question back.
+    DeleteQuestion {
+        #[command(flatten)]
+        args: cmd::DeleteQuestionArgs,
+    },
     /// Print what happened on this machine, with who did it, the newest last. For the user alone
     ///
     /// The daemon holds the last 2000 entries, or as many as `journal.tail` in the config says, and all of them are
@@ -588,6 +595,7 @@ async fn carry_out(cli: Cli, end: &StopEnd) -> ExitCode {
         },
         Commands::Questions { args } => run(cmd::questions(args).await),
         Commands::Answer { args } => run_waiting(cmd::answer(args).await),
+        Commands::DeleteQuestion { args } => run(cmd::delete_question(args).await),
         Commands::Journal { args } => run(cmd::journal(args).await),
         Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
         Commands::Hook {
