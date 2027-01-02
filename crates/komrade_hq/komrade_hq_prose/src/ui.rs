@@ -1,4 +1,4 @@
-//! What somebody wrote in Markdown, drawn block by block: in the overview of a change, and in an answer under its line.
+//! What somebody wrote in Markdown, drawn block by block with gpui.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -11,10 +11,10 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_theme::Theme;
 
-use crate::prose::{Block, From, Marker, Span, WebPage, What};
+use crate::{Block, From, Marker, Span, WebPage, What};
 
 /// What a click on a link does.
-pub(super) type Opens = Rc<dyn Fn(WebPage, &mut Window, &mut App)>;
+pub type Opens = Rc<dyn Fn(WebPage, &mut Window, &mut App)>;
 
 /// How far one step sets a block in.
 const INDENT: f32 = 18.;
@@ -24,23 +24,28 @@ const SHADE: Pixels = px(28.);
 
 /// What the blocks are drawn with.
 #[derive(Clone, Copy)]
-pub(super) struct Drawn<'a> {
-    pub(super) theme: &'a Theme,
+pub struct Drawn<'a> {
+    pub theme: &'a Theme,
+    /// The colour of its words, and how strong they are.
+    pub colour: Hsla,
+    pub weight: FontWeight,
     /// The colour behind code.
-    pub(super) ground: Hsla,
-    pub(super) opens: &'a Opens,
+    pub ground: Hsla,
+    /// What stands over each block of code, in quiet letters.
+    pub over_code: Option<&'static str>,
+    pub opens: &'a Opens,
 }
 
 /// One block, whose `id` names it among the others in the window.
-pub(super) fn block(id: &str, block: &Block, look: &Drawn<'_>) -> Div {
+pub fn block(id: &str, block: &Block, look: &Drawn<'_>) -> Div {
     let theme = look.theme;
     let colour = match block.from {
-        From::TheWriter => theme.text_2,
+        From::TheWriter => look.colour,
         From::Quoted => theme.muted,
     };
     let words = |text: &[Span], weight| line(id, text, colour, weight, look);
     let drawn = match &block.what {
-        What::Text(text) => div().child(words(text, FontWeight::NORMAL)),
+        What::Text(text) => div().child(words(text, look.weight)),
         What::Heading(text) => div()
             .pt(px(6.))
             .text_size(px(15.))
@@ -54,7 +59,7 @@ pub(super) fn block(id: &str, block: &Block, look: &Drawn<'_>) -> Div {
                     .text_color(theme.muted)
                     .child(sign(*marker)),
             )
-            .child(div().min_w_0().child(words(text, FontWeight::NORMAL))),
+            .child(div().min_w_0().child(words(text, look.weight))),
         // Its lines are never broken: what is wider than its room is scrolled to.
         What::Code(code) => {
             let ground = look.ground;
@@ -80,14 +85,23 @@ pub(super) fn block(id: &str, block: &Block, look: &Drawn<'_>) -> Div {
                 .text_size(theme.code_size)
                 .text_color(theme.text_2)
                 .child(lines);
-            div().child(scrolls)
+            let says = look.over_code.map(|says| {
+                div()
+                    .pb(px(3.))
+                    .text_size(theme.small_size)
+                    .text_color(theme.faint)
+                    .child(says)
+            });
+            div().children(says).child(scrolls)
         }
         What::Columns(cells) => cells_of(id, cells, FontWeight::SEMIBOLD, colour, look),
-        What::Row(cells) => cells_of(id, cells, FontWeight::NORMAL, colour, look),
+        What::Row(cells) => cells_of(id, cells, look.weight, colour, look),
         What::Rule => div().my(px(6.)).h(px(1.)).bg(theme.line),
     };
     let quoted = block.from == From::Quoted;
+    let name = id.to_owned();
     div()
+        .debug_selector(move || name)
         .ml(px(INDENT * block.indent as f32))
         .when(quoted, |it| {
             it.pl(px(10.)).border_l_2().border_color(theme.line_2)

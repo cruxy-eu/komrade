@@ -6557,6 +6557,7 @@ dependencies = [
  "komrade_hq_inbox",
  "komrade_hq_journal",
  "komrade_hq_mail",
+ "komrade_hq_prose",
  "komrade_hq_questions",
  "komrade_hq_shell",
  "komrade_hq_start",
@@ -6602,13 +6603,13 @@ dependencies = [
  "gpui-pre",
  "komrade_control_api",
  "komrade_hq_code",
+ "komrade_hq_prose",
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_kernel",
  "komrade_review_api",
  "komrade_review_diff",
  "komrade_workspaces_api",
- "pulldown-cmark",
 ]
 
 [[package]]
@@ -6666,6 +6667,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_hq_prose"
+version = "0.1.0"
+dependencies = [
+ "gpui-component",
+ "gpui-pre",
+ "komrade_hq_theme",
+ "pulldown-cmark",
+]
+
+[[package]]
 name = "komrade_hq_questions"
 version = "0.1.0"
 dependencies = [
@@ -6673,6 +6684,7 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "komrade_control_api",
+ "komrade_hq_prose",
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_kernel",

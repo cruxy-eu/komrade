@@ -10,6 +10,7 @@ use gpui::{
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::{HEAD_HEIGHT, once};
 
+use super::row::name_of;
 use super::{
     Around, LIGHTS, Leave, Movement, OnTurn, QuestionsPane, Run, no_question, question, way_back,
 };
@@ -177,6 +178,8 @@ fn centred(
         .track_scroll(scrolled)
         .child(
             div()
+                // A sketch in it is scrolled sideways for itself, and not where the one of the question before was.
+                .id(name_of(&row.question.id))
                 .w_full()
                 .min_h_full()
                 .flex()

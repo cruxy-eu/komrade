@@ -13,11 +13,12 @@ io_features = ["ui"]
 
 [features]
 # The view of the questions, drawn with gpui. Without it the crate is sans-IO, and builds on any system.
-ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
+ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme", "komrade_hq_prose/ui"]
 
 [dependencies]
 chrono.workspace = true
 komrade_control_api.workspace = true
+komrade_hq_prose.workspace = true
 komrade_hq_shell.workspace = true
 komrade_kernel.workspace = true
 komrade_questions_api.workspace = true
