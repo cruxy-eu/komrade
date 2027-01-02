@@ -2736,6 +2736,71 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_click_on_a_session_in_its_card_opens_it_again_after_i_closed_its_tab(
+        cx: &mut TestAppContext,
+    ) {
+        for adoption in [None, Some(komrade_review_client::Adoption::NotAdopted)] {
+            let (effects, _asked) = Effects::held();
+            let (_to_the_window, inputs) = futures::channel::mpsc::unbounded();
+            let feed = Feed::Review {
+                socket: "/run/daemon.sock".into(),
+                effects,
+                inputs,
+            };
+            let (hq, mut cx) = window_over(feed, KeptIn::Nowhere, cx);
+            let InboxMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
+                panic!("the fixtures are a snapshot");
+            };
+            let first = fixtures::first_session();
+            let mut rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
+            let row = rows.find(|row| {
+                row.attachments.iter().any(|it| {
+                    matches!(it, komrade_review_client::Attachment::Session { id, .. } if *id == first)
+                })
+            });
+            let row = row.expect("a workspace has it");
+            // Without an address the window lays its tabs out by itself, and waits for no daemon.
+            row.full_title = None;
+            row.adoption = adoption.clone();
+            let another = komrade_kernel::SessionId::from("b2c3d4e5");
+            row.attachments
+                .push(komrade_review_client::Attachment::Session {
+                    id: another.clone(),
+                    name: Some("another".to_owned()),
+                });
+            // A card has a line for each once the daemon said its sessions, also one that these do not name.
+            let mut sessions = fixtures::sessions_at(Utc::now());
+            if let komrade_control_api::StreamMessage::Snapshot(said) = &mut sessions {
+                said.state.sessions.clear();
+            }
+            let inbox = Input::Review(InboxMessage::Snapshot(snapshot));
+            for input in [Input::Sessions(sessions), inbox] {
+                cx.update(|window, cx| {
+                    hq.update(cx, |hq, cx| hq.arrive(input, Utc::now(), window, cx));
+                });
+            }
+            cx.run_until_parked();
+            cx.simulate_keystrokes("cmd-w cmd-w");
+            cx.run_until_parked();
+            let front = |cx: &mut VisualTestContext| {
+                cx.update(|_, cx| {
+                    let view = hq.read(cx).hq.view();
+                    (view.tabs.front().cloned(), view.focus)
+                })
+            };
+            assert_eq!(front(&mut cx).0, None, "{adoption:?}");
+
+            for session in [another, first] {
+                let line: &'static str = format!("session:{session}").leak();
+                let line = cx.debug_bounds(line).expect("its card has it").center();
+                click(&mut cx, line, 1);
+                let tab = Some(Tab::Session(session));
+                assert_eq!(front(&mut cx), (tab, Focus::Session), "{adoption:?}");
+            }
+        }
+    }
+
+    #[gpui::test]
     fn a_double_click_on_plain_shell_starts_one_that_comes_to_the_front(cx: &mut TestAppContext) {
         let (effects, mut asked) = Effects::held();
         let (_to_the_window, inputs) = futures::channel::mpsc::unbounded();

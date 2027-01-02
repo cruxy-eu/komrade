@@ -1699,7 +1699,8 @@ It has to be tried before anything is built on it:
 A card has a line for each session of its workspace.
 
 - **A session runs in HQ.**
-  `T` goes to its [tab](#the-tabs-of-a-workspace).
+  `T` goes to its [tab](#the-tabs-of-a-workspace), and a click on its line goes to the tab of that one.
+- **A session that runs without a tab gets one again so**, whether I closed it or it was started from a shell, in a workspace and in a worktree that nobody adopted.
 - **"Open in my terminal" shows it there**, from the palette and from the menu of a session.
   The app asks the [sessions](../architecture/control-plane.md#sessions) of the daemon to open it, and the daemon opens it as `komrade session open` does: the terminal that shows tmux switches to it, and `[terminal] focus` of my config brings that terminal to the front.
   A session whose tmux session is gone is started again in its worktree first.

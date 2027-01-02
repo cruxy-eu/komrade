@@ -38,7 +38,7 @@ use komrade_hq_terminal::{
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
 use komrade_review_client::{
-    Attachment, DraftError, Looked, Row, SourceKind, SourceStatus, StampKind, WrittenText,
+    Adoption, Attachment, DraftError, Looked, Row, SourceKind, SourceStatus, StampKind, WrittenText,
 };
 use komrade_walkie_talkie_client::{MailText, Reaches};
 use komrade_workspaces_api::{CloseTab, FileList, LayoutList, PaneTab};
@@ -763,6 +763,34 @@ fn a_tab_that_i_close_is_closed_by_the_daemon_that_keeps_the_layouts() {
         route(Event::Tabs(TabsEvent::LayoutAsked(request.clone()))),
         [Routed::Task(Effect::ChangeLayout(request))]
     );
+}
+
+#[test]
+fn t_opens_a_session_again_after_i_closed_every_tab_of_a_worktree_that_nobody_adopted() {
+    let mut hq = Hq::new();
+    let layouts = StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(1),
+        revision: Revision::INITIAL,
+        state: LayoutList::default(),
+    });
+    hq.handle(Input::Layouts(layouts), morning());
+    let StreamMessage::Snapshot(mut snapshot) = with_another_session(&another_session()) else {
+        panic!("the fixtures are a snapshot");
+    };
+    let is_the_first =
+        |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
+    let mut rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
+    let row = rows.find(|row| row.attachments.iter().any(is_the_first));
+    row.expect("a workspace has the first session").adoption = Some(Adoption::NotAdopted);
+    hq.handle(Input::Review(StreamMessage::Snapshot(snapshot)), morning());
+    press(&mut hq, "cmd-w");
+    press(&mut hq, "cmd-w");
+    assert_eq!(hq.view().tabs.front(), None);
+
+    press(&mut hq, "t");
+    let first = Tab::Session(first_session());
+    assert_eq!(hq.view().tabs.front(), Some(&first));
+    assert_eq!(hq.focus(), Focus::Session);
 }
 
 #[test]
