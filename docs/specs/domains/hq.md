@@ -1310,6 +1310,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
 - **A line is never wrapped**, and nothing offers to wrap it.
   A line longer than the code is cut where the code ends, and the code scrolls sideways, with the trackpad or a wheel with shift, while the numbers stay where they are; in two columns both sides scroll together.
   It scrolls up to the end of the longest line: of the file, or of the change when it shows every file, both counted when the files arrive, so nothing is measured while I scroll.
+  A tab goes to its next stop, every 4 letters, and it is copied as the tab that it is.
   A file alone opens at the start of its lines.
 - **The code zooms**: `⌘+` and `⌘−` go through 70% to 200% of the size of the mockup, and `⌘0` goes back to it.
   The size is a [setting](#settings), kept in `hq.toml`; it zooms the code and its numbers, and nothing else of the window.

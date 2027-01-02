@@ -10,6 +10,7 @@ use komrade_review_diff::{FilePatch, FileStatus, Layout, Patch};
 
 use crate::generated::is_generated;
 use crate::since::{FileStands, Known, Marks, NewLines, NthNew, Shows};
+use crate::tabs::columns_of;
 use crate::tree::{FolderPath, FolderView, Tree, TreeRow, TreeView};
 use crate::view::{Extent, FileView, Fold, Gutter};
 
@@ -570,13 +571,10 @@ fn digits(number: u32) -> u32 {
     number.checked_ilog10().unwrap_or(0) + 1
 }
 
-/// How many characters the longest line of `file` has.
+/// How many letters wide the longest line of `file` is drawn.
 fn widest_of(file: &FilePatch) -> usize {
     let lines = file.hunks().iter().flat_map(|hunk| hunk.lines());
-    lines
-        .map(|line| line.text.chars().count())
-        .max()
-        .unwrap_or(0)
+    lines.map(|line| columns_of(&line.text)).max().unwrap_or(0)
 }
 
 /// The path of a file that is at `path` in the repository `name` of a workspace of several.
