@@ -40,6 +40,9 @@ pub enum RemoveSessionError {
         names_of(sessions)
     )]
     WorktreeShared { sessions: Vec<Session> },
+    /// Its terminal could not be ended after this, and would run on in a directory that is gone.
+    #[error("the terminals could not be listed: {reason}")]
+    TerminalsNotListed { reason: String },
     #[error("the worktree could not be removed: {reason}")]
     WorktreeFailed { reason: String },
     #[error("this operation requires a git repository")]
@@ -154,6 +157,9 @@ async fn remove<C: Context>(
 ) -> Result<RemoveSessionOutput, RemoveSessionError> {
     if run.sessions.takes_worktree_along(&session) && run.sessions.reaches_directory_of(&session) {
         refuse_with_guests(run, &session)?;
+        if let Some(reason) = run.sessions.not_listed() {
+            return Err(RemoveSessionError::TerminalsNotListed { reason });
+        }
         remove_worktree(ctx, &session, if_work_is_lost)?;
     }
 
