@@ -30,13 +30,16 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_mail::replies::{Outcome, RepliesInput};
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_questions::{AnswerOutcome, CodeSaid, LogSaid, LookedUp, QuestionsInput};
+use komrade_hq_questions::{
+    AnswerOutcome, CodeSaid, DeletionOutcome, LogSaid, LookedUp, QuestionsInput,
+};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
 use komrade_journal_client::JournalClient;
 use komrade_questions_client::{
-    Answer, LogPage, OneQuestion, QuestionsClient, ReadLogError, ReadQuestionError,
+    Answer, DeleteQuestionError, LogPage, OneQuestion, QuestionsClient, ReadLogError,
+    ReadQuestionError,
 };
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, FinishReview, MarkMoves, MarkRead, MarkedRead,
@@ -510,6 +513,15 @@ async fn serve(
                 tokio::spawn(async move {
                     let said = code_said(questions.read_question(question.clone()).await);
                     let came = QuestionsInput::CodeRead { question, said };
+                    // As above.
+                    let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
+                });
+            }
+            Effect::DeleteQuestion(question) => {
+                let (questions, arrived) = (questions.clone(), arrived.clone());
+                tokio::spawn(async move {
+                    let outcome = deletion_said(questions.delete_question(question.clone()).await);
+                    let came = QuestionsInput::CameOfDeleting { question, outcome };
                     // As above.
                     let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
                 });
@@ -1690,6 +1702,26 @@ fn code_said(answer: Result<Result<OneQuestion, ReadQuestionError>, SendError>) 
         Err(error) => error.to_string(),
     };
     CodeSaid::NotRead { reason }
+}
+
+fn deletion_said(answer: Result<Result<(), DeleteQuestionError>, SendError>) -> DeletionOutcome {
+    let reason = match answer {
+        // Somebody else was faster.
+        Ok(Ok(()) | Err(DeleteQuestionError::NoSuchQuestion { .. })) => {
+            return DeletionOutcome::Deleted;
+        }
+        Ok(Err(DeleteQuestionError::NotYetForGood { reason, .. })) => {
+            return DeletionOutcome::MayBeInTheArchive { reason };
+        }
+        Ok(Err(
+            error @ (DeleteQuestionError::NotYours
+            | DeleteQuestionError::Open { .. }
+            | DeleteQuestionError::NotRead { .. }
+            | DeleteQuestionError::Unknown),
+        )) => error.to_string(),
+        Err(error) => error.to_string(),
+    };
+    DeletionOutcome::NotDeleted { reason }
 }
 
 fn log_said(answer: Result<Result<LogPage, ReadLogError>, SendError>) -> LogSaid {

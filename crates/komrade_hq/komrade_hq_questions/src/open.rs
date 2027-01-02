@@ -92,6 +92,13 @@ impl OpenRows {
         self.counts_the_later(now, mine);
     }
 
+    pub(crate) fn lets_go(&mut self, id: &ItemId) {
+        if self.selected.as_ref() == Some(id) {
+            self.go_to_the_next_open();
+        }
+        self.rows.retain(|it| it.question.id != *id);
+    }
+
     pub(crate) fn take(&mut self, mine: &MyAnswers) {
         for row in &mut self.rows {
             row.mine = answer_to(&row.question.id, mine).cloned();

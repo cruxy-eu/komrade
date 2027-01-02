@@ -379,6 +379,8 @@ pub enum Effect {
     ReadLog(ReadLog),
     /// Read the code of this question of an agent. What comes of it comes back as [`QuestionsInput::CodeRead`], always.
     ReadCode(komrade_kernel::QuestionId),
+    /// Delete this question for good. What comes of it comes back as [`QuestionsInput::CameOfDeleting`], always.
+    DeleteQuestion(komrade_kernel::QuestionId),
     /// Ask whether this question of an agent is over. What comes of it comes back as [`QuestionsInput::LookedUp`], always.
     LookUp(komrade_kernel::QuestionId),
     /// Send this answer to a question of an agent. What comes of it comes back as [`QuestionsInput::Came`], always. The same
@@ -866,6 +868,20 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Questions(QuestionsEvent::CodeAsked { question }) => {
             vec![Routed::Task(Effect::ReadCode(question))]
+        }
+        Event::Questions(QuestionsEvent::Deletes { question }) => {
+            vec![Routed::Task(Effect::DeleteQuestion(question))]
+        }
+        Event::Questions(QuestionsEvent::MayBeInTheArchive { question, reason }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("question:{}", question.as_str())),
+                tone: ToastTone::Warning,
+                title: "The question may still be in the archive".to_owned(),
+                reason: format!(
+                    "{reason}. `komrade delete-question {question}` deletes it again, and says when it is gone."
+                ),
+                button: None,
+            }))]
         }
         Event::Questions(QuestionsEvent::LooksUp { question }) => {
             vec![Routed::Task(Effect::LookUp(question))]
@@ -2743,6 +2759,13 @@ pub mod fixtures {
                     Some(Input::Questions(QuestionsInput::CodeRead {
                         question,
                         said,
+                    }))
+                }
+                Effect::DeleteQuestion(question) => {
+                    let outcome = komrade_hq_questions::DeletionOutcome::Deleted;
+                    Some(Input::Questions(QuestionsInput::CameOfDeleting {
+                        question,
+                        outcome,
                     }))
                 }
                 // The daemon that is made up is always heard, so nothing ended while it was not.

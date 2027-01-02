@@ -64,6 +64,10 @@ pub enum AnswersInput {
         question: QuestionId,
         outcome: AnswerOutcome,
     },
+    /// This question was deleted, so what I answered to it goes as well.
+    Deleted {
+        question: QuestionId,
+    },
     /// The moment came that [`Answers::wakes_at`] named.
     TimePassed,
 }
@@ -420,6 +424,13 @@ impl Answers {
             }
             AnswersInput::Came { question, outcome } => {
                 self.came(question, outcome, now).into_iter().collect()
+            }
+            AnswersInput::Deleted { question } => {
+                self.forgets(&question);
+                self.looked_up.remove(&question);
+                self.known.over.remove(&question);
+                self.known.last_at.remove(&question);
+                Vec::new()
             }
             AnswersInput::TimePassed => Vec::new(),
         };

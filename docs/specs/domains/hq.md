@@ -962,10 +962,11 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `T` | The session that asks |
 | `A` | What I decided, and back to what is open |
 | `C` | [Changes the answer](#taking-an-answer-back) that its agent has, at a question in `Decided` |
+| `⌫` | [Deletes the question](#deleting-a-question), at one in `Decided`, once I said that I mean it |
 | `Space` | All of [the code](#the-briefing) of the question, and back to its first lines |
 | `←` / `→` | Scrolls that code sideways, as two fingers do, and `⇧` with the wheel |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
-| `esc` | Leaves the field. Without one, leaves the answer that I am changing as it is, and otherwise goes back, from a question in the Hotline to the table |
+| `esc` | Leaves the field. Without one, keeps the question that I am asked to delete, or leaves the answer that I am changing as it is, and otherwise goes back, from a question in the Hotline to the table |
 
 - **The number of an answer is on the screen**, and `D`, `P`, `L` and `0` are buttons under the answers.
 - **A blue frame is around the answer that `⏎` takes**, and around none where `⏎` takes none: on what nothing takes back, on what is answered in its terminal, and while there is a draft.
@@ -990,6 +991,20 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
   The number works once the question stood there for one second.
 - **No key and no click answers for a moment** where it could land on something else: 240 ms after a question comes into sight, by an answer, by any other key or as the screen opens, and after its code opens or closes, and 700 ms after the question that I am at changed by itself.
 - **A key that I hold answers once.**
+
+### Deleting a question
+
+- **A question in `Decided` can be [deleted for good](questions.md#i-delete-a-question)**, with "Delete" under it, or `⌫`.
+  *Assumed*: it is not offered in the table, where the question is not in sight, nor on a row of `Open` whose question ended while I was there.
+- **I am asked once**, in the place of the button: what goes, that nothing brings it back, and that a secret in it has to be replaced in any case.
+  `⏎` or "Delete for good" does it, and `esc` or "Keep it" does not.
+  `⌫` a second time does nothing, and going to another question takes that back.
+- **Every HQ lets go of it at once**, also of its code, of my answer to it and of what I typed there.
+  I am at the table then, at the question that came after it.
+- When the daemon could not delete it, the question says why, and I can do it again.
+  When the archive may still have it, a [toast](#toasts) says so with the command that tries it again, as no list has the question any more.
+- One that was deleted while HQ was cut off goes once HQ reads that part of the log again.
+- *Assumed*: while another answer to it is written or on its way, it cannot be deleted from here.
 
 ### The order
 

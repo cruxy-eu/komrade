@@ -872,6 +872,7 @@ Delivers:
    `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
 6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](domains/hq.md#the-briefing): built.
    A question can have [its code](domains/questions.md#the-code-it-is-about), the archive keeps it, `komrade ask` takes it, HQ shows it, and the skill `ask-user` tells agents of it.
+7. To [delete a question](domains/hq.md#deleting-a-question) from `Decided`: built.
 
 Later:
 

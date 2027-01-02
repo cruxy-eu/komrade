@@ -1810,6 +1810,24 @@ mod tests {
         assert_eq!(of(&mut cx, "code-numbers").size, numbers.size);
     }
 
+    #[gpui::test]
+    fn a_question_in_decided_is_deleted_once_i_said_that_i_mean_it(cx: &mut TestAppContext) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_keystrokes("g h a enter");
+        cx.run_until_parked();
+        let rows = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().questions.rows.len())
+        };
+        let before = rows(&mut cx);
+        cx.simulate_keystrokes("backspace backspace");
+        cx.run_until_parked();
+        assert_eq!(rows(&mut cx), before);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(rows(&mut cx), before - 1);
+    }
+
     /// Turns the wheel over the question to the next one.
     fn turns_to_the_next(cx: &mut VisualTestContext) {
         cx.simulate_event(ScrollEvent {

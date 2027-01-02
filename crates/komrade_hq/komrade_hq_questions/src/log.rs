@@ -80,6 +80,39 @@ impl Log {
         self.was_not_told = !self.read.is_empty();
     }
 
+    /// The question `id` was deleted. I go on to the one after it.
+    pub(crate) fn lets_go(&mut self, id: &QuestionId) {
+        let gone = ItemId::Question(id.clone());
+        if self.at.as_ref() == Some(&gone) {
+            let at = self.rows.iter().position(|it| it.question.id == gone);
+            let next =
+                at.and_then(|at| self.rows.get(at + 1).or(self.rows.get(at.checked_sub(1)?)));
+            self.at = next.map(|it| it.question.id.clone());
+        }
+        self.unreadable.remove(id);
+        self.told.retain(|it| it.question.id != gone);
+        self.takes_out(&gone);
+        self.joins();
+    }
+
+    /// Takes the row `id` out of what was read. Where an older part began at it, that begins at the row before it now.
+    fn takes_out(&mut self, id: &ItemId) {
+        let Some(at) = self.read.iter().position(|it| it.question.id == *id) else {
+            return;
+        };
+        self.read.remove(at);
+        let before = at.checked_sub(1).and_then(|at| self.read.get(at));
+        let before = before.and_then(|it| match &it.question.id {
+            ItemId::Question(id) => Some(id.clone()),
+            ItemId::Terminal { .. } => None,
+        });
+        for place in [&mut self.older, &mut self.again] {
+            if matches!((&*place, id), (Some(it), ItemId::Question(id)) if it == id) {
+                place.clone_from(&before);
+            }
+        }
+    }
+
     /// Puts what was told among what was read. It is as new as the log or newer.
     fn joins(&mut self) {
         // The daemon tells it for a while alone, and what was read stays.
@@ -179,7 +212,8 @@ impl Log {
                 return None;
             }
             LogSaid::NotInIt => {
-                self.older = None;
+                // The place was moved when that question was deleted.
+                self.older.take_if(|it| read.before.as_ref() == Some(it));
                 self.is_behind = true;
             }
             LogSaid::NotRead { reason } => {
@@ -214,6 +248,7 @@ impl Log {
             .collect();
         if read.before.is_some() && read.before != self.older {
             self.unreadable.extend(unreadable);
+            self.take_out_what_is_gone(read, &rows, page.older.as_ref());
             self.take_again(rows, page.older);
             return;
         }
@@ -251,6 +286,31 @@ impl Log {
             }
         }
         self.was_not_told = false;
+    }
+
+    /// Of the part that `read` asked for again, what is not in it any more was deleted while nobody told me.
+    fn take_out_what_is_gone(
+        &mut self,
+        read: &ReadLog,
+        rows: &[RowView],
+        older: Option<&QuestionId>,
+    ) {
+        let place = |id: &ItemId| self.read.iter().position(|it| it.question.id == *id);
+        let Some(from) = read
+            .before
+            .clone()
+            .and_then(|it| place(&ItemId::Question(it)))
+        else {
+            return;
+        };
+        let last = rows.last().filter(|_| older.is_some());
+        let to = last.and_then(|it| place(&it.question.id));
+        let to = to.unwrap_or(self.read.len() - 1);
+        let is_in_it = |id: &ItemId| rows.iter().any(|it| it.question.id == *id);
+        let gone = self.read.iter().take(to + 1).skip(from + 1);
+        let gone = gone.map(|it| it.question.id.clone());
+        let gone: Vec<_> = gone.filter(|it| !is_in_it(it)).collect();
+        gone.iter().for_each(|it| self.takes_out(it));
     }
 
     /// These were read before. Each stays in its place, as it is now, up to the last one that I read.
