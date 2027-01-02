@@ -218,10 +218,10 @@ pub fn read(text: &str, numbers: &Numbers) -> Vec<Block> {
 
 /// Reads `text` that was written for komrade, and leaves nothing out. It takes what it drew from what is `left`.
 ///
-/// Plans have paths, globs and products in them, and Markdown takes their stars for marks. So a star is a mark only around
-/// whole words: nothing but brackets and the marks of a sentence stands between it and the next space outside, and the words
-/// inside neither begin nor end as a part of a path does. An underscore and a single `~` are never marks, for they are of
-/// names and numbers. `*cache*` is still drawn as a slanted word: nothing in it says that it is a glob.
+/// Plans have paths, globs and products in them, and Markdown takes their stars for marks. So what stands between single
+/// marks is slanted and keeps them: `*so*`. What stands between double ones is strong without them only when it begins and
+/// ends as words do and touches no other word. Two underscores and a single `~` are never marks, for they are of names and
+/// numbers: `__init__`.
 pub fn read_every_word(text: &str, left: &mut Limits) -> Vec<Block> {
     let numbers = Numbers::default();
     let Reader {
@@ -301,6 +301,9 @@ fn read_all<'n>(text: &str, numbers: &'n Numbers, reads: Reads) -> Reader<'n> {
     // Markdown says nothing of a line that is the address of a link. It is in none of the events, so it is what stands
     // between them, next to the marks of a list or a quote.
     let mut read_to = 0;
+    let mut links = Vec::new();
+    // Where the words of a link end, and the rest of it begins.
+    let mut words_to = 0;
     for (event, at) in events_of(text, reads) {
         let until = match &event {
             Event::End(_) => at.end,
@@ -323,15 +326,65 @@ fn read_all<'n>(text: &str, numbers: &'n Numbers, reads: Reads) -> Reader<'n> {
         match reads {
             Reads::AsAForge => {}
             Reads::EveryWord(_) => {
-                if let Some(mark) = mark_of_the_words(text, &event, &at) {
-                    reader.words(mark);
-                    continue;
-                }
+                let whole = &text[at.clone()];
+                let after = words_to..at.end;
+                words_to = match &event {
+                    Event::Start(_) => at.start,
+                    _ => at.end,
+                };
                 match &event {
-                    Event::Start(Tag::Item) => reader.written = number_of(&text[at]),
+                    Event::Start(
+                        tag @ (Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }),
+                    ) => {
+                        let opens = match tag {
+                            Tag::Image { .. } => 2,
+                            _ => 1,
+                        };
+                        words_to = at.start + opens;
+                        let goes_to = match WebPage::new(dest_url) {
+                            Some(_) => GoesTo::APage,
+                            None => GoesTo::NoPage,
+                        };
+                        links.push(goes_to);
+                        match goes_to {
+                            GoesTo::APage => {}
+                            GoesTo::NoPage => {
+                                reader.push_as_written(&whole[..opens]);
+                                continue;
+                            }
+                        }
+                    }
+                    Event::End(TagEnd::Link | TagEnd::Image) => match links.pop() {
+                        Some(GoesTo::NoPage) => {
+                            reader.push_as_written(text.get(after).unwrap_or_default());
+                            continue;
+                        }
+                        Some(GoesTo::APage) | None => {}
+                    },
+                    Event::Start(Tag::Item) => reader.written = number_of(whole),
                     // A command that goes on in the next line.
-                    Event::HardBreak if text[at.clone()].starts_with('\\') => reader.words("\\"),
+                    Event::HardBreak if whole.starts_with('\\') => reader.words("\\"),
                     _ => {}
+                }
+                match MarksAre::of(text, &event, &at) {
+                    None | Some(MarksAre::Drawn) => {}
+                    Some(MarksAre::Shown(mark)) => {
+                        reader.words(mark);
+                        continue;
+                    }
+                    Some(MarksAre::Both(mark)) => {
+                        match event {
+                            Event::End(_) => {
+                                reader.words(mark);
+                                reader.take(event);
+                            }
+                            _ => {
+                                reader.take(event);
+                                reader.words(mark);
+                            }
+                        }
+                        continue;
+                    }
                 }
             }
         }
@@ -346,6 +399,14 @@ fn read_all<'n>(text: &str, numbers: &'n Numbers, reads: Reads) -> Reader<'n> {
         Reads::EveryWord(_) => {}
     }
     reader
+}
+
+/// Where a link or an image goes.
+#[derive(Clone, Copy)]
+enum GoesTo {
+    APage,
+    /// It is shown as it was written: a file, a pattern, or the name of a container.
+    NoPage,
 }
 
 const OPTIONS: Options = Options::ENABLE_TABLES
@@ -375,70 +436,55 @@ fn is_a_backslash_of_the_words(text: &str, at: usize) -> bool {
         return false;
     };
     let before = text[..at].chars().next_back();
-    let begins_a_word = before.is_none_or(|it| ends_a_word(it) || "([{<".contains(it));
+    let begins_a_word = before.is_none_or(|it| it.is_whitespace() || "([{<|\"'".contains(it));
     !begins_a_word || !after.starts_with(|it| "*_~#[]<>|`".contains(it))
 }
 
-/// How far is looked for the end of a word that marks stand around. What goes on for longer are marks alone.
-const LOOKS_FOR: usize = 16;
+/// What becomes of the marks around words that are strong, slanted or struck.
+enum MarksAre<'t> {
+    Drawn,
+    /// They are no marks, but a part of the words.
+    Shown(&'t str),
+    /// The words are drawn as they say, and they are shown too.
+    Both(&'t str),
+}
 
-/// The mark that `event` stands for, when it is no mark but a part of the words.
-fn mark_of_the_words<'t>(text: &'t str, event: &Event<'_>, at: &Range<usize>) -> Option<&'t str> {
-    let whole = text.get(at.clone())?;
-    let len = match event {
-        Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => 1,
-        Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => 2,
-        Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough) => {
-            if whole.starts_with("~~") { 2 } else { 1 }
-        }
-        _ => return None,
-    };
-    let end = whole.len().checked_sub(len)?;
-    let (mark, inner) = (whole.get(..len)?, whole.get(len..end)?);
-    let is_around_words =
-        begins_a_word(&text[..at.start]) && is_of_words(mark, inner) && ends_at(&text[at.end..]);
-    match event {
-        _ if is_around_words => None,
-        Event::End(_) => whole.get(end..),
-        _ => Some(mark),
+impl<'t> MarksAre<'t> {
+    /// Of the one that `event` stands for, which begins or ends what is `at` there.
+    fn of(text: &'t str, event: &Event<'_>, at: &Range<usize>) -> Option<Self> {
+        let whole = text.get(at.clone())?;
+        let len = match event {
+            Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => 1,
+            Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => 2,
+            Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough) => {
+                if whole.starts_with("~~") { 2 } else { 1 }
+            }
+            _ => return None,
+        };
+        let end = whole.len().checked_sub(len)?;
+        let (begins, words, ends) = (whole.get(..len)?, whole.get(len..end)?, whole.get(end..)?);
+        let mark = match event {
+            Event::End(_) => ends,
+            _ => begins,
+        };
+        Some(match begins {
+            "*" | "_" => Self::Both(mark),
+            "**" | "~~" if stands_alone(text, at) && is_of_words(words) => Self::Drawn,
+            _ => Self::Shown(mark),
+        })
     }
 }
 
-/// Whether a word can begin behind `before`.
-fn begins_a_word(before: &str) -> bool {
-    let mut before = before.chars().rev().take(LOOKS_FOR);
-    before
-        .find(|it| !"([{<*~_".contains(*it))
-        .is_none_or(ends_a_word)
+/// Whether what is `at` there touches no other word and no part of a path.
+fn stands_alone(text: &str, at: &Range<usize>) -> bool {
+    let is_of_a_word = |it: char| it.is_alphanumeric() || it == '/';
+    !text[..at.start].ends_with(is_of_a_word) && !text[at.end..].starts_with(is_of_a_word)
 }
 
-/// Whether a word can end in front of `after`.
-fn ends_at(after: &str) -> bool {
-    let mut after = after.chars().take(LOOKS_FOR);
-    after
-        .find(|it| !".,:;!?)}>*~_…".contains(*it))
-        .is_none_or(|it| ends_a_word(it) || it == ']')
-}
-
-fn ends_a_word(it: char) -> bool {
-    it.is_whitespace() || "—–|\"'“”‘’«»".contains(it)
-}
-
-/// Whether `inner` begins and ends as words do that stand between two of `mark`, and not as a part of a path does.
-fn is_of_words(mark: &str, inner: &str) -> bool {
-    let mut words = inner;
-    // Words can be strong and slanted.
-    for _ in 0..2 {
-        let between = words.strip_prefix('*').and_then(|it| it.strip_suffix('*'));
-        words = between.unwrap_or(words);
-    }
-    let (no_first, no_last) = match mark {
-        "*" => ("-_", "-_."),
-        "**" | "~~" => ("", ""),
-        _ => return false,
-    };
-    let begins = !words.starts_with(|it| "/.*\\)]}>,;:?|".contains(it) || no_first.contains(it));
-    begins && !words.ends_with(|it| "/*\\([{<|".contains(it) || no_last.contains(it))
+/// Whether `text` begins and ends as words do.
+fn is_of_words(text: &str) -> bool {
+    text.starts_with(|it: char| it.is_alphanumeric() || "([{<".contains(it))
+        && text.ends_with(|it: char| it.is_alphanumeric() || ")]}>!?%.,:;".contains(it))
 }
 
 /// The number that `item` of a list was written with.
@@ -583,8 +629,8 @@ fn cells_in(row: &str) -> usize {
 /// A link or an image whose words are being read.
 struct OpenLink {
     page: Option<WebPage>,
-    /// Where it goes, when that is to be shown because it is no page.
-    address: Option<String>,
+    /// What is said of its page, when that is shown.
+    title: String,
     /// How many spans there were when its words began.
     spans: usize,
 }
@@ -787,16 +833,12 @@ impl<'n> Reader<'n> {
             Tag::Strong => self.strong += 1,
             Tag::Strikethrough => self.struck += 1,
             Tag::Link {
-                dest_url,
-                link_type,
-                ..
-            } => self.open_the_link(&dest_url, link_type),
+                dest_url, title, ..
+            } => self.open_the_link(&dest_url, &title),
             Tag::Image {
-                dest_url,
-                link_type,
-                ..
+                dest_url, title, ..
             } => {
-                self.open_the_link(&dest_url, link_type);
+                self.open_the_link(&dest_url, &title);
                 // Before its words, and not once they are read: those of many pictures in each other would be moved again
                 // and again.
                 self.push(PICTURE_OF, self.style(), self.link());
@@ -928,41 +970,31 @@ impl<'n> Reader<'n> {
         self.links.last()?.page.clone()
     }
 
-    fn open_the_link(&mut self, address: &str, kind: LinkType) {
-        self.work += address.len();
-        let page = WebPage::new(address);
-        let is_shown_here = match (self.reads, kind) {
-            (Reads::AsAForge, _) => false,
-            // The line that says where it goes is shown.
-            (_, LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut) => false,
-            (Reads::EveryWord(_), _) => page.is_none(),
+    fn open_the_link(&mut self, address: &str, title: &str) {
+        self.work += address.len() + title.len();
+        let title = match self.reads {
+            Reads::AsAForge => "",
+            Reads::EveryWord(_) => title,
         };
         self.links.push(OpenLink {
-            page,
-            address: is_shown_here.then(|| address.to_owned()),
+            page: WebPage::new(address),
+            title: title.to_owned(),
             spans: self.spans.len(),
         });
     }
 
     fn close_the_link(&mut self) {
-        let Some(OpenLink { address, spans, .. }) = self.links.pop() else {
-            return;
-        };
-        let Some(address) = address else { return };
-        let mut rest = address.as_str();
-        let words = self.spans.iter().skip(spans);
-        let says_it = words
-            .map(|it| it.text.as_str())
-            .all(|it| match rest.strip_prefix(it) {
-                Some(after) => {
-                    rest = after;
-                    true
-                }
-                None => false,
-            });
-        if !says_it || !rest.is_empty() {
-            self.push(&format!(" ({address})"), self.style(), self.link());
+        let title = self.links.last().map(|it| it.title.trim());
+        if let Some(title) = title.filter(|it| !it.is_empty()) {
+            let title = format!(" ({title})");
+            self.push(&title, self.style(), self.link());
         }
+        self.links.pop();
+    }
+
+    /// Takes in `text` without looking for a link in it.
+    fn push_as_written(&mut self, text: &str) {
+        self.push(text, self.style(), self.link());
     }
 
     /// Takes in words, in which an address and a number are links unless they stand in one.
@@ -1534,11 +1566,11 @@ mod tests {
     #[test]
     fn what_is_past_the_limits_of_a_text_is_plain_text_and_all_there() {
         let few = |blocks, cells| Limits { blocks, cells };
-        let text = "- *one*\n- *two*\n- *three*\n\n> *four*";
+        let text = "- **one**\n- **two**\n- **three**\n\n> **four**";
         let (two, all) = (few(2, 9), few(9, 9));
         assert_eq!(
             every_word(text, &two),
-            ["one", "two", "- *three*\n> *four*"]
+            ["one", "two", "- **three**\n> **four**"]
         );
         assert_eq!(every_word(text, &all), ["one", "two", "three", "four"]);
         let table = "|a|b|\n|-|-|\n|1|2|\n|*3*|4|\n|5|6|";
@@ -1578,7 +1610,7 @@ mod tests {
         };
         assert_eq!(
             words_of(&read[0]).as_deref(),
-            Some("ab c d (https://example.com/gpj.exe)")
+            Some("ab c [d](https://example.com/&#x202e;gpj.exe)")
         );
         assert!(spans.iter().all(|it| it.page.is_none()));
     }
@@ -1711,31 +1743,54 @@ mod tests {
     }
 
     #[test]
-    fn an_address_that_is_no_page_stands_behind_the_words_of_its_link() {
+    fn a_link_that_goes_to_no_page_is_shown_as_it_was_written() {
         let all = Limits::default();
-        for (text, drawn) in [
-            (
-                "[the cleanup](scripts/drop-tables.sh) runs",
-                "the cleanup (scripts/drop-tables.sh) runs",
-            ),
-            (
-                "[**the** cleanup](scripts/drop-tables.sh)",
-                "the cleanup (scripts/drop-tables.sh)",
-            ),
-            ("[drop-tables.sh](drop-tables.sh)", "drop-tables.sh"),
-            ("![plan](img/plan.png)", "picture: plan (img/plan.png)"),
-            ("![](img/plan.png)", "picture (img/plan.png)"),
-            ("[docs](https://example.com)", "docs"),
-        ] {
-            assert_eq!(every_word(text, &all), [drawn], "{text}");
-        }
+        let as_written = [
+            "[the cleanup](scripts/drop-tables.sh) runs",
+            "[the cleanup](scripts/drop-tables.sh \"all of them\")",
+            "[drop-tables.sh](drop-tables.sh)",
+            "![plan](img/plan.png)",
+            "![](img/plan.png)",
+            "[]()",
+            "^[a-z](foo|bar)$",
+            "pull <image:tag> as <user@host>",
+        ];
+        let drawn = as_written.map(|it| every_word(it, &all));
+        assert_eq!(drawn, as_written.map(|it| [it]));
+        let strong = every_word("[**the** cleanup](drop-tables.sh)", &all);
+        assert_eq!(strong, ["[the cleanup](drop-tables.sh)"]);
         let apart = every_word("[the cleanup][c]\n\n[c]: drop-tables.sh", &all);
-        assert_eq!(apart, ["the cleanup", "[c]: drop-tables.sh"]);
+        assert_eq!(apart, ["[the cleanup][c]", "[c]: drop-tables.sh"]);
+    }
+
+    #[test]
+    fn a_link_to_a_page_is_its_words_and_its_title() {
+        let all = Limits::default();
+        let drawn = |text: &str| every_word(text, &all);
+        assert_eq!(drawn("[docs](https://example.com)"), ["docs"]);
+        assert_eq!(
+            drawn("[docs](https://example.com \"of 2026\")"),
+            ["docs (of 2026)"]
+        );
+        assert_eq!(
+            drawn("![plan](https://example.com/a.png)"),
+            ["picture: plan"]
+        );
+        assert_eq!(drawn("![](https://example.com/a.png)"), ["picture"]);
     }
 
     #[test]
     fn what_a_plan_says_of_paths_and_products_is_drawn_as_it_was_written() {
-        for line in [
+        let lines = [
+            r#""Action": "*", "Resource": "*""#,
+            r#"allow_origins=["*"], allow_methods=["*"]"#,
+            "change '*' to '*'",
+            "find . -name '*foo' -o -name '*'",
+            r#""**", "**""#,
+            "*@a.com,b@*",
+            "rm -rf *cache*",
+            "delete *foo and bar*",
+            "_slanted_ and *slanted*",
             "rm -rf logs/*/old/*",
             "rm -rf **/node_modules/** and dist/**/*.map",
             "git add src/*.rs, tests/*.rs",
@@ -1757,13 +1812,16 @@ mod tests {
             "cargo test --workspace -- --nocapture",
             "FOO=$BAR_BAZ_ ./run.sh > out.txt 2>&1",
             "docker run \\\n-v /a:/b",
-        ] {
-            assert_eq!(every_word(line, &Limits::default()), [line]);
-        }
+        ];
+        let drawn = lines
+            .iter()
+            .map(|it| (*it, every_word(it, &Limits::default())));
+        let not_whole: Vec<_> = drawn.filter(|(line, drawn)| drawn != &[*line]).collect();
+        assert_eq!(not_whole, []);
     }
 
     #[test]
-    fn marks_between_words_are_drawn_and_not_shown() {
+    fn double_marks_around_words_are_drawn_and_single_ones_are_shown_too() {
         let text =
             "**Back up first.** Then *slowly*, (**so**) — ***both***, and ~~not~~ \"**this**\".";
         let blocks = read_every_word(text, &mut Limits::default());
@@ -1781,12 +1839,12 @@ mod tests {
             those.map(|it| it.text.as_str()).collect::<Vec<_>>()
         };
         assert_eq!(of(|it| it.strong), ["Back up first.", "so", "both", "this"]);
-        assert_eq!(of(|it| it.emphasis), ["slowly", "both"]);
+        assert_eq!(of(|it| it.emphasis), ["*", "slowly", "*", "*", "both", "*"]);
         assert_eq!(of(|it| it.struck), ["not"]);
         let all: String = spans.iter().map(|it| it.text.as_str()).collect();
         assert_eq!(
             all,
-            "Back up first. Then slowly, (so) — both, and not \"this\"."
+            "Back up first. Then *slowly*, (so) — *both*, and not \"this\"."
         );
         assert_eq!(
             every_word(r"\*not a \#1", &Limits::default()),
