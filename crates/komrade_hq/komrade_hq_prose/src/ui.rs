@@ -10,13 +10,16 @@ use gpui_component::tooltip::Tooltip;
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::fade::fades_where_it_goes_on;
 
-use crate::{Block, From, Marker, Span, WebPage, What};
+use crate::{Block, From, Marker, Span, Step, WebPage, What};
 
 /// What a click on a link does.
 pub type Opens = Rc<dyn Fn(WebPage, &mut Window, &mut App)>;
 
-/// How far one step sets a block in.
-const INDENT: f32 = 18.;
+/// How far a quote in another one is set in.
+const QUOTE: f32 = 18.;
+
+/// What is between the marker of a line of a list and its words.
+const BEHIND_A_MARKER: f32 = 8.;
 
 /// What the blocks are drawn with.
 #[derive(Clone, Copy)]
@@ -48,13 +51,7 @@ pub fn block(id: &str, block: &Block, look: &Drawn<'_>) -> Div {
             .child(words(text, FontWeight::SEMIBOLD)),
         What::Item { marker, text } => div()
             .flex()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(theme.muted)
-                    .child(sign(*marker)),
-            )
+            .child(column_of(*marker).text_color(theme.muted))
             .child({
                 let name = format!("{id}-words");
                 let words = words(text, look.weight);
@@ -100,13 +97,27 @@ pub fn block(id: &str, block: &Block, look: &Drawn<'_>) -> Div {
     };
     let quoted = block.from == From::Quoted;
     let name = id.to_owned();
-    div()
+    let drawn = div()
         .debug_selector(move || name)
-        .ml(px(INDENT * block.indent as f32))
+        .flex_1()
+        .min_w_0()
         .when(quoted, |it| {
             it.pl(px(10.)).border_l_2().border_color(theme.line_2)
         })
-        .child(drawn)
+        .child(drawn);
+    let steps = block.steps.iter().map(|it| match it {
+        Step::Below(marker) => column_of(*marker).invisible(),
+        Step::Quote => div().flex_none().w(px(QUOTE)),
+    });
+    div().flex().children(steps).child(drawn)
+}
+
+/// The column of `marker`, as wide before the blocks below its line as it is in the line, so that they begin under its words.
+fn column_of(marker: Marker) -> Div {
+    div()
+        .flex_none()
+        .pr(px(BEHIND_A_MARKER))
+        .child(sign(marker))
 }
 
 /// What stands before a line of a list. A number has the room of two digits, whatever the letters are, so that the words
