@@ -2,6 +2,7 @@
 //!
 //! A line is never wrapped: the code scrolls sideways, and the numbers of the lines stay where they are.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -29,6 +30,7 @@ use crate::gap::{Drawn, DrawnRows};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, is_a_drag};
 use crate::stamps::{OnLine, StampView};
 use crate::state::{ChangeCommand, RingOn};
+use crate::tabs::{Spaced, Tabs, columns_of};
 use crate::view::{ChangePart, Code, DiffView, FileHead, FilesView, Gutter, InSight};
 use crate::words;
 
@@ -156,13 +158,14 @@ impl Drawing {
         self.theme.code_size * (self.line / px(LINE_HEIGHT))
     }
 
-    /// Whether a line of `characters` on `on` leaves what is said of its stamps as much room as that ever has to share.
-    fn leaves_room(&self, characters: usize, on: Side) -> bool {
+    /// Whether a line that is `columns` letters wide on `on` leaves what is said of its stamps as much room
+    /// as that ever has to share.
+    fn leaves_room(&self, columns: usize, on: Side) -> bool {
         let width = match on {
             Side::Unified => self.width,
             Side::Old | Side::New => self.width / 2.,
         };
-        self.column * characters as f32 <= width * (1. - MOST_SAID)
+        self.column * columns as f32 <= width * (1. - MOST_SAID)
     }
 
     /// How wide a column of numbers of `digits` digits is.
@@ -1185,11 +1188,18 @@ fn text(
     for over in selected.into_iter().chain(marks) {
         styles = combine_highlights(styles, [over]).collect();
     }
-    let styled = StyledText::new(cell.text.clone()).with_highlights(styles);
+    let Spaced { text, tabs } = Spaced::of(&cell.text);
+    let drawn = match text {
+        Cow::Borrowed(_) => cell.text.clone(),
+        Cow::Owned(text) => text.into(),
+    };
+    let styles = styles.into_iter().map(|(at, it)| (tabs.drawn(at), it));
+    let styled = StyledText::new(drawn).with_highlights(styles);
     let laid_out = LaidOutLine {
         side: on,
         layout: styled.layout().clone(),
         text: cell.text.clone(),
+        tabs,
     };
     let of_the_line = laid_out.clone();
     let presses = pressed(drawing, run, move |position| CodePoint {
@@ -1219,7 +1229,7 @@ fn text(
                 .whitespace_nowrap()
                 .flex()
                 .children(said);
-            match drawing.leaves_room(cell.text.chars().count(), on) {
+            match drawing.leaves_room(columns_of(&cell.text), on) {
                 true => row.child(code).child(said.flex_initial().min_w_0()),
                 false => row
                     .child(scrolled(drawing, code).flex_initial())
@@ -1276,6 +1286,8 @@ struct LaidOutLine {
     side: Side,
     layout: TextLayout,
     text: SharedString,
+    /// Where its tabs are drawn.
+    tabs: Tabs,
 }
 
 impl LaidOutLine {
@@ -1288,7 +1300,7 @@ impl LaidOutLine {
         let byte = line
             .closest_index_for_position(position - origin, self.layout.line_height())
             .unwrap_or_else(|byte| byte);
-        selection::column(&self.text, byte)
+        selection::column(&self.text, self.tabs.nearest_to(byte))
     }
 
     /// The character of the line that is at `position`, and the end of the line right of it.
@@ -1300,7 +1312,7 @@ impl LaidOutLine {
         let byte = line
             .index_for_position(position - origin, self.layout.line_height())
             .unwrap_or_else(|byte| byte);
-        selection::column(&self.text, byte)
+        selection::column(&self.text, self.tabs.character_at(byte))
     }
 }
 

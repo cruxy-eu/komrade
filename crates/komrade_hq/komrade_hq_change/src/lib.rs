@@ -91,6 +91,7 @@ mod since;
 mod stamping;
 mod stamps;
 mod state;
+pub mod tabs;
 mod tree;
 mod undoing;
 mod view;
