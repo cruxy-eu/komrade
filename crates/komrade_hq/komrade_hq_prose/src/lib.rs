@@ -477,14 +477,20 @@ impl<'t> MarksAre<'t> {
 
 /// Whether what is `at` there touches no other word and no part of a path.
 fn stands_alone(text: &str, at: &Range<usize>) -> bool {
-    let is_of_a_word = |it: char| it.is_alphanumeric() || it == '/';
-    !text[..at.start].ends_with(is_of_a_word) && !text[at.end..].starts_with(is_of_a_word)
+    let is_of_a_word = |it: char| it.is_alphanumeric() || "/_-".contains(it);
+    let (before, after) = (&text[..at.start], &text[at.end..]);
+    // A dot ends a sentence, unless the end of a name follows it.
+    let ends_a_name = after
+        .strip_prefix('.')
+        .is_some_and(|it| it.starts_with(|it: char| it.is_alphanumeric() || it == '*'));
+    let goes_on_before = before.ends_with(|it| is_of_a_word(it) || "=$.".contains(it));
+    !goes_on_before && !after.starts_with(is_of_a_word) && !ends_a_name
 }
 
-/// Whether `text` begins and ends as words do.
+/// Whether `text` begins and ends as words do, or as code in them.
 fn is_of_words(text: &str) -> bool {
-    text.starts_with(|it: char| it.is_alphanumeric() || "([{<".contains(it))
-        && text.ends_with(|it: char| it.is_alphanumeric() || ")]}>!?%.,:;".contains(it))
+    text.starts_with(|it: char| it.is_alphanumeric() || "([{<`".contains(it))
+        && text.ends_with(|it: char| it.is_alphanumeric() || ")]}>!?%.,:;`".contains(it))
 }
 
 /// The number that `item` of a list was written with.
@@ -1789,6 +1795,12 @@ mod tests {
             r#""**", "**""#,
             "*@a.com,b@*",
             "rm -rf *cache*",
+            "tar --exclude=**dist**",
+            "rm **test**.rs",
+            "rm **test**.*",
+            "rm old_**test** old-**test** .**test**",
+            "rm **test**_old **test**-old",
+            "echo $**HOME**",
             "delete *foo and bar*",
             "_slanted_ and *slanted*",
             "rm -rf logs/*/old/*",
@@ -1849,6 +1861,30 @@ mod tests {
         assert_eq!(
             every_word(r"\*not a \#1", &Limits::default()),
             ["*not a #1"]
+        );
+    }
+
+    #[test]
+    fn code_between_double_marks_is_strong_without_them() {
+        let text = "Move **`src/foo.rs`**, then **`a` and `b`**. It is **done**.";
+        let blocks = read_every_word(text, &mut Limits::default());
+        let drawn: Vec<_> = blocks.iter().filter_map(words_of).collect();
+        assert_eq!(drawn, ["Move src/foo.rs, then a and b. It is done."]);
+        let What::Text(spans) = &blocks[0].what else {
+            panic!("{blocks:?}");
+        };
+        let strong = spans.iter().filter(|it| it.style.strong);
+        let strong: Vec<_> = strong.map(|it| (it.text.as_str(), it.style.code)).collect();
+        let (code, words) = (true, false);
+        assert_eq!(
+            strong,
+            [
+                ("src/foo.rs", code),
+                ("a", code),
+                (" and ", words),
+                ("b", code),
+                ("done", words)
+            ]
         );
     }
 
