@@ -8,6 +8,7 @@ use turso::{Connection, IntoParams, Row};
 
 use crate::connection::{SharedDatabase, first_row};
 use crate::kept_question::{self, QuestionRow, WAITS_TO_BE_TOLD};
+use crate::migration::empty_the_log;
 
 /// [`QuestionStore`] in the database of the archive: one row for each question.
 ///
@@ -171,7 +172,15 @@ impl QuestionStore for SqliteQuestionStore {
                 let done = transaction.execute(statement, [id.as_str()]).await;
                 done.map_err(failed)?;
             }
-            transaction.commit().await.map_err(failed)
+            transaction.commit().await.map_err(failed)?;
+            // The log of the database has the text until then. Somebody who reads holds that up, and it is deleted all the same.
+            if let Err(reason) = empty_the_log(connection).await {
+                tracing::warn!(
+                    reason,
+                    "the log of the database may still have a deleted question"
+                );
+            }
+            Ok(())
         });
         done.await.map_err(failed)?
     }
@@ -249,6 +258,25 @@ mod tests {
         assert!(one.is_ok_and(|it| it.is_some()));
         let page = while_the_disk_stands_still(database, store.page(Some(id), 1)).await;
         assert!(page.is_ok_and(|it| it.is_some()));
+    }
+
+    #[tokio::test]
+    async fn the_log_of_the_database_has_nothing_of_a_question_that_was_deleted() {
+        let kept = InArchive::new().await;
+        let question = examples().into_iter().next().expect("an example");
+        let id = question.question().id.clone();
+        kept.store().save(&question).await.expect("it is saved");
+        let log = kept.directory.path().join("archive.db-wal");
+        let has_it = || {
+            let log = std::fs::read(&log).expect("the log");
+            let id = id.as_str().as_bytes();
+            log.windows(id.len()).any(|it| it == id)
+        };
+        assert!(has_it(), "it is written to the log first");
+
+        kept.store().delete(&id).await.expect("it is deleted");
+
+        assert!(!has_it());
     }
 
     /// An archive in a temporary directory of its own.

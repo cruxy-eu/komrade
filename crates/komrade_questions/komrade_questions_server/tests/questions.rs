@@ -1084,6 +1084,25 @@ async fn i_alone_delete_a_question_that_is_over_and_no_daemon_has_it_again() {
 }
 
 #[tokio::test]
+async fn an_open_question_that_cannot_be_read_says_so_and_is_deleted() {
+    let store = MemoryQuestionStore::new();
+    let first = Served::over(store.clone()).await;
+    first.asked().await;
+    first.questions.stop(Duration::from_secs(20)).await;
+    store.make_unreadable(id());
+
+    let served = Served::over(store).await;
+    assert_eq!(served.me().list().await.unwrap().unreadable, [id()]);
+    let read = served.me().read_question(id()).await.unwrap();
+    assert!(
+        matches!(read, Ok(OneQuestion::Unreadable { .. })),
+        "{read:?}"
+    );
+    assert_eq!(served.me().delete_question(id()).await.unwrap(), Ok(()));
+    assert_eq!(served.me().list().await.unwrap().unreadable, []);
+}
+
+#[tokio::test]
 async fn a_question_that_ended_long_ago_is_deleted_from_the_log() {
     let store = MemoryQuestionStore::new();
     for second in [1, 2] {

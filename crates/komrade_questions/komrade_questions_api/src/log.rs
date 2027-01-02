@@ -95,7 +95,7 @@ pub enum OneQuestion {
     Over {
         over: Box<Over>,
     },
-    /// It is over, and is nothing that this daemon reads: `{ "is": "unreadable", "reason": "it is damaged" }`.
+    /// It is kept, and is nothing that this daemon reads: `{ "is": "unreadable", "reason": "it is damaged" }`.
     Unreadable {
         reason: String,
     },
@@ -117,7 +117,7 @@ pub enum ReadQuestionError {
     Unknown,
 }
 
-/// `delete-question`: deletes a question that is over, with its text, its code and its answers, for good. It is refused to a
+/// `delete-question`: deletes a question that is over, or that cannot be read, with its text, its code and its answers, for good. It is refused to a
 /// session. One that was deleted before is deleted again without an error.
 ///
 /// `{ "operation": "delete-question", "id": "q-4k2m9x7a…" }`
@@ -145,8 +145,8 @@ pub enum DeleteQuestionError {
     /// It may be there or not, and nothing was deleted.
     #[error("the decision log could not be read: {reason}")]
     NotRead { reason: String },
-    /// Nobody is shown it any more, and the archive still has it. The daemon goes on trying for as long as it runs.
-    #[error("`{id}` is still in the archive, and the daemon tries again: {reason}")]
+    /// Nobody is shown it any more, and the archive may still have it. The daemon goes on trying for as long as it runs.
+    #[error("`{id}` may still be in the archive, and the daemon tries again: {reason}")]
     NotYetForGood { id: QuestionId, reason: String },
     #[error("the daemon refused to delete it, for a reason that this komrade does not know")]
     #[serde(other)]

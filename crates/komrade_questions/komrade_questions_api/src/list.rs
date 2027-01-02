@@ -118,6 +118,7 @@ impl OpenQuestions {
             }
             QuestionsChange::QuestionDeleted { id } => {
                 self.over.retain(|it| it.question.id != id);
+                self.unreadable.retain(|it| *it != id);
             }
             QuestionsChange::InTerminalsChanged {
                 in_terminals,

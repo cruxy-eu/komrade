@@ -251,7 +251,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 | `komrade questions [-o text\|json]` | Prints [the list](domains/questions.md): what agents ask me, who stands still in a terminal, and what ended in the last ten minutes. When it is not known of every agent, it says so, and never that nobody waits. |
 | `komrade questions <question> [-o text\|json]` | Prints one question alone, open or over, by its whole ID. |
 | `komrade questions --over [--before <question>] [-o text\|json]` | Prints [the decision log](domains/questions.md#the-decision-log) by day: the last 50 questions that are over, each with what was answered or that nothing was, or the 50 that ended before one of them, by its whole ID as the command prints it. |
-| `komrade delete-question <question> [-y]` | [Deletes a question](domains/questions.md#i-delete-a-question) that is over, by its whole ID. It prints the question and asks first, and not with `-y`. |
+| `komrade delete-question <question> [-y]` | [Deletes a question](domains/questions.md#i-delete-a-question) that is over, or that cannot be read, by its whole ID. It prints the question and asks first, and not with `-y`. |
 | `komrade answer <question> <answer>...` | Answers a question, with one answer for each part of it. |
 
 `komrade ask` is for an agent alone, and the others are for me alone: they ask as the session they run in, so an agent that runs one is refused and told why.

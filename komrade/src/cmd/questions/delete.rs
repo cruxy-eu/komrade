@@ -4,7 +4,7 @@ use chrono::Utc;
 use clap::Args;
 use komrade_control_client::SendError;
 use komrade_machine::prelude::*;
-use komrade_questions_client::{DeleteQuestionError, OneQuestion, QuestionId};
+use komrade_questions_client::{DeleteQuestionError, OneQuestion, QuestionId, ReadQuestionError};
 
 use super::{for_the_user_alone, log, not_known_who_asks, one_text};
 use crate::error::CmdError;
@@ -42,16 +42,21 @@ pub(super) async fn deleted(
     id: QuestionId,
     agree: Agree<'_>,
 ) -> Result<String, CmdError> {
-    let one = log::one(daemon, id.clone()).await?;
-    if matches!(one, OneQuestion::Open { .. }) {
-        bail!(not_deleted(&DeleteQuestionError::Open { id }));
-    }
-    let asks = format!(
-        "{}\n\nDelete this question, with its code and its answers? It cannot be taken back.",
-        one_text(&one, Utc::now())
-    );
-    if !agree(&asks) {
-        return Ok("Aborted.".to_owned());
+    match log::read_one(daemon, id.clone()).await? {
+        Ok(OneQuestion::Open { .. }) => bail!(not_deleted(&DeleteQuestionError::Open { id })),
+        Ok(one) => {
+            let asks = format!(
+                "{}\n\nA secret that was in it has to be replaced in any case, as its agent and others may have read \
+                 it.\nDelete this question, with its code and its answers? It cannot be taken back.",
+                one_text(&one, Utc::now())
+            );
+            if !agree(&asks) {
+                return Ok("Aborted.".to_owned());
+            }
+        }
+        // I may have deleted it before, and the archive still has it.
+        Err(ReadQuestionError::NoSuchQuestion { .. }) => {}
+        Err(error) => bail!(log::not_read(&error)),
     }
     let deleted = daemon.questions().delete_question(id.clone()).await;
     let deleted = deleted.map_err(|error| match &error {

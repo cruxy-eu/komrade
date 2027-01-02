@@ -381,6 +381,17 @@ impl QuestionsServer {
         if let Some(known) = wire::one_question(&self.shared.held().questions, &id) {
             return Ok(known);
         }
+        if self
+            .shared
+            .held()
+            .questions
+            .unreadable()
+            .any(|it| *it == id)
+        {
+            return Ok(api::OneQuestion::Unreadable {
+                reason: "it was open, and is nothing that this daemon reads".to_owned(),
+            });
+        }
         let read = self.log.one(id.clone()).await;
         // The store may still have one that I deleted.
         if self.shared.held().questions.is_deleted(&id) {
@@ -398,7 +409,7 @@ impl QuestionsServer {
     /// Returns once nothing keeps it any more, or says that the archive still has it.
     async fn delete_question(&self, id: QuestionId) -> Result<(), api::DeleteQuestionError> {
         let in_the_log = match self.knows(&id) {
-            true => InTheLog::HasNot,
+            true => InTheLog::NotLookedUp,
             false => match self.log.one(id.clone()).await {
                 Ok(Some(_)) => InTheLog::Has,
                 Ok(None) => InTheLog::HasNot,

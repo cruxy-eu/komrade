@@ -353,20 +353,26 @@ A question may hold what should not stay: a secret in its code, or a name.
   I am asked once before, as nothing brings it back.
 - **One that is open is not deleted**, since its agent waits for the answer.
   One that nobody waits for any more ends by itself, as [its agent is gone](#the-states), and can be deleted then.
-  One that was open and [cannot be read](#what-is-kept) counts as open.
+- **One that is open and [cannot be read](#what-is-kept) is deleted**, since nobody can answer it.
+  An agent that still waits is told that it is over.
 - **It leaves every list at once**, also while the archive cannot be written.
-  Whoever deleted it is told then that the archive still has it.
+  Whoever deleted it is told then that the archive may still have it, and can delete it again to see whether that is over.
   The daemon tries that again for as long as it runs, and one that stops before that has the question again when it starts.
 - **Its ID stays, so the question never comes back.**
   An agent that asks it again is told that it is over, and nothing is put on the list.
 - *Assumed*: a change of my answer that its agent was not told yet is not told any more.
 - **What went elsewhere stays there**: what an agent was told, as a dialog or as [mail](walkie-talkie.md), and the [copies of the archive](reviewing.md#the-version-of-the-archive) from before a new version.
-  The database may have the bytes in its file until it writes over them.
+  So a secret that was in a question has to be replaced in any case, and the command says so before it asks.
+- **The bytes can stay for a while on disk.**
+  The file of the database may have them until it writes over them.
+  Its log, the WAL, is emptied right after the deletion, and has them for longer only when somebody reads at that moment.
+  The file that a hook leaves of a dialog has the question until a daemon has read and kept it.
 
 ## Aggregates
 
 | Aggregate | Root | Identifier | Holds | Invariants |
 |---|---|---|---|---|
-| Question | `KeptQuestion` | `QuestionId` | The asker, the parts, what it refers to, what I answered, how it ended, and what I answered after that. | The answer that its asker was told counts, until another one takes its place. Each names the one before. Only what its agent did ends it. One that is over stays over. One that was deleted never comes back. |
+| Question | `KeptQuestion` | `QuestionId` | The asker, the parts, what it refers to, what I answered, how it ended, and what I answered after that. | The answer that its asker was told counts, until another one takes its place. Each names the one before. Only what its agent did ends it. One that is over stays over. |
+| Questions | `Questions` | One for each daemon | Every open question, the last ones that are over, and the IDs of all that I deleted. | One that was deleted never comes back. |
 
 `QuestionStore` keeps it, in the table `questions` of the archive, and the IDs of those that I deleted in `questions_deleted`.

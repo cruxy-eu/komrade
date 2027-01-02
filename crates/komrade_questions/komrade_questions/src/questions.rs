@@ -239,7 +239,8 @@ pub enum Input {
         given: Vec<PartGiven>,
         instead_of: Option<InsteadOf>,
     },
-    /// I delete the question with this ID, with all that is kept of it and for good. Only one that is over can be.
+    /// I delete the question with this ID, with all that is kept of it and for good. One that is open can only be when nobody can
+    /// read it.
     Delete {
         id: QuestionId,
         in_the_log: InTheLog,
@@ -327,6 +328,8 @@ pub enum Replied {
 pub enum InTheLog {
     Has,
     HasNot,
+    /// The question is known here, so nobody asked the log.
+    NotLookedUp,
 }
 
 /// Why a question was not deleted.
@@ -1323,13 +1326,16 @@ impl Questions {
         if self.deleted.contains(&id) {
             return Ok(());
         }
-        // One that cannot be read was open, and its agent may ask it again.
-        if self.open_one(&id).is_some() || self.unreadable.contains(&id) {
+        if self.open_one(&id).is_some() {
             return Err(DeleteError::Open { id });
         }
-        match (self.over.take(&id), in_the_log) {
-            (Some(_), _) | (None, InTheLog::Has) => {}
-            (None, InTheLog::HasNot) => return Err(DeleteError::NoSuchQuestion { id }),
+        // Nobody can answer one that cannot be read.
+        let is_known = self.unreadable.remove(&id) | self.over.take(&id).is_some();
+        match (is_known, in_the_log) {
+            (true, _) | (false, InTheLog::Has) => {}
+            (false, InTheLog::HasNot | InTheLog::NotLookedUp) => {
+                return Err(DeleteError::NoSuchQuestion { id });
+            }
         }
         self.telling.forget(&id);
         self.deleted.insert(id.clone());
@@ -2349,6 +2355,26 @@ mod tests {
             assert_eq!(replied(&out), &Replied::Deleted(deleted));
         }
         assert_eq!(states(&questions), [(id('a'), HERE)]);
+    }
+
+    #[test]
+    fn an_open_question_that_cannot_be_read_is_deleted_and_whoever_asks_it_again_is_told_that_it_is_over()
+     {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let loaded = LoadedQuestions {
+            unreadable: vec![id('a')],
+            ..LoadedQuestions::default()
+        };
+        questions.handle(Input::Loaded(loaded), at(0));
+
+        let out = questions.handle(delete('a', InTheLog::HasNot), at(1));
+
+        assert_eq!(replied(&out), &Replied::Deleted(Ok(())));
+        assert!(out.contains(&Output::Delete(id('a'))), "{out:?}");
+        assert_eq!(questions.unreadable().next(), None);
+        questions.handle(ask('a'), at(2));
+        let out = questions.handle(wait(), at(2));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Over));
     }
 
     #[test]
