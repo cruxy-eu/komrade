@@ -2,8 +2,6 @@
 //!
 //! [`CheckoutReporter`] states a row for every workspace of the projects, and for every checkout in one that is none:
 //! see [`rows`](crate::rows). It is told the tree of the workspaces, and reads the sessions as the sessions feature does.
-//! The checkouts in no project are listed after them: see [`configured_projects`](crate::configured_projects), which
-//! leaves with `[projects]`.
 //!
 //! It searches nothing itself. What a checkout has checked out, and the commit and the date of each branch, it reads with
 //! gitoxide in the git directory of its clone: it reads no working tree. When a branch moved, it reads the clone of that
@@ -27,7 +25,6 @@ use thiserror::Error;
 use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
 
-use crate::configured_projects::outside_rows;
 use crate::rows::{Known, group_of, has_one_that_is_gone, known_directories, with_workspaces};
 
 /// The checkouts and sessions of this machine, as rows that review follows.
@@ -99,7 +96,6 @@ pub struct WorkspaceRows {
     unsearched: Arc<AtomicU64>,
     sessions: watch::Sender<()>,
     searches: watch::Receiver<()>,
-    attention: watch::Receiver<Attention>,
 }
 
 impl WorkspaceRows {
@@ -124,24 +120,17 @@ impl WorkspaceRows {
         self.searches.clone()
     }
 
-    /// Hears whether anybody looks at the rows.
-    pub(crate) fn attention(&self) -> watch::Receiver<Attention> {
-        self.attention.clone()
-    }
-
     /// One that no source of rows reads, with what it was last told of the workspaces and of the sessions.
     #[cfg(test)]
     pub(crate) fn told() -> (Self, watch::Receiver<Arc<Tree>>, watch::Receiver<()>) {
         let (tree, told) = watch::channel(Arc::default());
         let (sessions, changed) = watch::channel(());
         let (_, searches) = watch::channel(());
-        let (_, attention) = watch::channel(Attention::Nobody);
         let rows = Self {
             tree,
             unsearched: Arc::default(),
             sessions,
             searches,
-            attention,
         };
         (rows, told, changed)
     }
@@ -254,7 +243,6 @@ impl CheckoutReporter {
                 unsearched: Arc::default(),
                 sessions,
                 searches: searches_due,
-                attention: looks.clone(),
             },
             attention,
             asked,
@@ -561,7 +549,7 @@ impl OnDisk {
             repositories: &self.repositories,
             alive,
         };
-        with_workspaces(outside_rows(&self.tree, &known), &known, &self.tree)
+        with_workspaces(&known, &self.tree)
     }
 }
 
@@ -581,11 +569,10 @@ fn misses_a_worktree(tree: &Tree) -> bool {
     linked.any(|path| path.exists() && !known.contains(&path)) || has_one_that_is_gone(tree)
 }
 
-/// Every checkout that the last search found: those of the workspaces, those in a project that are none, and those in no
-/// project.
+/// Every checkout that the last search found: those of the workspaces, and those in a project that are none.
 fn every_checkout(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
     let mut pending: Vec<&Contents> = tree.projects.iter().map(|it| &it.contents).collect();
-    let mut found: Vec<_> = tree.outside.iter().map(|it| &it.worktree).collect();
+    let mut found = Vec::new();
     while let Some(contents) = pending.pop() {
         found.extend(contents.workspaces.iter().flat_map(|it| &it.worktrees));
         found.extend(contents.discovered.iter().map(|it| &it.worktree));
@@ -626,12 +613,6 @@ fn with_real_paths(mut tree: Tree) -> Tree {
             real(&mut discovered.worktree.path);
         }
         pending.extend(contents.folders.iter_mut().map(|it| &mut it.contents));
-    }
-    for outside in &mut tree.outside {
-        real(&mut outside.worktree.path);
-        if let Some(project) = &mut outside.configured_project {
-            real(&mut project.directory);
-        }
     }
     tree
 }

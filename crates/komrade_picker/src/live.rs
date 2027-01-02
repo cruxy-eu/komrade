@@ -155,15 +155,13 @@ impl Live {
         .find_map(|refused| refused.as_deref())
     }
 
-    /// Which build directories there are to follow: those of each project, and those of the worktrees in none.
+    /// Which build directories there are to follow: those of each project.
     pub(crate) fn to_measure(&self) -> Vec<BuildDirectoriesIn> {
         let Some(tree) = &self.tree.state else {
             return Vec::new();
         };
-        let projects = tree.projects.iter();
-        let projects = projects.map(|project| Some(project.name.clone()));
+        let projects = tree.projects.iter().map(|it| it.name.clone());
         projects
-            .chain([None])
             .map(|project| BuildDirectoriesIn { project })
             .collect()
     }
@@ -197,23 +195,9 @@ impl Live {
         let sessions: Vec<PickerSession> = sessions.into_iter().map(PickerSession::from).collect();
 
         let mut found = Vec::new();
-        let mut projects = self.projects();
         for project in self.tree.state.iter().flat_map(|tree| &tree.projects) {
             worktrees_in(&project.contents, &mut found);
         }
-        for outside in self.tree.state.iter().flat_map(|tree| &tree.outside) {
-            found.push((&outside.worktree, None));
-            if let Some(project) = &outside.configured_project
-                && !projects.iter().any(|held| held.path == project.directory)
-            {
-                projects.push(PickerProject {
-                    path: project.directory.clone(),
-                    name: project.name.clone(),
-                    aliases: project.aliases.clone(),
-                });
-            }
-        }
-
         let pull_requests = self.pull_requests();
         let worktrees: Vec<PickerWorktree> = found
             .into_iter()
@@ -241,7 +225,7 @@ impl Live {
         Some(PickerData {
             sessions,
             worktrees,
-            projects,
+            projects: self.projects(),
             tmux_sessions,
             recent: recent.to_vec(),
             terminals: list.terminals,
@@ -433,11 +417,11 @@ fn other_terminals(
 #[cfg(test)]
 pub(crate) mod tests {
     use komrade_control_api::{Revision, RunId, Snapshot};
+    use komrade_fleet_api::{Mesh, Project};
     use komrade_review_api::{CheckoutAt, Group};
     use komrade_sessions_api::{Place, Session, StartedBy, TerminalState, Window};
     use komrade_workspaces_api::{
-        BuildDirectory, BuildSize, Discovered, InConfiguredProject, OutsideWorktree, ProjectStatus,
-        ProjectTree,
+        BuildDirectory, BuildSize, Discovered, ProjectStatus, ProjectTree,
     };
 
     use super::*;
@@ -493,22 +477,42 @@ pub(crate) mod tests {
         }
     }
 
-    /// A tree with these worktrees outside every project, in the configured project `gmq`.
-    pub(crate) fn outside(paths: &[&str]) -> Tree {
+    /// A tree with these worktrees, which nobody adopted, in the project `gmq`.
+    pub(crate) fn in_gmq(paths: &[&str]) -> Tree {
+        let discovered = paths.iter().map(|path| Discovered {
+            worktree: worktree(path),
+            proposed: None,
+        });
         Tree {
-            projects: Vec::new(),
-            outside: paths
-                .iter()
-                .map(|path| OutsideWorktree {
-                    worktree: worktree(path),
-                    configured_project: Some(InConfiguredProject {
-                        name: "gmq".to_owned(),
-                        aliases: vec!["g".to_owned()],
-                        directory: "/git/gmq".into(),
-                    }),
-                })
-                .collect(),
+            projects: vec![ProjectTree {
+                name: "gmq".parse().unwrap(),
+                status: ProjectStatus::Ready,
+                contents: Contents {
+                    discovered: discovered.collect(),
+                    ..Contents::default()
+                },
+            }],
             ..Tree::default()
+        }
+    }
+
+    /// The fleet with the project `gmq`, or `g`, at `/git/gmq`.
+    pub(crate) fn fleet() -> Directory {
+        Directory {
+            this_machine: "laptop".parse().unwrap(),
+            me: "me".parse().unwrap(),
+            machines: Vec::new(),
+            factories: Vec::new(),
+            projects: vec![Project {
+                name: "gmq".parse().unwrap(),
+                factory: "acme".parse().unwrap(),
+                aliases: vec!["g".parse().unwrap()],
+                repositories: Vec::new(),
+                default_repositories: Vec::new(),
+                codes: BTreeMap::new(),
+                directory: Some("/git/gmq".into()),
+            }],
+            mesh: Mesh::Local,
         }
     }
 
@@ -552,7 +556,7 @@ pub(crate) mod tests {
     /// A daemon that said everything but what it knows of pull requests.
     fn live(tree: Tree, list: SessionList) -> Live {
         let mut live = Live::default();
-        live.refused(Followed::Fleet, "not served".to_owned());
+        live.fleet(snapshot(fleet()));
         live.tree(snapshot(tree));
         live.sessions(snapshot(list));
         live
@@ -561,7 +565,7 @@ pub(crate) mod tests {
     #[test]
     fn nothing_is_listed_until_the_sessions_and_the_worktrees_are_there() {
         let mut live = Live::default();
-        live.tree(snapshot(outside(&["/git/gmq/main"])));
+        live.tree(snapshot(in_gmq(&["/git/gmq/main"])));
         live.sessions(snapshot(SessionList::default()));
         assert!(live.data(&[]).is_none());
 
@@ -574,7 +578,7 @@ pub(crate) mod tests {
 
     #[test]
     fn what_was_listed_stays_when_the_daemon_goes_and_says_that_it_may_be_old() {
-        let mut live = live(outside(&["/git/gmq/main"]), SessionList::default());
+        let mut live = live(in_gmq(&["/git/gmq/main"]), SessionList::default());
 
         for what in [Followed::Fleet, Followed::Tree, Followed::Sessions] {
             live.refused(what, "no daemon".to_owned());
@@ -586,9 +590,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn without_a_project_the_worktrees_are_listed_under_their_configured_project() {
+    fn the_worktrees_and_the_sessions_are_listed_under_their_project() {
         let live = live(
-            outside(&["/git/gmq/main", "/git/gmq/login"]),
+            in_gmq(&["/git/gmq/main", "/git/gmq/login"]),
             SessionList {
                 sessions: vec![session_at("/git/gmq/login")],
                 terminals: Vec::new(),
@@ -654,12 +658,10 @@ pub(crate) mod tests {
             paths,
             [Path::new("/git/kp/main"), Path::new("/git/kp/0.19/main")]
         );
-        let measured: Vec<Option<String>> = live
-            .to_measure()
-            .into_iter()
-            .map(|of| of.project.map(|name| name.to_string()))
-            .collect();
-        assert_eq!(measured, [Some("kp".to_owned()), None]);
+        let of_kp = BuildDirectoriesIn {
+            project: "kp".parse().unwrap(),
+        };
+        assert_eq!(live.to_measure(), [of_kp]);
     }
 
     #[test]
@@ -675,7 +677,7 @@ pub(crate) mod tests {
                 sessions: Vec::new(),
                 terminals,
             };
-            let data = data_of(&live(outside(&["/git/gmq/login"]), list));
+            let data = data_of(&live(in_gmq(&["/git/gmq/login"]), list));
             assert!(data.worktrees[0].live);
             let names = data.tmux_sessions.into_iter().map(|it| it.name);
             names.collect::<Vec<_>>()
@@ -709,7 +711,7 @@ pub(crate) mod tests {
     #[test]
     fn a_worktree_has_the_pull_request_of_its_row_and_its_build_directories() {
         let mut live = live(
-            outside(&["/git/gmq/login", "/git/gmq/main"]),
+            in_gmq(&["/git/gmq/login", "/git/gmq/main"]),
             SessionList::default(),
         );
         let merged = Attachment::MergedPullRequest {
@@ -737,7 +739,9 @@ pub(crate) mod tests {
             }],
         }));
         live.sizes(
-            BuildDirectoriesIn { project: None },
+            BuildDirectoriesIn {
+                project: "gmq".parse().unwrap(),
+            },
             snapshot(BuildSizes {
                 worktrees: vec![BuildSize {
                     path: "/git/gmq/login".into(),

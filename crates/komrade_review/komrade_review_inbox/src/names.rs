@@ -35,20 +35,6 @@ chosen_name! {
     GroupId
 }
 
-/// What the group of a project of `[projects]` in the user's config starts with. It leaves with `[projects]`.
-const CONFIGURED_PROJECT: &str = "configured-project:";
-
-impl GroupId {
-    /// The group of the project `name` of `[projects]` in the user's config, which is no project of the fleet.
-    pub fn of_configured_project(name: &str) -> Self {
-        Self(format!("{CONFIGURED_PROJECT}{name}"))
-    }
-
-    pub(crate) fn is_of_configured_project(&self) -> bool {
-        self.0.starts_with(CONFIGURED_PROJECT)
-    }
-}
-
 chosen_name! {
     /// What names a row of the inbox, as `worktree:/work/widgets/one`. Its source chose it,
     /// and no two rows of the inbox have the same.

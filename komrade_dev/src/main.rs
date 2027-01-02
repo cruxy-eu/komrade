@@ -79,7 +79,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn control() -> Result<Control, Box<dyn std::error::Error>> {
     let archive = DevArchive::with(fleet::directory(), workspaces::kept());
     let workspaces = DevWorkspaces::seeded(archive.clone());
-    let outside = workspaces.outside();
     let bus = MemoryBus::default();
     let token_key = komrade_daemon::token_key(archive.token_key()).await;
     let mail = DevMail::seeded(archive.clone()).await;
@@ -94,7 +93,7 @@ async fn control() -> Result<Control, Box<dyn std::error::Error>> {
         .with_fleet(DevFleet::seeded(archive), bus.clone())
         .await?
         .with_sessions(DevSessions::seeded(token_key))?
-        .with_workspaces_and(workspaces, outside, bus.clone())
+        .with_workspaces(workspaces, bus.clone())
         .await?
         .with_walkie_talkie(mail, bus.clone())?
         .with_questions(questions_in, questions::config(), bus)

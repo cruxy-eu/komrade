@@ -30,8 +30,8 @@ use komrade_workspaces_api::{
 };
 
 const WIDGETS: &str = "github.com/acme/widgets";
-const WIDGETS_GROUP: &str = "configured-project:acme/widgets";
-const GADGETS_GROUP: &str = "configured-project:acme/gadgets";
+const WIDGETS_GROUP: &str = "repository:example.com/acme/widgets";
+const GADGETS_GROUP: &str = "repository:example.com/acme/gadgets";
 
 /// The rows of [`login_and_scratch`], by their names, which are their titles too.
 const LOGIN: &str = "login";
@@ -2712,17 +2712,15 @@ fn the_newest_item_comes_first_in_its_group_and_the_groups_are_in_the_order_of_t
 }
 
 #[test]
-fn the_projects_come_before_the_configured_projects_and_what_is_in_neither_is_last() {
+fn the_projects_come_before_the_repositories_of_no_project() {
     let platform = |number: u32, rows| {
         let name = format!("platform-{number}");
         group(&format!("project:{name}"), &name, rows)
     };
-    let in_no_project = "directory:/work/spikes";
-    let of_no_row = "repository:github.com/acme/gizmos";
+    let gizmos = "repository:example.com/acme/gizmos";
     let mut inbox = holding(vec![
-        group(in_no_project, "/work/spikes", vec![row("spike")]),
-        group(of_no_row, "acme/gizmos", vec![row("change")]),
         group(WIDGETS_GROUP, "acme/widgets", vec![aged("today", 0, READ)]),
+        group(gizmos, "acme/gizmos", vec![row("change")]),
         platform(10, vec![aged("one day", 1, READ)]),
         platform(9, vec![not_adopted("notes", "notes", UNREAD)]),
         platform(2, vec![aged("two days", 2, READ)]),
@@ -2734,9 +2732,8 @@ fn the_projects_come_before_the_configured_projects_and_what_is_in_neither_is_la
         "project:platform-2",
         "project:platform-9",
         "project:platform-10",
+        gizmos,
         WIDGETS_GROUP,
-        in_no_project,
-        of_no_row,
     ];
     assert_eq!(ids(&inbox), in_order);
 

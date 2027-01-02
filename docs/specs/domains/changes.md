@@ -455,9 +455,7 @@ gmq
 
 Today the daemon's `CheckoutReporter` states the rows: it is told the tree of the workspaces, and reads the sessions and the heads itself.
 Every worktree that the tree has is stated from the tree alone, whether it is adopted or not.
-A worktree that is in no project is a row as before the projects: in the group of its entry of `[projects.*]`, or of its directory.
-The tree has those too, [until `[projects]` leaves](workspaces.md#the-worktrees-in-no-project).
-When the daemon starts, its first statement may come before it knows the projects: a row then moves once from the group of its entry of `[projects]` to its project.
+A worktree that is in [no project](workspaces.md#what-is-in-no-project) has no row.
 It reads what happens in a session from tmux itself, and what happens there wakes nothing.
 A session is an attachment of its workspace and no row for now, one in a plain directory is not listed, and the row of a workspace attaches the branch that is checked out alone.
 
@@ -547,7 +545,6 @@ The inbox gives it an item too.
 - **It is listed in the group of the project that holds its repository.**
   When several projects do, it is the first of them, by name, that has a workspace of that repository, and the first by name when none has.
   With no such project, it is in a group named after its repository.
-  Today, with no projects, it is the group that holds a worktree of its repository.
 - **One that is listed in the stack of an item gets no item of its own.**
   It is listed in that stack, and nowhere else.
 - **Of several such changes in one stack, the one nearest to the root gets the item**, and the others are listed under it.
@@ -605,7 +602,6 @@ Each moment is when it happened in the world, and never when review heard of it,
 
 A group is whatever its source says: a name that stays, and a title.
 The workspaces put a workspace in the group of its [project](workspaces.md#project).
-It takes the place of the per-machine `[projects.<name>]` of the configuration, which goes.
 The inbox knows no factory: which one a project belongs to is said by the feature `fleet`, and [the app](hq.md#the-switch-of-factories) joins the two.
 The aliases of a project find its group in a search, as they do in the session picker: that is a matter of [the app](hq.md#the-sidebar).
 A group that the inbox makes for the changes of a repository of no project is named after that repository.

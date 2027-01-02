@@ -618,7 +618,7 @@ A row has nine fields beside its title, its badges, its attachments and the rows
 | `new` | How many things are new since I read it. For a change: commits. | The row is unread, and the number is known. |
 | `folders` | The folders of its group that it is listed in, the outermost first: `["0.19"]`. | The row is an item, and is in one. |
 | `full_title` | What it is called where it stands alone: `platform/0.19/authz`. | Its title does not say it all. |
-| `adoption` | `not-adopted`: its worktree is in the directory of a project and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). One in no project has no such key. Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
+| `adoption` | `not-adopted`: its worktree is in the directory of a project and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
 | `can_join` | The [repositories that can join](#the-live-state-of-workspaces) its workspace now. | The row is a workspace, and there is one. |
 | `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
 | `last_verdict` | My last verdict on the change. | I gave one. |
@@ -1004,16 +1004,13 @@ The live state is the tree of every project that the daemon is the hub of.
           "repositories": [{ "repository": "github.com/acme/gizmos", "branches": ["authz"] }],
           "worktrees": [{ "path": "/git/platform/0.19/authz/gizmos", "kind": "linked", "repository": "github.com/acme/gizmos", "branch": "authz" }],
           "unfinished": { "work": "removing", "reason": "…" } }] }] }],
-  "search": "again",
-  "outside": [{ "path": "/git/cruxy/hq/main", "kind": "clone", "repository": "github.com/cruxy-eu/hq", "branch": "main",
-    "configured_project": { "name": "cruxy/hq", "aliases": ["cx/hq"], "directory": "/git/cruxy/hq" } }] }
+  "search": "again" }
 ```
 
 | Message | Says |
 |---|---|
 | `project-changed` | What one project is now, whole: its status, its workspaces, its discovered worktrees and its folders. |
 | `project-removed` | The project is not in the tree any more. |
-| `outside-changed` | The worktrees below the directory of no project, every one. |
 | `search-changed` | How far the `search` is now, after everything that it found. |
 
 - **`search` is `first` until everything was searched once, and `again` while it is searched because somebody [began to follow](../domains/workspaces.md#how-a-worktree-is-found).**
@@ -1029,14 +1026,11 @@ The live state is the tree of every project that the daemon is the hub of.
 - **`unfinished` says what is being done to the worktrees**: `making`, also while a repository joins, `archiving` or `removing`, with a `reason` once a try failed.
 - **`unreadable` lists the records that cannot be read**, each with its `address`, its `directory` when that is known, and the `reason`.
   It is missing when there is none.
-- **`outside` lists [the worktrees in no project](../domains/workspaces.md#the-worktrees-in-no-project)**, each with its `configured_project`: the entry of `[projects]` it is of, which is no project of the fleet, and is missing when it is in none.
-  Both leave with `[projects]`.
 - **What a project is, its factory, its aliases and its directory, and the hub of its factory, `fleet` says**, and not this.
 
 ### The live state of build directories
 
 `build-directories` is a subject of `workspaces`, named by a project: `GET /api/workspaces/subjects/build-directories/stream?project=platform`.
-Without a `project` it is those of the worktrees in no project.
 Its state is what the build directories of each worktree take, together and each by itself, as far as it was measured.
 
 ```json

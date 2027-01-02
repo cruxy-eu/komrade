@@ -1,5 +1,5 @@
-//! The build directories of the worktrees in a project, or in none, as a subject: how much disk they take, measured only while
-//! somebody follows it, because that walks each of them.
+//! The build directories of the worktrees in a project, as a subject: how much disk they take, measured only while somebody
+//! follows it, because that walks each of them.
 
 use std::path::PathBuf;
 
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Workspaces;
 
-/// The build directories of one project, or of the worktrees in none, as a subject of the control plane:
+/// The build directories of one project, as a subject of the control plane:
 /// `/api/workspaces/subjects/build-directories/stream?project=kp`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildDirectories;
@@ -23,11 +23,10 @@ impl Subject for BuildDirectories {
 }
 
 /// What names the build directories: the project that their worktrees are in, by its own name. As a query:
-/// `?project=kp`, and an empty one for the worktrees in no project.
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+/// `?project=kp`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct BuildDirectoriesIn {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<ProjectName>,
+    pub project: ProjectName,
 }
 
 /// What the build directories of each worktree take, by the path of the worktree. One that was not

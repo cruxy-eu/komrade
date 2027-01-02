@@ -7,13 +7,13 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, AskedBy, MachineName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndOccupantsError,
-    EndWorkspaceError, FilesLeft, FindOutsideError, ForgetWorkspaceError, ForgottenClone,
-    FoundCheckouts, FoundWorktree, HeadAt, HeldBack, HubProject, IfWorkIsLost, InConfiguredProject,
-    Input, KeptWorkspaces, LeftInError, MergedAt, Nested, NestedNotKnown, Occupant, Output,
-    OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError,
-    RemoveWorktreeError, Removed, Request, RequestId, TreeKnown, TreeSearch, UnreadableWorkspace,
-    WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    EndWorkspaceError, FilesLeft, ForgetWorkspaceError, ForgottenClone, FoundCheckouts,
+    FoundWorktree, HeadAt, HeldBack, HubProject, IfWorkIsLost, Input, KeptWorkspaces, LeftInError,
+    MergedAt, Nested, NestedNotKnown, Occupant, Output, Placement, ReadOccupantsError,
+    ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId,
+    TreeSearch, UnreadableWorkspace, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    WorktreeToRemove,
 };
 use komrade_workspaces_conformance::a_workspace;
 
@@ -1318,112 +1318,7 @@ fn while_the_workspaces_of_a_project_are_not_known_only_what_is_elsewhere_goes_b
     );
 }
 
-/// `authz` of the repository `notes`, which is in the configured project `notes`, at `/git/notes`.
-fn outside() -> OutsideWorktree {
-    OutsideWorktree {
-        worktree: found("/git/notes/authz", WorktreeKind::Linked),
-        configured_project: Some(InConfiguredProject {
-            name: "notes".into(),
-            aliases: vec![],
-            directory: "/git/notes".into(),
-        }),
-    }
-}
-
-/// The hub of [`hub`], which also looks for what is in no project, and found [`outside`] there.
-fn hub_that_looks_outside() -> Workspaces {
-    let mut hub = Workspaces::new(laptop(), BranchNaming::default()).looking_outside();
-    let started = hears(&mut hub, stated());
-    assert!(started.contains(&Output::SearchOutside));
-    let loaded = Ok(KeptWorkspaces::default());
-    let project = kp();
-    hears(&mut hub, Input::Loaded { project, loaded });
-    hears(&mut hub, search_found());
-    let found = Ok(vec![outside()]);
-    hears(&mut hub, Input::OutsideFound { found });
-    hub
-}
-
-#[test]
-fn a_worktree_in_no_project_goes_after_the_same_checks_within_its_configured_project() {
-    let mut hub = hub_that_looks_outside();
-    let path = "/git/notes/authz";
-    let asks = || remove(path, WhatToRemove::Worktree, &[]);
-    let read = |uncommitted| Input::WorkRead {
-        id: ID,
-        work: vec![Ok(work_at(path, uncommitted))],
-    };
-
-    let reads = hears(&mut hub, asks());
-    let would_lose = looks(&mut hub, read(1));
-    hears(&mut hub, asks());
-    looks(&mut hub, read(0));
-    let removes = hears(&mut hub, nobody());
-    let failed = vec![];
-    let done = hears(
-        &mut hub,
-        Input::WorktreesRemoved {
-            id: ID,
-            failed,
-            left: None,
-        },
-    );
-
-    assert_eq!(
-        reads,
-        [Output::ReadWork {
-            id: ID,
-            worktrees: vec![path.into()],
-            within: "/git/notes".into(),
-            places: BTreeMap::new(),
-        }]
-    );
-    assert!(matches!(
-        refused(&would_lose),
-        RemoveCheckoutError::ConsentNeeded { .. }
-    ));
-    assert!(matches!(
-        removes.as_slice(),
-        [Output::RemoveWorktrees { within, .. }] if within == Path::new("/git/notes")
-    ));
-    assert!(matches!(answered(&done[1..]), Answer::Removed(Ok(_))));
-    assert_eq!(hub.outside().count(), 0);
-}
-
-#[test]
-fn one_in_no_project_that_is_not_known_is_looked_for_once() {
-    let mut hub = hub_that_looks_outside();
-    let ask = || remove("/git/notes/new", WhatToRemove::Worktree, &[]);
-
-    let looks_for_it = hears(&mut hub, ask());
-    let new = OutsideWorktree {
-        worktree: found("/git/notes/new", WorktreeKind::Linked),
-        ..outside()
-    };
-    let found = Ok(vec![outside(), new]);
-    let reads = hears(&mut hub, Input::OutsideFound { found });
-
-    assert_eq!(looks_for_it, [Output::SearchOutside]);
-    assert!(matches!(reads.as_slice(), [Output::ReadWork { .. }]));
-
-    let mut hub = hub_that_looks_outside();
-    hears(&mut hub, ask());
-    let failed = FindOutsideError {
-        reason: "the sessions could not be listed".into(),
-    };
-    let found = Err(failed);
-    let not_there = hears(&mut hub, Input::OutsideFound { found });
-
-    assert_eq!(
-        *refused(&not_there),
-        RemoveCheckoutError::NoProject {
-            path: "/git/notes/new".into()
-        }
-    );
-    assert_eq!(hub.outside().collect::<Vec<_>>(), [outside()], "as known");
-}
-
-/// The projects of [`stated`], and `notes` around [`outside`].
+/// The projects of [`stated`], and `notes`, at `/git/notes`.
 fn stated_with_notes() -> Input {
     let Input::ProjectsStated { mut projects, .. } = stated() else {
         panic!("not the projects");
@@ -1441,59 +1336,15 @@ fn stated_with_notes() -> Input {
 }
 
 #[test]
-fn what_a_project_got_around_it_is_listed_in_none_until_that_one_lists_it() {
-    let path = Path::new("/git/notes/authz");
-    let is_in_none = |hub: &Workspaces| hub.outside().any(|it| it.worktree.path == path);
-    let is_discovered = |hub: &Workspaces| hub.discovered().any(|it| it.worktree.path == path);
-    let loads = || Input::Loaded {
-        project: "notes".parse().expect("a project name"),
-        loaded: Ok(KeptWorkspaces::default()),
-    };
-    let finds = || Input::Found {
-        directory: "/git/notes".into(),
-        checkouts: FoundCheckouts {
-            worktrees: vec![outside().worktree],
-            ..FoundCheckouts::default()
-        },
-    };
-    for answers in [[loads(), finds()], [finds(), loads()]] {
-        let mut hub = hub_that_looks_outside();
-
-        hears(&mut hub, stated_with_notes());
-        assert!(is_in_none(&hub), "nothing says yet what is in the project");
-        hears(&mut hub, stated_with_notes());
-        let [first, second] = answers;
-        hears(&mut hub, first);
-        assert!(is_in_none(&hub) && !is_discovered(&hub));
-        assert_eq!(hub.outside().count(), 1, "once");
-        hears(&mut hub, second);
-
-        assert!(!is_in_none(&hub) && is_discovered(&hub));
-    }
-}
-
-#[test]
-fn what_was_in_a_project_from_the_start_is_never_listed_in_none() {
-    let mut hub = Workspaces::new(laptop(), BranchNaming::default()).looking_outside();
-    hears(&mut hub, stated_with_notes());
-
-    let found = Ok(vec![outside()]);
-    hears(&mut hub, Input::OutsideFound { found });
-
-    assert_eq!(hub.outside().count(), 0);
-}
-
-#[test]
 fn a_tree_says_that_it_is_not_whole_until_the_first_search_of_everything_ended() {
-    let mut hub = Workspaces::new(laptop(), BranchNaming::default()).looking_outside();
-    assert_eq!(hub.tree().search, TreeSearch::First);
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default());
+    assert_eq!(hub.tree().search, TreeSearch::Done, "there is no project");
 
     hears(&mut hub, stated());
+    assert_eq!(hub.tree().search, TreeSearch::First);
     let loaded = Ok(KeptWorkspaces::default());
     let project = kp();
     hears(&mut hub, Input::Loaded { project, loaded });
-    let found = Ok(vec![outside()]);
-    hears(&mut hub, Input::OutsideFound { found });
     assert_eq!(hub.tree().search, TreeSearch::First);
     hears(&mut hub, search_found());
 
@@ -1503,50 +1354,21 @@ fn a_tree_says_that_it_is_not_whole_until_the_first_search_of_everything_ended()
 }
 
 #[test]
-fn what_is_in_no_project_is_not_known_until_a_search_of_it_did_not_fail() {
-    let mut hub = Workspaces::new(laptop(), BranchNaming::default()).looking_outside();
-    let searched = |hub: &mut Workspaces, found| {
-        hears(hub, Input::OutsideDue);
-        hears(hub, Input::OutsideFound { found });
-        let tree = hub.tree();
-        (tree.search, tree.known)
-    };
-    let failed = || {
-        Err(FindOutsideError {
-            reason: "the sessions could not be listed".into(),
-        })
-    };
-
-    let first = searched(&mut hub, failed());
-    let second = searched(&mut hub, Ok(vec![outside()]));
-    let third = searched(&mut hub, failed());
-
-    assert_eq!(first, (TreeSearch::Done, TreeKnown::WhatCouldBeRead));
-    assert_eq!(second, (TreeSearch::Done, TreeKnown::All));
-    assert_eq!(third, (TreeSearch::Done, TreeKnown::All), "as known");
-}
-
-#[test]
 fn whoever_begins_to_look_has_everything_searched_and_the_tree_says_so_meanwhile() {
-    let mut hub = hub_that_looks_outside();
+    let mut hub = hub(KeptWorkspaces::default());
 
     let looked = hears(&mut hub, Input::LookedAt);
 
-    assert!(looked.contains(&Output::SearchOutside));
     assert!(
         looked
             .iter()
             .any(|output| matches!(output, Output::Search { .. }))
     );
     assert_eq!(hub.tree().search, TreeSearch::Again);
-    assert_eq!(hub.outside().count(), 1, "what was known stays");
     hears(&mut hub, search_found());
-    assert_eq!(hub.tree().search, TreeSearch::Again);
-    hears(&mut hub, Input::OutsideFound { found: Ok(vec![]) });
     assert_eq!(hub.tree().search, TreeSearch::Done);
 
-    let due = hears(&mut hub, Input::OutsideDue);
-    assert_eq!(due, [Output::SearchOutside]);
+    hears(&mut hub, Input::SearchDue);
     assert_eq!(
         hub.tree().search,
         TreeSearch::Done,
