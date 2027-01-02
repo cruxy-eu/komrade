@@ -869,7 +869,7 @@ Delivers:
 5. The command that a session wants to run, on its row and in the Briefing: built.
    `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
 6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
-   Built: a question can have [its code](domains/questions.md#the-code-it-is-about), the archive keeps it, it travels to a client, and `komrade ask` takes it.
+   Built: a question can have [its code](domains/questions.md#the-code-it-is-about), the archive keeps it, it travels to a client, `komrade ask` takes it, and HQ reads it.
    Not yet: that HQ shows it, and that a skill tells agents of it.
 
 Later:

@@ -5,6 +5,7 @@ use komrade_hq_shell::{Connection, PullRequestRef, Timestamp};
 use komrade_kernel::SessionId;
 
 use crate::answers::Stands;
+use crate::code::CodeSaid;
 use crate::log::LogSaid;
 use crate::question::{
     Advice, AnsweredWhere, Asked, Asker, Choice, Facts, How, ItemId, OpenQuestion, Part, Pick,
@@ -16,7 +17,8 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_kernel::QuestionId;
 use komrade_questions_api as api;
 use komrade_questions_api::{
-    Keeping, LogPage, OpenQuestions, Over, PartGiven, QuestionText, ReadLog, UnreadableQuestion,
+    CodeFrom, CodeLines, CodePiece, CodePlace, CodeShown, Keeping, LogPage, OpenQuestions, Over,
+    PartGiven, QuestionText, ReadLog, UnreadableQuestion,
 };
 
 /// The ID of the question that the fixtures and the tests call `name`, in small letters and digits.
@@ -168,29 +170,32 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
             minutes(14),
         ),
         open(
-            question(
-                "backup",
-                "claude@platform/backup-resume",
-                "0099aabb",
-                choice(Part {
-                    advice: recommends(2, "a start that fails is seen at once."),
-                    ..part(
-                        "Where does a backup go on after the machine slept?",
-                        vec![
-                            ("At the last file", "It reads up to 2 GB again."),
-                            (
-                                "At the last part",
-                                "It keeps a list of the parts, for each backup.",
-                            ),
-                            (
-                                "From the beginning",
-                                "Nothing is kept, and it takes the longest.",
-                            ),
-                        ],
-                    )
-                }),
-                minutes(19),
-            ),
+            Question {
+                code: code(),
+                ..question(
+                    "backup",
+                    "claude@platform/backup-resume",
+                    "0099aabb",
+                    choice(Part {
+                        advice: recommends(2, "a start that fails is seen at once."),
+                        ..part(
+                            "Where does a backup go on after the machine slept?",
+                            vec![
+                                ("At the last file", "It reads up to 2 GB again."),
+                                (
+                                    "At the last part",
+                                    "It keeps a list of the parts, for each backup.",
+                                ),
+                                (
+                                    "From the beginning",
+                                    "Nothing is kept, and it takes the longest.",
+                                ),
+                            ],
+                        )
+                    }),
+                    minutes(19),
+                )
+            },
             minutes(19),
         ),
         open(
@@ -410,7 +415,7 @@ fn as_the_daemon_says(open: OpenQuestion) -> Option<api::OpenQuestion> {
                 parts: parts.collect(),
             },
             facts: question.facts,
-            code: vec![],
+            code: question.code,
             asked_at: question.asked_at,
         },
         sent: open.sent,
@@ -473,6 +478,13 @@ fn decided_at(now: Timestamp) -> Vec<Over> {
         ),
     );
     missed.question.facts.holds_up = Some(text("#104 cannot be merged"));
+    missed.question.code = code();
+    for piece in &mut missed.question.code {
+        if let CodeLines::Here { text, .. } = &piece.lines {
+            let count = text.len();
+            piece.lines = CodeLines::LeftOut { count };
+        }
+    }
     // Its session is in a workspace, so it can be told of another answer.
     missed.question.asker.session = SessionId::from("e5f6a7b8");
     missed.changes = vec![api::Change {
@@ -577,6 +589,76 @@ fn decided_at(now: Timestamp) -> Vec<Over> {
     ]
 }
 
+/// What comes of reading the code of `question`, which the log tells without its lines.
+pub fn code_of(question: &QuestionId) -> CodeSaid {
+    match *question == id_of("missed") {
+        true => CodeSaid::Code(code()),
+        false => CodeSaid::NotRead {
+            reason: "there is no such question".to_owned(),
+        },
+    }
+}
+
+/// Lines of a commit, more than are shown at first, and lines that no commit has.
+fn code() -> Vec<CodePiece> {
+    const PARTS: &str = "\
+/// Goes on with the backup that `kept` says was begun.
+fn go_on(kept: &Kept, files: &[File]) -> Result<Start, StartError> {
+    let Some(last) = kept.last_file() else {
+        return Ok(Start::FromTheBeginning);
+    };
+    let place = files.iter().position(|file| file.path == last.path);
+    match place {
+        // What changed since is read again, from its first byte to the last one, and so is everything that comes after it in the order of the names.
+        Some(place) if files[place].changed_at > last.read_at => Ok(Start::At(place)),
+        Some(place) => Ok(Start::At(place + 1)),
+        None => Err(StartError::IsGone {
+            path: last.path.clone(),
+        }),
+    }
+}
+
+/// How much of a file is read at once.
+const PART: usize = 4 * 1024 * 1024;
+
+fn parts_of(file: &File) -> usize {
+    file.bytes.div_ceil(PART)
+}";
+    const KEPT: &str = "\
+[backup]
+keeps = \"files\"";
+    let piece = |path: &str, from, first: u32, text: &str, shown| CodePiece {
+        place: CodePlace {
+            repository: "github.com/acme/platform".parse().ok(),
+            path: path.to_owned(),
+            from,
+            first: first.try_into().expect("the fixture counts from 1"),
+        },
+        lines: CodeLines::Here {
+            text: text.lines().map(QuestionText::new).collect(),
+            shown,
+        },
+    };
+    let commit = "4f2c1e9a0b3d5c7e9f1a2b4c6d8e0f1a3b5c7d9e".parse();
+    let commit = commit.expect("the fixture is a commit");
+    vec![
+        piece(
+            "crates/backup/src/start.rs",
+            CodeFrom::Commit { commit },
+            88,
+            PARTS,
+            CodeShown::AsRead,
+        ),
+        piece(
+            "backup.toml",
+            CodeFrom::NotCommitted,
+            7,
+            KEPT,
+            CodeShown::Cleaned,
+        ),
+    ]
+}
+
 fn asked_part(asks: &str, choices: &[(&str, &str)]) -> api::Part {
     let part = part(asks, choices.to_vec());
     api::Part {
@@ -612,6 +694,7 @@ fn question(id: &str, asker: &str, session: &str, asked: Asked, asked_at: Timest
         asked,
         references: Vec::new(),
         facts: Facts::default(),
+        code: Vec::new(),
         asked_at,
     }
 }

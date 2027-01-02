@@ -11,6 +11,7 @@ use clap::Args;
 use komrade_agents::AgentCli;
 use komrade_agents::environment::RUN;
 use komrade_control_client::SendError;
+use komrade_control_server::RequestSizeLimit;
 use komrade_kernel::TicketKey;
 use komrade_machine::agent_files::now;
 use komrade_machine::prelude::*;
@@ -29,6 +30,9 @@ use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// How long one question to the daemon may take, which itself waits for 20 seconds at most.
 const ROUND_WITHIN: Duration = Duration::from_secs(25);
+
+/// Room for what a request has around the question, such as the name of the operation.
+const AROUND_IT: usize = 1024;
 
 /// How often the daemon is told that the answer arrived. One that never hears it sends the answer as mail too.
 const TOLD_AT_MOST: usize = 5;
@@ -260,6 +264,7 @@ enum NoRound {
 impl Waits {
     /// Asks it once. From then on it is waited for, also when the daemon goes away.
     async fn asking(daemon: SocketArgs, asks: Asks, ask: Ask) -> Result<Self, CmdError> {
+        fits(&ask)?;
         let not_asked = || CmdError::failed("Nothing was asked");
         let plane = as_who_asks(daemon.clone(), asks.clone()).await;
         let plane = plane.or_raise(not_asked)?;
@@ -370,6 +375,19 @@ impl Waits {
             tokio::time::sleep(pause).await;
         }
     }
+}
+
+/// A daemon reads no larger request, and does not say so: it would be asked again for ever.
+fn fits(ask: &Ask) -> Result<(), CmdError> {
+    let most = RequestSizeLimit::DEFAULT.bytes() - AROUND_IT;
+    let json = serde_json::to_vec(ask).or_raise(|| CmdError::failed("It has no JSON"))?;
+    if json.len() > most {
+        bail!(CmdError::failed(format!(
+            "Nothing was asked: a question has at most {most} bytes, and this one has {}. Say it shorter.",
+            json.len()
+        )));
+    }
+    Ok(())
 }
 
 fn pauses() -> ExponentialBuilder {
@@ -599,6 +617,24 @@ mod tests {
         let refused = Waits::asking(at(&socket), asks(), a_question()).await;
         let refused = refused.err().expect("nobody is there").to_string();
         assert!(refused.contains("Nothing was asked"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_question_that_no_daemon_would_read_is_refused_and_not_asked_for_ever() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _daemon = daemon_at(&socket).await;
+        let body = "a".repeat(2 * 1024 * 1024);
+        let typed = AsksArgs::default();
+        let long = Ask {
+            asked: Asked::Choice {
+                parts: vec![part(vec!["Which one?".to_owned()], body, &typed).unwrap()],
+            },
+            ..a_question()
+        };
+        let refused = Waits::asking(at(&socket), asks(), long).await;
+        let refused = refused.err().expect("it is too large").to_string();
+        assert!(refused.contains("Say it shorter"), "{refused}");
     }
 
     #[test]
