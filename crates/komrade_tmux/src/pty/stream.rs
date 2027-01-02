@@ -23,10 +23,10 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use rustix::pty::{grantpt, ptsname, unlockpt};
 use rustix::termios::{OptionalActions, OutputModes, Winsize, tcgetattr, tcsetattr, tcsetwinsize};
 
-use crate::client::{Backend, Client, Execute, FollowSession, Operations, whole_line};
+use crate::client::{Backend, Client, Execute, FollowSession, Operations};
 use crate::{Context, TmuxError};
 
-use super::clients::{self, Draws};
+use super::clients::{self, Draws, TmuxClient};
 
 /// The terminal that tmux draws for. Its description is on every machine, and says what terminal emulators have.
 /// A daemon that the system starts has no `TERM` of its own.
@@ -100,10 +100,11 @@ impl<C: Context + 'static> TmuxStream<C> {
         if let Err(error) = clients::strike_gone(&tmux) {
             tracing::debug!(%error, "could not strike the streams that are gone");
         }
-        let session = whole_line("the session", "#{session_id}", |format| {
-            tmux.display_message(format).target(target).execute()
-        })
-        .map_err(not_opened)?;
+        let session = tmux
+            .display_message("#{session_id}")
+            .target(target)
+            .execute()
+            .map_err(not_opened)?;
         if session.is_empty() {
             return Err(not_opened("tmux does not know the session any more"));
         }
@@ -271,31 +272,28 @@ impl<C: Context> StreamClient<C> {
         self.child.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether tmux lists the client with another session, or not at all, as one that is suspended.
-    ///
-    /// It marks itself as it is attached, and that mark is empty when tmux had no time for it. So it is marked here when it
-    /// has none: it would count as a terminal window of mine.
-    fn is_elsewhere(&self) -> Result<bool, TmuxError> {
+    /// The client while it shows its session: tmux may list it with another one, or not at all, as one that is suspended.
+    fn here(&self) -> Result<Option<TmuxClient>, TmuxError> {
         let clients = clients::all(&self.tmux())?;
-        let here = clients
-            .iter()
-            .find(|client| client.name == self.tty && client.session == self.session);
-        let Some(client) = here else {
-            return Ok(true);
+        Ok(clients
+            .into_iter()
+            .find(|client| client.name == self.tty && client.session == self.session))
+    }
+
+    /// Lets the client go when it does not show its session, and otherwise has it marked.
+    ///
+    /// It marks itself as it is attached, and that mark is empty when tmux had no time for it. Without one it would count
+    /// as a terminal window of mine.
+    fn let_go_if_elsewhere(&self) -> Result<Watched, TmuxError> {
+        let Some(client) = self.here()? else {
+            self.let_go();
+            return Ok(Watched::Over);
         };
         match client.draws {
             Draws::Stream => {}
             Draws::Window => clients::mark(&self.tmux(), client.process)?,
         }
-        Ok(false)
-    }
-
-    fn let_go_if_elsewhere(&self) -> Result<Watched, TmuxError> {
-        if !self.is_elsewhere()? {
-            return Ok(Watched::Shows);
-        }
-        self.let_go();
-        Ok(Watched::Over)
+        Ok(Watched::Shows)
     }
 
     fn let_go(&self) {

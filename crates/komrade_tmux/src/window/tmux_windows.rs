@@ -26,12 +26,11 @@ impl<C: Context> Windows for TmuxWindows<C> {
     fn list_windows(&self) -> Result<Vec<TmuxWindow<C>>, TmuxError> {
         let output = self
             .client()
-            .list_windows()
-            .format("#{window_id}\t#{window_name}\t#{window_index}")
+            .list_windows("#{window_id}\t#{window_name}\t#{window_index}")
             .execute()?;
 
         let mut windows = Vec::new();
-        for line in output.lines {
+        for line in output {
             match line.splitn(3, '\t').collect::<Vec<_>>()[..] {
                 [id, name, index] => {
                     let id = WindowId::new(id)?;
@@ -86,9 +85,9 @@ impl<C: Context> Windows for TmuxWindows<C> {
 
     fn find_by_option(&self, key: &str, value: &str) -> Result<Option<TmuxWindow<C>>, TmuxError> {
         let format = format!("#{{window_id}}\t#{{window_name}}\t#{{window_index}}\t#{{{key}}}");
-        let output = self.client().list_windows().format(&format).execute()?;
+        let output = self.client().list_windows(&format).execute()?;
 
-        for line in output.lines {
+        for line in output {
             match line.splitn(4, '\t').collect::<Vec<_>>()[..] {
                 [id, name, index, opt] if opt == value => {
                     let id = WindowId::new(id)?;

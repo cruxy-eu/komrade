@@ -1,5 +1,4 @@
 use super::*;
-use std::io::{BufRead, BufReader, Read};
 
 /// list-windows [-a] [-F format] [-t target-window]
 /// (alias: listw)
@@ -12,29 +11,20 @@ use std::io::{BufRead, BufReader, Read};
 pub struct ListWindows<'b, B: Backend> {
     backend: &'b B,
     all: bool,
-    format: Option<String>,
+    format: String,
     target_window: Option<WindowId>,
     target_session: Option<String>,
 }
 
-pub struct ListWindowsOutput {
-    pub lines: Vec<String>,
-}
-
 impl<'b, B: Backend> ListWindows<'b, B> {
-    pub fn new(backend: &'b B) -> Self {
+    pub fn new(backend: &'b B, format: &str) -> Self {
         Self {
             backend,
             all: false,
-            format: None,
+            format: whole::framed(format),
             target_window: None,
             target_session: None,
         }
-    }
-
-    pub fn format(mut self, format: &str) -> Self {
-        self.format = Some(format.to_string());
-        self
     }
 
     pub fn target(mut self, target_window: WindowId) -> Self {
@@ -67,9 +57,7 @@ impl<B: Backend> Args for ListWindows<'_, B> {
         if self.all {
             builder.arg("-a");
         }
-        if let Some(format) = &self.format {
-            builder.arg("-F").arg(format);
-        }
+        builder.arg("-F").arg(&self.format);
         if let Some(target_window) = &self.target_window {
             builder.arg("-t").arg(&target_window.to_string());
         }
@@ -80,26 +68,11 @@ impl<B: Backend> Args for ListWindows<'_, B> {
 }
 
 impl<B: Backend> Cmd for ListWindows<'_, B> {
-    type Output = ListWindowsOutput;
+    /// What is told of each window.
+    type Output = Vec<String>;
 
-    fn handle(mut process: CmdProcess) -> Result<ListWindowsOutput, TmuxError> {
-        let reader = BufReader::new(&mut process.stdout);
-        let mut output = ListWindowsOutput { lines: Vec::new() };
-
-        for line in reader.lines() {
-            output.lines.push(line?);
-        }
-
-        if let Some(mut child) = process.child {
-            let status = child.wait()?;
-            if !status.success() {
-                let mut err = String::new();
-                process.stderr.read_to_string(&mut err)?;
-                return Err(TmuxError::CommandError(err));
-            }
-        }
-
-        Ok(output)
+    fn handle(process: CmdProcess) -> Result<Vec<String>, TmuxError> {
+        whole::listed(process, "the windows")
     }
 }
 
@@ -108,40 +81,27 @@ mod tests {
     use super::*;
     use crate::client::cmd::test_helpers::MockBackend;
 
+    const FORMAT: &str = "#{pid}\t#{window_id}\t#{pid}";
+
     #[test]
-    fn test_list_windows_default() {
-        let backend = MockBackend::new().with_stdout("window1\nwindow2\n");
-        let output = ListWindows::new(&backend).execute().unwrap();
-        assert_eq!(output.lines, vec!["window1", "window2"]);
-        assert_eq!(backend.last_args(), vec!["list-windows"]);
+    fn the_windows_of_every_session_are_asked_for() {
+        let backend = MockBackend::new().with_stdout("@1\n@2\n");
+        let listed = ListWindows::new(&backend, "#{window_id}").all().execute();
+        assert_eq!(listed.unwrap(), ["@1", "@2"]);
+        assert_eq!(backend.last_args(), ["list-windows", "-a", "-F", FORMAT]);
     }
 
     #[test]
-    fn test_list_windows_all() {
-        let backend = MockBackend::new().with_stdout("");
-        let _ = ListWindows::new(&backend).all().execute().unwrap();
-        assert_eq!(backend.last_args(), vec!["list-windows", "-a"]);
-    }
-
-    #[test]
-    fn test_list_windows_with_format_and_target() {
-        let backend = MockBackend::new().with_stdout("");
+    fn the_windows_at_a_target_are_asked_for() {
+        let backend = MockBackend::new();
         let id = WindowId::new("@1").unwrap();
-        let _ = ListWindows::new(&backend)
-            .format("#{window_id}")
+        let listed = ListWindows::new(&backend, "#{window_id}")
             .target(id)
-            .execute()
-            .unwrap();
+            .execute();
+        assert!(listed.unwrap().is_empty());
         assert_eq!(
             backend.last_args(),
-            vec!["list-windows", "-F", "#{window_id}", "-t", "@1"]
+            ["list-windows", "-F", FORMAT, "-t", "@1"]
         );
-    }
-
-    #[test]
-    fn test_list_windows_empty_output() {
-        let backend = MockBackend::new().with_stdout("");
-        let output = ListWindows::new(&backend).execute().unwrap();
-        assert!(output.lines.is_empty());
     }
 }

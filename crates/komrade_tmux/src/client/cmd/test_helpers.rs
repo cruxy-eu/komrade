@@ -174,9 +174,10 @@ impl Backend for MockBackend {
 /// Ends a line of a response where tmux had no time for the rest of it.
 pub const CUT: char = '✂';
 
-/// `response` as tmux says it: the last field of a format that asks for its process is on every line that it did not cut.
+/// `response` as tmux says it for a format that asks for its process on both sides: in front of each line, and behind each
+/// that it did not cut.
 fn told(response: &str, asked: &[String]) -> String {
-    let ends = asked.iter().any(|arg| arg.ends_with("\t#{pid}"));
+    let ends = asked.iter().any(|arg| arg.starts_with("#{pid}\t"));
     let is_one = asked.first().is_some_and(|name| name == "display-message");
     let response = match response {
         "" if ends && is_one => "\n",
@@ -185,8 +186,8 @@ fn told(response: &str, asked: &[String]) -> String {
     response
         .split_inclusive('\n')
         .map(|line| match line.trim_end_matches('\n') {
-            cut if cut.ends_with(CUT) => cut.replace(CUT, "\n"),
-            whole if ends => format!("{whole}\t4242\n"),
+            cut if cut.ends_with(CUT) => format!("4242\t{}\n", cut.trim_end_matches(CUT)),
+            whole if ends => format!("4242\t{whole}\t4242\n"),
             _ => line.to_owned(),
         })
         .collect()

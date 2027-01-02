@@ -491,7 +491,7 @@ mod tests {
 
             let said = alive.expect_err(&listed);
             assert!(
-                said.contains("the sessions") && !said.contains("secret"),
+                said.contains("the windows") && !said.contains("secret"),
                 "{said}"
             );
             assert!(

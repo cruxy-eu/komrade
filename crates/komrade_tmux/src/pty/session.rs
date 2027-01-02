@@ -8,7 +8,7 @@ use komrade_pty::{
 };
 use komrade_session::SeatError;
 
-use crate::client::{Client, Execute, Operations, Sequence, whole_lines};
+use crate::client::{Client, Execute, Operations, Sequence};
 use crate::{CarriedOut, Context, TmuxError, WindowId};
 
 use super::clients::Draws;
@@ -54,12 +54,9 @@ impl<C: Context> TmuxPty<C> {
     /// The tmux ids and states of this session's windows, keyed by name.
     fn listed_windows(&self) -> Result<Vec<(WindowId, PtyWindow)>, WindowError> {
         let format = "#{window_id}\t#{window_name}\t#{pane_dead}\t#{pane_dead_status}";
-        let lines = whole_lines("the windows", format, |format| {
-            let tmux = self.client();
-            let windows = tmux.list_windows().target_session(&self.target);
-            Ok(windows.format(format).execute()?.lines)
-        });
-        let lines = lines.map_err(|_| WindowError::Failed)?;
+        let tmux = self.client();
+        let windows = tmux.list_windows(format).target_session(&self.target);
+        let lines = windows.execute().map_err(|_| WindowError::Failed)?;
         lines.iter().map(|line| parse_window(line)).collect()
     }
 
@@ -247,10 +244,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         let not_known = |reason: String| RunningError::NotKnown { reason };
         // A pane that is dead stays without a process, and has nothing to lose.
         let format = "#{pane_dead}\t#{pane_tty}\t#{pane_pid}";
-        let listed = whole_lines("the panes", format, |format| {
-            let panes = self.client().list_panes(&self.target, format).execute()?;
-            Ok(panes.lines().map(str::to_owned).collect())
-        });
+        let listed = self.client().list_panes(&self.target, format).execute();
         for line in listed.map_err(|error| not_known(error.to_string()))? {
             let (state, pane) = line.split_once('\t').unwrap_or((&line, ""));
             let alive = match state {
@@ -387,8 +381,8 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
 mod tests {
     use super::*;
     use crate::MockContext;
+    use crate::client::framed;
     use crate::client::test_helpers::{CUT, MockBackend};
-    use crate::client::with_end;
 
     fn mock_pty() -> TmuxPty<MockContext> {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout("")));
@@ -499,7 +493,7 @@ mod tests {
         let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
 
         pty.send_clients_to(&PtyName::new("komrade-lobby")).unwrap();
-        let format = with_end(clients::FORMAT);
+        let format = framed(clients::FORMAT);
 
         assert_eq!(
             pty.ctx.backend().all_args(),
@@ -715,7 +709,7 @@ mod tests {
         // Nobody else is picked when the one that it is about is not known.
         let cut = format!("{CUT}\n");
         let said = shown(vec![clients, &cut]);
-        assert!(said.contains("the client"), "{said}");
+        assert!(said.contains("what it was asked"), "{said}");
     }
 
     #[test]

@@ -61,6 +61,10 @@ pub use swap_option::SwapOption;
 mod switch_client;
 pub use switch_client::SwitchClient;
 
+mod whole;
+#[cfg(test)]
+pub(crate) use whole::framed;
+
 pub mod test_helpers;
 
 pub trait Args: Send + Sync {

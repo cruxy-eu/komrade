@@ -4,7 +4,7 @@
 //! server holds the processes of those clients in an option, which every komrade on the machine reads.
 
 use crate::TmuxError;
-use crate::client::{Backend, Client, Execute, Operations, whole_line, whole_lines};
+use crate::client::{Backend, Client, Execute, Operations};
 
 /// The option of the server that holds the process of each client that draws a stream, each between two spaces.
 pub(super) const STREAMS: &str = "@komrade_streams";
@@ -37,10 +37,7 @@ pub(super) enum Draws {
 /// Every client that is not suspended. An error when tmux did not tell all of each: one that is missing would be taken for
 /// one that is gone.
 pub(super) fn all<B: Backend>(tmux: &Client<B>) -> Result<Vec<TmuxClient>, TmuxError> {
-    let listed = whole_lines("the clients", FORMAT, |format| {
-        tmux.list_clients().format(format).execute()
-    });
-    Ok(parse(&listed?))
+    Ok(parse(&tmux.list_clients(FORMAT).execute()?))
 }
 
 /// Those that show the session at `target`.
@@ -48,20 +45,15 @@ pub(super) fn showing<B: Backend>(
     tmux: &Client<B>,
     target: &str,
 ) -> Result<Vec<TmuxClient>, TmuxError> {
-    let listed = whole_lines("the clients", FORMAT, |format| {
-        let clients = tmux.list_clients().format(format);
-        clients.target_session(target).execute()
-    });
-    Ok(parse(&listed?))
+    let clients = tmux.list_clients(FORMAT).target_session(target);
+    Ok(parse(&clients.execute()?))
 }
 
 /// The name of the client that a command from here is about, among the terminal windows of the user: the one that tmux
 /// takes itself, or else the last used one, first of those that show the same session. `None` when none is open.
 pub(super) fn of_the_user<B: Backend>(tmux: &Client<B>) -> Result<Option<String>, TmuxError> {
     let clients = all(tmux)?;
-    let taken = whole_line("the client", "#{client_name}", |format| {
-        tmux.display_message(format).execute()
-    })?;
+    let taken = tmux.display_message("#{client_name}").execute()?;
     Ok(instead_of(&taken, &clients).map(|client| client.name.clone()))
 }
 
@@ -82,9 +74,7 @@ fn instead_of<'a>(taken: &str, clients: &'a [TmuxClient]) -> Option<&'a TmuxClie
 /// A client is marked while it is attached, so one that was marked before the clients are listed, and is not among
 /// them, is gone. When another one is marked meanwhile nothing is struck, until the next time.
 pub(super) fn strike_gone<B: Backend>(tmux: &Client<B>) -> Result<(), TmuxError> {
-    let marked = whole_line("the streams", &format!("#{{{STREAMS}}}"), |format| {
-        tmux.display_message(format).execute()
-    })?;
+    let marked = tmux.display_message(&format!("#{{{STREAMS}}}")).execute()?;
     if marked.trim().is_empty() {
         return Ok(());
     }

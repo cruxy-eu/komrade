@@ -17,7 +17,7 @@ use komrade_session::{
 };
 use komrade_session_conformance::{SeatUnderTest, check_seat};
 use komrade_tmux::client::{
-    Args, Backend, Client, CmdBuilder, Execute, Hangs, Operations, RawBackend, whole_lines,
+    Args, Backend, Client, CmdBuilder, Execute, Hangs, Operations, RawBackend,
 };
 use komrade_tmux::{
     Context, TmuxEnvironment, TmuxError, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream,
@@ -139,29 +139,15 @@ impl Server {
     }
 
     fn says(&self, session: &str, format: &str) -> String {
-        Client::with_backend(self.tmux.backend())
-            .display_message(format)
-            .target(&format!("={session}:"))
-            .execute()
-            .unwrap()
+        let tmux = Client::with_backend(self.tmux.backend());
+        let target = format!("={session}:");
+        told(|| tmux.display_message(format).target(&target).execute())
     }
 
-    /// What tmux says of each client, for `format`. It is asked again when it had no time to tell all.
+    /// What tmux says of each client, for `format`.
     fn clients(&self, format: &str) -> Vec<String> {
-        let mut clients = Vec::new();
-        until("tmux tells all of each client", || {
-            let listed = whole_lines("the clients", format, |format| {
-                let tmux = Client::with_backend(self.tmux.backend());
-                tmux.list_clients().format(format).execute()
-            });
-            match listed {
-                Ok(listed) => clients = listed,
-                Err(TmuxError::NotRead { .. }) => return false,
-                Err(error) => panic!("{error}"),
-            }
-            true
-        });
-        clients
+        let tmux = Client::with_backend(self.tmux.backend());
+        told(|| tmux.list_clients(format).execute())
     }
 
     /// The process of each client that shows `session`.
@@ -221,6 +207,20 @@ fn until(what: &str, mut is_so: impl FnMut() -> bool) {
         )
         .call();
     assert!(seen.is_ok(), "it does not come to this: {what}");
+}
+
+/// What `ask` has tmux tell. It is asked again when it had no time to tell all.
+#[track_caller]
+fn told<T>(ask: impl Fn() -> Result<T, TmuxError>) -> T {
+    let mut told = None;
+    until("tmux tells all", || match ask() {
+        Err(TmuxError::NotRead { .. }) => false,
+        other => {
+            told = Some(other.unwrap());
+            true
+        }
+    });
+    told.unwrap()
 }
 
 /// What a stream draws, read on a thread, so that a test that waits in vain fails. The stream is detached with it.
@@ -1033,19 +1033,19 @@ fn a_line_that_fails_leaves_my_shell() {
 }
 
 #[test]
-fn a_directory_with_a_line_break_takes_no_other_session_out_of_the_list() {
+fn a_directory_with_line_breaks_takes_no_session_out_of_the_list() {
     let server = Server::with(&["fix"]);
-    let broken = server.dir.path().join("a\nb");
-    std::fs::create_dir(&broken).unwrap();
-    let broken = broken.to_str().unwrap();
-    server.run(&["new-session", "-d", "-s", "broken", "-c", broken, "cat"]);
+    for (name, directory) in [("one", "a\nb"), ("empty", "a\n\nb"), ("ends", "a\n\n")] {
+        let directory = server.dir.path().join(directory);
+        std::fs::create_dir(&directory).unwrap();
+        let directory = directory.to_str().unwrap();
+        server.run(&["new-session", "-d", "-s", name, "-c", directory, "cat"]);
+    }
 
     let alive = server.sessions().alive().unwrap();
 
-    assert!(
-        alive.iter().any(|it| it.name.as_str() == "fix"),
-        "{alive:?}"
-    );
+    let names: Vec<_> = alive.iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(names, ["empty", "ends", "fix", "one"]);
 }
 
 #[test]

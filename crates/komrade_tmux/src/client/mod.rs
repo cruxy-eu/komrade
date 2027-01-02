@@ -11,10 +11,6 @@ mod cmd;
 pub use cmd::*;
 mod raw;
 pub use raw::RawBackend;
-mod whole;
-#[cfg(test)]
-pub(crate) use whole::with_end;
-pub use whole::{whole_line, whole_lines};
 
 /// How long tmux may take for a command. It answers within milliseconds.
 pub(crate) const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
@@ -87,9 +83,9 @@ pub trait Operations<B: Backend> {
     fn has_session(&self, target: &str) -> HasSession<'_, B>;
     fn kill_session(&self, target: &str) -> KillSession<'_, B>;
     fn kill_window(&self) -> KillWindow<'_, B>;
-    fn list_clients(&self) -> ListClients<'_, B>;
+    fn list_clients(&self, format: &str) -> ListClients<'_, B>;
     fn list_panes(&self, session: &str, format: &str) -> ListPanes<'_, B>;
-    fn list_windows(&self) -> ListWindows<'_, B>;
+    fn list_windows(&self, format: &str) -> ListWindows<'_, B>;
     fn move_window(&self, source: &str, target: &str) -> MoveWindow<'_, B>;
     fn new_session(&self) -> NewSession<'_, B>;
     fn new_window(&self) -> NewWindow<'_, B>;
@@ -154,16 +150,16 @@ impl<B: Backend> Operations<B> for Client<B> {
         KillWindow::new(&self.backend)
     }
 
-    fn list_clients(&self) -> ListClients<'_, B> {
-        ListClients::new(&self.backend)
+    fn list_clients(&self, format: &str) -> ListClients<'_, B> {
+        ListClients::new(&self.backend, format)
     }
 
     fn list_panes(&self, session: &str, format: &str) -> ListPanes<'_, B> {
         ListPanes::new(&self.backend, session, format)
     }
 
-    fn list_windows(&self) -> ListWindows<'_, B> {
-        ListWindows::new(&self.backend)
+    fn list_windows(&self, format: &str) -> ListWindows<'_, B> {
+        ListWindows::new(&self.backend, format)
     }
 
     fn move_window(&self, source: &str, target: &str) -> MoveWindow<'_, B> {
@@ -337,7 +333,7 @@ mod tests {
             );
 
             let listed = asked(&line, SHORT, |tmux| {
-                tmux.list_windows().execute().map(|it| it.lines)
+                tmux.list_windows("#{window_id}").execute()
             });
             let ended = asked(&line, SHORT, |tmux| tmux.kill_session("$3:").execute());
 
@@ -375,7 +371,7 @@ mod tests {
             let commands = || std::fs::read_to_string(&asked_for).unwrap();
             let tmux = Client::with_backend(InPlaceOfTmux(line, SHORT, Hangs::default()));
 
-            let listed = tmux.list_windows().execute().map(drop);
+            let listed = tmux.list_windows("#{window_id}").execute();
             assert!(
                 matches!(listed, Err(TmuxError::NoAnswer { .. })),
                 "{listed:?}"
@@ -402,14 +398,16 @@ mod tests {
     #[test]
     fn whatever_tmux_says_in_time_is_read_whole() {
         let line = "head -c 300000 /dev/zero | tr '\\0' e >&2; head -c 300000 /dev/zero | tr '\\0' a; exit 1";
-        let listed = asked(line, ANSWERS_WITHIN, |tmux| tmux.list_windows().execute());
+        let listed = asked(line, ANSWERS_WITHIN, |tmux| {
+            tmux.list_windows("#{window_id}").execute()
+        });
         assert!(matches!(listed, Err(TmuxError::CommandError(said)) if said.len() == 300_000));
 
         let line = "head -c 300000 /dev/zero | tr '\\0' a";
         let listed = asked(line, ANSWERS_WITHIN, |tmux| {
-            tmux.list_windows().execute().unwrap().lines
+            tmux.capture_pane("=x:").execute().unwrap()
         });
-        assert_eq!(listed[0].len(), 300_000);
+        assert_eq!(listed.len(), 300_000);
     }
 
     #[test]

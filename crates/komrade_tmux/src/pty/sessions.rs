@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use komrade_pty::{PtyName, StartedBy};
 use komrade_session::{Question, QuestionAnswer};
 
-use crate::client::{Execute, Operations, whole_line, whole_lines};
+use crate::client::{Execute, Operations};
 use crate::{Context, TmuxError};
 
 use super::{TmuxPtyBackend, clients, exact};
@@ -131,24 +131,22 @@ impl<C: Context> TmuxPtyBackend<C> {
 
     /// Every session on the tmux server, by name, with its windows.
     pub(super) fn sessions(&self) -> Result<Vec<TmuxSession>, TmuxError> {
-        let lines = whole_lines("the sessions", TmuxSession::FORMAT, |format| {
-            let listed = self
-                .client()
-                .list_windows()
-                .all()
-                .format(format)
-                .execute()?;
-            Ok(listed.lines)
-        })?;
+        let lines = self
+            .client()
+            .list_windows(TmuxSession::FORMAT)
+            .all()
+            .execute()?;
         Ok(TmuxSession::parse(&lines))
     }
 
     /// The session that the pane `pane` (as `$TMUX_PANE` names it, `%3`)
     /// is in.
     pub(super) fn session_of_pane(&self, pane: &str) -> Result<PtyName, TmuxError> {
-        let name = whole_line("the session of a pane", "#{session_name}", |format| {
-            self.client().display_message(format).target(pane).execute()
-        })?;
+        let name = self
+            .client()
+            .display_message("#{session_name}")
+            .target(pane)
+            .execute()?;
         Ok(PtyName::new(name))
     }
 
@@ -211,8 +209,8 @@ mod tests {
 
     use super::*;
     use crate::MockContext;
+    use crate::client::framed;
     use crate::client::test_helpers::MockBackend;
-    use crate::client::with_end;
 
     #[test]
     fn a_popup_asks_on_the_client_of_the_session_that_was_used_last() {
@@ -235,7 +233,7 @@ mod tests {
             [
                 "list-clients",
                 "-F",
-                &with_end(clients::FORMAT),
+                &framed(clients::FORMAT),
                 "-t",
                 "=gmq/fix-foo:"
             ]
