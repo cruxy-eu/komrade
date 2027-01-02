@@ -20,7 +20,22 @@ struct App {
     log: PathBuf,
 }
 
+/// What the app says of a window that is open for the same daemon.
+#[derive(Debug, PartialEq, Eq)]
+enum OpenWindow {
+    None,
+    /// It is in front now, in words.
+    InFront(String),
+    /// It does not answer, in words.
+    Silent(String),
+}
+
 impl App {
+    /// How the app ends when it is only asked for an open window: none is there, or it does not answer. Its `main.rs` has
+    /// them too.
+    const NONE_IS_OPEN: i32 = 3;
+    const DOES_NOT_ANSWER: i32 = 4;
+
     /// The binary of the app, installed next to `komrade`.
     const PROGRAM: &str = "komrade_hq";
     /// How many bytes the log may have when the app starts. A longer one becomes the old log, in place of the one before.
@@ -54,6 +69,30 @@ impl App {
         self.log.with_extension("log.old")
     }
 
+    /// What runs the app for its daemon.
+    fn program(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        if let Some(socket) = &self.socket {
+            command.arg("--socket").arg(socket);
+        }
+        command
+    }
+
+    /// Has the window that is open come to the front. An app that cannot be asked, such as an older one, has none: it is
+    /// started, and looks for itself.
+    fn bring_to_front(&self) -> OpenWindow {
+        let mut asks = self.program();
+        let Ok(said) = asks.arg("--bring-to-front").stdin(Stdio::null()).output() else {
+            return OpenWindow::None;
+        };
+        let words = |said: &[u8]| String::from_utf8_lossy(said).trim().to_owned();
+        match said.status.code() {
+            Some(0) => OpenWindow::InFront(words(&said.stdout)),
+            Some(Self::DOES_NOT_ANSWER) => OpenWindow::Silent(words(&said.stderr)),
+            Some(Self::NONE_IS_OPEN) | Some(_) | None => OpenWindow::None,
+        }
+    }
+
     /// What starts the app, which goes on when this command ends and when its terminal closes.
     fn command(&self) -> Result<Command, CmdError> {
         let no_log = || CmdError::failed(format!("Failed to write the log {}", self.log.display()));
@@ -68,10 +107,7 @@ impl App {
             .append(true)
             .open(&self.log)
             .or_raise(no_log)?;
-        let mut command = Command::new(&self.program);
-        if let Some(socket) = &self.socket {
-            command.arg("--socket").arg(socket);
-        }
+        let mut command = self.program();
         command
             .stdin(Stdio::null())
             .stdout(log.try_clone().or_raise(no_log)?)
@@ -91,7 +127,7 @@ fn in_a_session_of_its_own(command: &mut Command) {
     }
 }
 
-/// Open komrade HQ, and leave it running.
+/// Open komrade HQ, and leave it running, or bring the window to the front that is open already.
 pub fn hq(args: SocketArgs) -> Result<(), CmdError> {
     if !cfg!(target_os = "macos") {
         bail!(CmdError::failed("komrade HQ needs macOS"));
@@ -100,6 +136,14 @@ pub fn hq(args: SocketArgs) -> Result<(), CmdError> {
     let komrade = std::env::current_exe()
         .or_raise(|| CmdError::failed("Failed to locate the komrade binary"))?;
     let app = App::next_to(&komrade, args.socket, dirs.log("hq"))?;
+    match app.bring_to_front() {
+        OpenWindow::InFront(says) => {
+            println!("{says}");
+            return Ok(());
+        }
+        OpenWindow::Silent(says) => bail!(CmdError::failed(says)),
+        OpenWindow::None => {}
+    }
     app.command()?
         .spawn()
         .or_raise(|| CmdError::failed(format!("Failed to start {}", app.program.display())))?;
@@ -213,6 +257,30 @@ mod tests {
         assert_eq!(kept, (App::LONGEST_LOG, 5));
         assert_eq!(length("hq.log"), 0);
         assert_eq!(length("hq.log.old"), App::LONGEST_LOG + 1);
+    }
+
+    #[test]
+    fn an_open_window_comes_to_the_front_and_every_other_end_starts_the_app() {
+        let directory = TempDir::new().unwrap();
+        let program = directory.path().join("komrade_hq");
+        fs::write(&program, "").unwrap();
+        let socket = Some(PathBuf::from("/run/k.sock"));
+        let komrade = directory.path().join("komrade");
+        let app = App::next_to(&komrade, socket, directory.path().join("hq.log")).unwrap();
+        let ends_with = |code: &str| {
+            let script = format!("#!/bin/sh\necho \"out $*\"\necho err >&2\nexit {code}\n");
+            write_program(&program, &script);
+            app.bring_to_front()
+        };
+
+        let in_front = "out --socket /run/k.sock --bring-to-front".to_owned();
+        assert_eq!(ends_with("0"), OpenWindow::InFront(in_front));
+        assert_eq!(ends_with("4"), OpenWindow::Silent("err".to_owned()));
+        // None is open, something failed, and an older app that does not know the question.
+        for code in ["3", "1", "2"] {
+            assert_eq!(ends_with(code), OpenWindow::None, "{code}");
+        }
+        assert!(!directory.path().join("hq.log").exists(), "nothing started");
     }
 
     /// It ends once the file `seen` is next to it, or after ten seconds.

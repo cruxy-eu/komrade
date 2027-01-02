@@ -14,6 +14,8 @@
 //! | [`follow`] | The tasks that follow the live streams of the daemon and send its operations. |
 //! | `attached` | One of those tasks for each terminal that the window is attached to. |
 //! | `starting` | What those tasks ask of the daemon for the dialog that starts work. |
+//! | [`one_window`] | What a start comes to when a window is open for the same daemon already. |
+//! | [`seat`] | The lock and the socket by which a start finds that window and brings it to the front. |
 //! | [`settings`] | The settings of the app, as it keeps them in `hq.toml`. |
 //! | [`fronts`] | What I left in front in each workspace, as the app keeps it. |
 //! | [`recent`] | The workspaces that I opened last, as the app keeps them. |
@@ -26,7 +28,7 @@
 //! # IO
 //!
 //! This crate is part of the IO edge: it opens a window, and reaches the daemon's Unix socket on a Tokio runtime
-//! of its own thread. [`factories`], [`fronts`], [`hq`], [`recent`], [`settings`],
+//! of its own thread. [`factories`], [`fronts`], [`hq`], [`one_window`], [`recent`], [`settings`],
 //! [`typed`] and `unread` are sans-IO.
 
 mod attached;
@@ -36,7 +38,9 @@ pub mod factories;
 pub mod follow;
 pub mod fronts;
 pub mod hq;
+pub mod one_window;
 pub mod recent;
+pub mod seat;
 pub mod settings;
 mod starting;
 pub mod typed;
@@ -65,6 +69,8 @@ pub use window::KeptIn;
 
 #[cfg(target_os = "macos")]
 mod app {
+    use futures::StreamExt;
+    use futures::channel::mpsc;
     use gpui::{
         App, AppContext, Bounds, WindowBounds, WindowHandle, WindowOptions, point, px, size,
     };
@@ -79,6 +85,7 @@ mod app {
     use crate::menu_bar;
     use crate::native_motion;
     use crate::parts::top::LIGHTS;
+    use crate::seat::Seat;
     use crate::window::{Feed, HqWindow, KeptIn};
 
     /// Where the window gets its inbox from.
@@ -119,12 +126,13 @@ mod app {
     const SMALLEST_WIDTH: f32 = 720.;
     const SMALLEST_HEIGHT: f32 = 400.;
 
-    /// Opens the window over `source`, with what it keeps in `kept`, and returns when the app quits.
+    /// Opens the window over `source`, with what it keeps in `kept`, and returns when the app quits. With a `seat` the window
+    /// comes to the front whenever another start asks for it.
     ///
     /// # Errors
     ///
     /// [`FollowError::Unavailable`] when the tasks that reach the daemon cannot start. No window opens then.
-    pub fn run(source: Source, kept: KeptIn) -> exn::Result<(), FollowError> {
+    pub fn run(source: Source, kept: KeptIn, seat: Option<Seat>) -> exn::Result<(), FollowError> {
         let feed = feed(source)?;
         gpui_platform::application()
             .with_assets(icons::Assets)
@@ -135,11 +143,41 @@ mod app {
                 menu_bar::install(cx);
                 cx.on_window_closed(|cx, _| cx.quit()).detach();
                 match open(feed, kept, cx) {
-                    Some(_) => cx.activate(true),
+                    Some(window) => {
+                        cx.activate(true);
+                        if let Some(seat) = seat {
+                            come_to_the_front(window, seat, cx);
+                        }
+                    }
                     None => cx.quit(),
                 }
             });
         Ok(())
+    }
+
+    /// Brings `window` to the front for each that asks for it at `seat`.
+    fn come_to_the_front(window: WindowHandle<Root>, seat: Seat, cx: &mut App) {
+        let (asks, mut asked) = mpsc::unbounded();
+        let hears = seat.hear(move |one| {
+            // The app is quitting when nobody is there to take it, and then there is no answer.
+            let _ = asks.unbounded_send(one);
+        });
+        if let Err(error) = hears {
+            tracing::warn!("another komrade HQ can open next to this one: {error}");
+            return;
+        }
+        cx.spawn(async move |cx| {
+            while let Some(one) = asked.next().await {
+                let shown = window.update(cx, |_, window, cx| {
+                    cx.activate(true);
+                    window.activate_window();
+                });
+                if shown.is_ok() {
+                    one.is_shown();
+                }
+            }
+        })
+        .detach();
     }
 
     /// What brings a window over `source` its inbox. For a daemon, it starts the tasks that reach it.

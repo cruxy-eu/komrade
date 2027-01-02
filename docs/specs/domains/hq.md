@@ -2030,6 +2030,21 @@ Seven letters mean something else with a marked line, a selection or the ring, `
   `↑` and `↓` go both ways.
 - **`⌘1` … `⌘9` still go to a session** while `T` is Test.
 
+### One window
+
+- **The app has one window for each daemon.**
+  Starting it while it is open brings that window to the front and starts nothing, with `komrade hq` and with `komrade_hq` itself, and a line says so.
+  Of two starts at the same moment, one opens the window and the other brings it to the front.
+- **An app for another daemon has a window of its own**, as `--socket` and `KOMRADE_SOCKET` name one.
+- **The fixtures and a screenshot do not count**: they open next to every other window, and bring none to the front.
+- **A window of another version comes to the front too, and is never closed for me**: the line says to quit it and to start it again.
+  Two programs are another version when their files differ, as an update from the sources keeps the number.
+- **An app that is open and does not answer within 3 seconds is said to be so**, and nothing starts next to it.
+- **A crash leaves nothing to clean up.**
+  Who is open is who holds a lock, in the runtime directory, and the system lets go of it when a process ends.
+  The app that holds it listens on a socket next to it, over which another start asks for the window, and the daemon has no part in it.
+- *Assumed*: when it cannot be told whether the app is open, as in a directory that cannot be written, the window opens all the same.
+
 ### The menu bar
 
 The app has two menus in the menu bar of macOS.

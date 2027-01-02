@@ -4,13 +4,20 @@ use std::process::ExitCode;
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::ExitCode;
 
     use clap::Parser;
     use komrade_dirs::KomradeDirs;
     use komrade_hq::follow::FollowConfiguration;
+    use komrade_hq::one_window::{Found, Outcome, Started, outcome};
+    use komrade_hq::seat::{self, Place, Seat, SeatConfiguration, SeatFiles};
     use komrade_hq::{KeptIn, Source};
+
+    /// How `--bring-to-front` ends when no window is open, and when the one that is open does not answer. `komrade hq` knows
+    /// them too.
+    const NONE_IS_OPEN: u8 = 3;
+    const DOES_NOT_ANSWER: u8 = 4;
 
     #[derive(Parser)]
     #[command(name = "komrade_hq")]
@@ -20,6 +27,11 @@ mod mac {
         /// Unix socket of the daemon to follow [default: $XDG_RUNTIME_DIR/komrade/daemon.sock]
         #[arg(long, env = "KOMRADE_SOCKET", conflicts_with = "fixtures")]
         socket: Option<PathBuf>,
+
+        /// Bring the window that is open for the same daemon to the front, and open none. It ends with 3 when none is open,
+        /// and with 4 when that one does not answer
+        #[arg(long, conflicts_with = "fixtures")]
+        bring_to_front: bool,
 
         /// Show the inbox that the app holds itself, and follow no daemon
         #[arg(long)]
@@ -383,6 +395,42 @@ mod mac {
         ))
     }
 
+    /// The seat of the one window for the daemon on `socket`, or how this process ends because it opens none. Without a
+    /// seat the app opens all the same: two windows are better than none.
+    fn only_window(
+        started: Started,
+        socket: &Path,
+        dirs: &KomradeDirs,
+    ) -> Result<Option<Seat>, ExitCode> {
+        let daemon = seat::one_path(socket);
+        let files = SeatFiles {
+            lock: dirs.hq_lock(&daemon),
+            socket: dirs.hq_socket(&daemon),
+        };
+        let program = std::env::current_exe().unwrap_or_default();
+        let mine = seat::build_of(env!("CARGO_PKG_VERSION"), &program);
+        let (found, seat) = match seat::take(files, mine.clone(), &SeatConfiguration::default()) {
+            Ok(Place::Mine(seat)) => (Found::Nothing, Some(seat)),
+            Ok(Place::Taken(found)) => (found, None),
+            Err(error) => {
+                eprintln!("komrade_hq: {error}");
+                (Found::Nothing, None)
+            }
+        };
+        match outcome(started, &found, &mine) {
+            Outcome::OpensAWindow => Ok(seat),
+            Outcome::NoneIsOpen => Err(ExitCode::from(NONE_IS_OPEN)),
+            Outcome::IsInFront(says) => {
+                println!("{says}");
+                Err(ExitCode::SUCCESS)
+            }
+            Outcome::DoesNotAnswer(says) => {
+                eprintln!("{says}");
+                Err(ExitCode::from(DOES_NOT_ANSWER))
+            }
+        }
+    }
+
     pub fn main() -> ExitCode {
         let args = Args::parse();
         komrade_logging::init();
@@ -560,7 +608,29 @@ mod mac {
             recently_opened: dirs.hq_recently_opened(),
             in_front: dirs.hq_in_front(),
         };
-        match komrade_hq::run(source, kept) {
+        let started = match args.bring_to_front {
+            true => Started::Question,
+            false => Started::App,
+        };
+        let seat = match &source {
+            Source::Daemon(daemon) => match only_window(started, &daemon.socket, &dirs) {
+                Ok(seat) => seat,
+                Err(ended) => return ended,
+            },
+            // What is made up is no window on a daemon: it stands next to one, and next to others like it.
+            Source::Fixtures
+            | Source::LargeFixtures
+            | Source::FixturesWithoutProject
+            | Source::FixturesAdopting(_)
+            | Source::FixturesEnding(_)
+            | Source::FixturesCreating(_)
+            | Source::FixturesTerminal(_)
+            | Source::FixturesOfThreeSessions
+            | Source::FixturesQuestions(_)
+            | Source::FixturesSending(_)
+            | Source::FixturesRestoring(_) => None,
+        };
+        match komrade_hq::run(source, kept, seat) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("komrade_hq: {error:?}");
