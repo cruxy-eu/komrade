@@ -3,14 +3,22 @@
 //! A client that draws a stream is a tmux client like any other, and tmux would pick it when it was used last. So the
 //! server holds the processes of those clients in an option, which every komrade on the machine reads.
 
+use std::time::Duration;
+
+use backon::{BlockingRetryable, ConstantBuilder};
+
 use crate::TmuxError;
-use crate::client::{Backend, Client, Execute, Operations};
+use crate::client::{Backend, Client, Execute, Operations, Swapped};
 
 /// The option of the server that holds the process of each client that draws a stream, each between two spaces.
 pub(super) const STREAMS: &str = "@komrade_streams";
 
 /// Whether the client is among the marks is not asked in here: tmux may have no time for that and still tell the rest.
 pub(super) const FORMAT: &str = "#{client_name}\t#{client_pid}\t#{session_id}\t#{client_activity}\t#{@komrade_streams}\t#{client_flags}";
+
+/// How often the marks are read again when another stream wrote them meanwhile, and how long after.
+const STRIKES_AGAIN: usize = 5;
+const STRIKES_AGAIN_AFTER: Duration = Duration::from_millis(20);
 
 /// A client that shows a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,11 +80,30 @@ fn instead_of<'a>(taken: &str, clients: &'a [TmuxClient]) -> Option<&'a TmuxClie
 /// Strike the clients that are gone from [`STREAMS`]: their process IDs may come to be those of others.
 ///
 /// A client is marked while it is attached, so one that was marked before the clients are listed, and is not among
-/// them, is gone. When another one is marked meanwhile nothing is struck, until the next time.
+/// them, is gone. When the marks change meanwhile, as when two streams end together, they are read again.
 pub(super) fn strike_gone<B: Backend>(tmux: &Client<B>) -> Result<(), TmuxError> {
+    let struck = (|| match strike(tmux) {
+        Ok(Swapped::Set) => Ok(Ok(())),
+        Ok(Swapped::Changed) => Err(()),
+        Err(error) => Ok(Err(error)),
+    })
+    .retry(
+        ConstantBuilder::default()
+            .with_delay(STRIKES_AGAIN_AFTER)
+            .with_max_times(STRIKES_AGAIN),
+    )
+    .call();
+    struck.unwrap_or_else(|()| {
+        Err(TmuxError::NotRead {
+            reason: format!("`{STREAMS}` changed each time it was read"),
+        })
+    })
+}
+
+fn strike<B: Backend>(tmux: &Client<B>) -> Result<Swapped, TmuxError> {
     let marked = tmux.display_message(&format!("#{{{STREAMS}}}")).execute()?;
     if marked.trim().is_empty() {
-        return Ok(());
+        return Ok(Swapped::Set);
     }
     let clients = all(tmux)?;
     let processes: Result<Vec<u32>, _> = marked.split_whitespace().map(str::parse).collect();
@@ -85,7 +112,7 @@ pub(super) fn strike_gone<B: Backend>(tmux: &Client<B>) -> Result<(), TmuxError>
     })?;
     let is_there = |process: &u32| clients.iter().any(|client| client.process == *process);
     if processes.iter().all(is_there) {
-        return Ok(());
+        return Ok(Swapped::Set);
     }
     let there = processes.into_iter().filter(is_there);
     let there: String = there.map(|process| format!(" {process} ")).collect();
@@ -204,6 +231,25 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_is_struck_from_those_that_another_stream_wrote_meanwhile() {
+        let there = "/dev/ttys009\t41\t$1\t10\t 41 \tattached,UTF-8\n";
+        let responses = vec![
+            " 40  41  42 \n",
+            there,
+            "changed\n",
+            " 40  41 \n",
+            there,
+            "",
+        ];
+        let backend = MockBackend::new().with_responses(responses);
+
+        strike_gone(&Client::with_backend(&backend)).unwrap();
+
+        assert_eq!(backend.all_args().len(), 6);
+        assert!(backend.last_args()[2].contains(", 40  41 }"));
+    }
+
+    #[test]
     fn marks_that_tmux_had_no_time_to_tell_are_not_none() {
         let cut = format!("{CUT}\n");
         let backend = MockBackend::new().with_responses(vec![&cut]);
@@ -245,6 +291,7 @@ mod tests {
             [
                 "#{?#{==:#{@komrade_streams}, 40  41 },#{pid},}",
                 "set-option -s @komrade_streams ' 41 '",
+                "display-message -p changed",
             ]
         );
     }

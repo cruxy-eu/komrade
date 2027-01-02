@@ -22,7 +22,7 @@ pub(super) fn listed(mut process: CmdProcess, what: &str) -> Result<Vec<String>,
     let read = process.stdout.read_to_string(&mut said);
     read.map_err(|error| not_read(error.to_string()))?;
     succeeded(process)?;
-    whole(&said).ok_or_else(|| not_read(format!("it had no time to tell all of {what}")))
+    whole(&said).ok_or_else(|| not_read(format!("it did not tell all of {what}")))
 }
 
 /// What stands in each frame of `said`, or `None` when one of them does not end.

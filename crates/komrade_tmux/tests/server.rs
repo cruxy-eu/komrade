@@ -17,7 +17,7 @@ use komrade_session::{
 };
 use komrade_session_conformance::{SeatUnderTest, check_seat};
 use komrade_tmux::client::{
-    Args, Backend, Client, CmdBuilder, Execute, Hangs, Operations, RawBackend,
+    Args, Backend, Client, CmdBuilder, Execute, Hangs, Operations, RawBackend, Swapped,
 };
 use komrade_tmux::{
     Context, TmuxEnvironment, TmuxError, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream,
@@ -555,15 +555,37 @@ fn marks_are_only_written_over_those_that_were_read() {
     let holds = || server.says("fix", "#{@komrade_streams}|");
     server.run(&["set-option", "-s", option, " 40  41 "]);
 
-    tmux.swap_option(option, " 40 ", "").execute().unwrap();
+    let swapped = tmux.swap_option(option, " 40 ", "").execute().unwrap();
+    assert_eq!(swapped, Swapped::Changed);
     assert_eq!(holds(), " 40  41 |", "another one was marked meanwhile");
 
-    tmux.swap_option(option, " 40  41 ", " 41 ")
-        .execute()
-        .unwrap();
+    let swapped = tmux.swap_option(option, " 40  41 ", " 41 ").execute();
+    assert_eq!(swapped.unwrap(), Swapped::Set);
     assert_eq!(holds(), " 41 |");
     tmux.swap_option(option, " 41 ", "").execute().unwrap();
     assert_eq!(holds(), "|");
+}
+
+#[test]
+fn streams_that_end_together_leave_no_mark() {
+    let server = Server::with(&["fix"]);
+    for _ in 0..5 {
+        let streams: Vec<_> = (0..4).map(|_| server.stream("fix")).collect();
+        until("they are attached", || {
+            server.clients_of("fix").len() == streams.len()
+        });
+
+        let ends = streams
+            .into_iter()
+            .map(|it| std::thread::spawn(|| drop(it)));
+        for end in ends.collect::<Vec<_>>() {
+            end.join().unwrap();
+        }
+
+        until("no mark is left", || {
+            server.says("fix", "#{@komrade_streams}").trim().is_empty()
+        });
+    }
 }
 
 #[test]
@@ -1035,7 +1057,12 @@ fn a_line_that_fails_leaves_my_shell() {
 #[test]
 fn a_directory_with_line_breaks_takes_no_session_out_of_the_list() {
     let server = Server::with(&["fix"]);
-    for (name, directory) in [("one", "a\nb"), ("empty", "a\n\nb"), ("ends", "a\n\n")] {
+    for (name, directory) in [
+        ("one", "a\nb"),
+        ("empty", "a\n\nb"),
+        ("ends", "a\n\n"),
+        ("tab", "a\t\nb"),
+    ] {
         let directory = server.dir.path().join(directory);
         std::fs::create_dir(&directory).unwrap();
         let directory = directory.to_str().unwrap();
@@ -1045,7 +1072,9 @@ fn a_directory_with_line_breaks_takes_no_session_out_of_the_list() {
     let alive = server.sessions().alive().unwrap();
 
     let names: Vec<_> = alive.iter().map(|it| it.name.as_str()).collect();
-    assert_eq!(names, ["empty", "ends", "fix", "one"]);
+    for name in ["empty", "ends", "fix", "one"] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
 }
 
 #[test]

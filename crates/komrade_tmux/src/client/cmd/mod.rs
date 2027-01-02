@@ -57,7 +57,7 @@ pub use show_options::{ShowOptions, ShowOptionsOutput};
 mod split_window;
 pub use split_window::{SplitWindow, SplitWindowOutput};
 mod swap_option;
-pub use swap_option::SwapOption;
+pub use swap_option::{SwapOption, Swapped};
 mod switch_client;
 pub use switch_client::SwitchClient;
 

@@ -1,6 +1,6 @@
 use super::*;
 
-/// if-shell -F format "set-option -s option 'to'"
+/// if-shell -F format "set-option -s option 'to'" "display-message -p changed"
 ///
 /// Set an option of the server that holds processes to `to`, but only while it is still `from`, as it was read. tmux does
 /// both at once, so what another komrade writes meanwhile stays.
@@ -42,15 +42,27 @@ impl<B: Backend> Args for SwapOption<'_, B> {
         builder.arg("if-shell").arg("-F");
         builder.arg(&format!("#{{?#{{==:#{{{option}}},{from}}},#{{pid}},}}"));
         builder.arg(&format!("set-option -s {option} '{to}'"));
+        builder.arg("display-message -p changed");
     }
 }
 
 impl<B: Backend> Cmd for SwapOption<'_, B> {
-    type Output = ();
+    type Output = Swapped;
 
-    fn handle(process: CmdProcess) -> Result<(), TmuxError> {
-        succeeded(process)
+    fn handle(process: CmdProcess) -> Result<Swapped, TmuxError> {
+        Ok(match printed_line(process)? {
+            None => Swapped::Set,
+            Some(_) => Swapped::Changed,
+        })
     }
+}
+
+/// What came of a [`SwapOption`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Swapped {
+    Set,
+    /// It is not what was read any more, or tmux had no time to compare it. Nothing was set.
+    Changed,
 }
 
 #[cfg(test)]
@@ -61,9 +73,8 @@ mod tests {
     #[test]
     fn the_option_is_set_as_text_while_it_is_what_was_read() {
         let backend = MockBackend::new();
-        SwapOption::new(&backend, "@marked", " 40  41 ", " 41 ")
-            .execute()
-            .unwrap();
+        let swapped = SwapOption::new(&backend, "@marked", " 40  41 ", " 41 ").execute();
+        assert_eq!(swapped.unwrap(), Swapped::Set);
         assert_eq!(
             backend.last_args(),
             [
@@ -71,6 +82,7 @@ mod tests {
                 "-F",
                 "#{?#{==:#{@marked}, 40  41 },#{pid},}",
                 "set-option -s @marked ' 41 '",
+                "display-message -p changed",
             ]
         );
     }
