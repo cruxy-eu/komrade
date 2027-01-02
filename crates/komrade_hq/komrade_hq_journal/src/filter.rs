@@ -15,7 +15,6 @@ pub enum Shown {
     Everything,
 }
 
-/// What the entries have to be to be listed. Nothing that is missing here leaves one out.
 /// What the place lists, before anything narrows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listed {
@@ -33,6 +32,7 @@ impl Default for Listed {
     }
 }
 
+/// What the entries have to be to be listed. Nothing that is missing here leaves one out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
     pub listed: Listed,
