@@ -100,6 +100,7 @@ komrade-counter = { path = "crates/komrade-counter" }
 komrade_events = { path = "crates/komrade_events" }
 komrade_hq_change = { path = "crates/komrade_hq/komrade_hq_change" }
 komrade_hq_code = { path = "crates/komrade_hq/komrade_hq_code" }
+komrade_hq_prose = { path = "crates/komrade_hq/komrade_hq_prose" }
 komrade_hq_questions = { path = "crates/komrade_hq/komrade_hq_questions" }
 komrade_hq_inbox = { path = "crates/komrade_hq/komrade_hq_inbox" }
 komrade_hq_journal = { path = "crates/komrade_hq/komrade_hq_journal" }
