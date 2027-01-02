@@ -158,11 +158,16 @@ fn kind(kind: &core::Kind) -> api::Kind {
             to: agent_status(*to),
             became_at: *became_at,
         },
-        core::Kind::MessageSent { to, of } => api::Kind::MessageSent {
+        core::Kind::MessageSent { to, of, replies_to } => api::Kind::MessageSent {
             to: to.clone(),
             of: match of {
                 core::MessageKind::Note => api::MessageKind::Note,
                 core::MessageKind::Escalation => api::MessageKind::Escalation,
+            },
+            replies_to: match replies_to {
+                core::RepliesTo::Message(id) => api::RepliesTo::Message { id: id.clone() },
+                core::RepliesTo::Nothing => api::RepliesTo::Nothing,
+                core::RepliesTo::NotKnown => api::RepliesTo::Unknown,
             },
         },
         core::Kind::MessageHandedOver { to } => api::Kind::MessageHandedOver { to: to.clone() },
@@ -415,18 +420,39 @@ mod tests {
         ] {
             assert_eq!(actor(&said), expected);
         }
-        for (said, expected) in [
-            (core::MessageKind::Note, api::MessageKind::Note),
-            (core::MessageKind::Escalation, api::MessageKind::Escalation),
+        let to = || "tom".parse().unwrap();
+        let id = || "msg-7f3a9c-812".parse().unwrap();
+        for (of, replies_to, said_of, said_replies_to) in [
+            (
+                core::MessageKind::Note,
+                core::RepliesTo::Message(id()),
+                api::MessageKind::Note,
+                api::RepliesTo::Message { id: id() },
+            ),
+            (
+                core::MessageKind::Escalation,
+                core::RepliesTo::Nothing,
+                api::MessageKind::Escalation,
+                api::RepliesTo::Nothing,
+            ),
+            (
+                core::MessageKind::Note,
+                core::RepliesTo::NotKnown,
+                api::MessageKind::Note,
+                api::RepliesTo::Unknown,
+            ),
         ] {
-            let to = || "tom".parse().unwrap();
-            assert_eq!(
-                kind(&core::Kind::MessageSent { to: to(), of: said }),
-                api::Kind::MessageSent {
-                    to: to(),
-                    of: expected
-                }
-            );
+            let sent = core::Kind::MessageSent {
+                to: to(),
+                of,
+                replies_to,
+            };
+            let expected = api::Kind::MessageSent {
+                to: to(),
+                of: said_of,
+                replies_to: said_replies_to,
+            };
+            assert_eq!(kind(&sent), expected);
         }
     }
 

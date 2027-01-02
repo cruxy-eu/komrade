@@ -7,7 +7,7 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::Timestamp;
 use komrade_journal_api::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Keeping, Kind,
-    MessageKind, Points, PullRequestBecame, Subject, Tail, Verdict, WaitsFor,
+    MessageKind, Points, PullRequestBecame, RepliesTo, Subject, Tail, Verdict, WaitsFor,
 };
 use komrade_kernel::{BranchName, CommitId, ItemNumber};
 
@@ -77,6 +77,7 @@ fn happened(now: Timestamp) -> Vec<Happened> {
         let kind = Kind::MessageSent {
             to: to.parse().expect("an address"),
             of: MessageKind::Note,
+            replies_to: RepliesTo::Nothing,
         };
         (minutes, from, message(number), kind)
     };

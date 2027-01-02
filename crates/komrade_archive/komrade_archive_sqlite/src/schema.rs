@@ -164,6 +164,12 @@ pub(crate) const STEPS: &[Step] = &[
         // A question may have the code that it is about, in the document it had, which a build from before cannot read.
         statements: &[],
     },
+    Step {
+        version: 21,
+        // An entry of a message says which one it replies to from here on, which a build from before cannot read. Those that
+        // are there do not say it: the mail has it only of messages that it still keeps.
+        statements: &[],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same

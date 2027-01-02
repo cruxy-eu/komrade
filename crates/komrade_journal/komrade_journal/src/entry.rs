@@ -142,6 +142,7 @@ pub enum Kind {
     MessageSent {
         to: Address,
         of: MessageKind,
+        replies_to: RepliesTo,
     },
     MessageHandedOver {
         to: Address,
@@ -286,6 +287,15 @@ pub enum Verdict {
     Comment,
     Approve,
     RequestChanges,
+}
+
+/// Which message a message replies to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepliesTo {
+    Message(MessageId),
+    Nothing,
+    /// The entry is from before entries said it.
+    NotKnown,
 }
 
 /// What a message is.

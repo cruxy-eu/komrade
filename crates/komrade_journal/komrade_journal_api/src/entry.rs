@@ -130,6 +130,9 @@ pub enum Kind {
         to: Address,
         #[serde(rename = "type")]
         of: MessageKind,
+        /// Missing when it is not known, as of a message from before entries said it.
+        #[serde(default, skip_serializing_if = "RepliesTo::is_unknown")]
+        replies_to: RepliesTo,
     },
     MessageHandedOver {
         to: Address,
@@ -146,6 +149,30 @@ pub enum Kind {
     },
     #[serde(other)]
     Unknown,
+}
+
+/// Which message a message replies to.
+///
+/// `{ "is": "message", "id": "msg-7f3a9c-812" }`
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum RepliesTo {
+    Message {
+        id: MessageId,
+    },
+    Nothing,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl RepliesTo {
+    fn is_unknown(&self) -> bool {
+        match self {
+            Self::Unknown => true,
+            Self::Message { .. } | Self::Nothing => false,
+        }
+    }
 }
 
 /// What the agent of a session does.

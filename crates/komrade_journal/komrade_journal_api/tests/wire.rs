@@ -7,10 +7,10 @@ use komrade_control_api::{Feature, OperationRequest};
 use komrade_journal_api::{
     Actor, AgentStatus, AskOutcome, AskedBecause, EntriesAfter, Entry, ForgeQuestion, Head,
     Journal, JournalChange, JournalOperation, Keeping, Kind, MessageKind, Points,
-    PullRequestBecame, ReadAfter, ReadAfterError, Subject, Tail, Timestamp, UnreadableEntry,
-    Verdict, WaitsFor,
+    PullRequestBecame, ReadAfter, ReadAfterError, RepliesTo, Subject, Tail, Timestamp,
+    UnreadableEntry, Verdict, WaitsFor,
 };
-use komrade_kernel::{CommitId, EntryId, ItemNumber};
+use komrade_kernel::{CommitId, EntryId, ItemNumber, MessageId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -205,9 +205,26 @@ fn each_value_in_a_kind() -> Vec<Kind> {
         .map(|of| Kind::MessageSent {
             to: "claude@kp/api".parse().expect("an address"),
             of,
+            replies_to: RepliesTo::Unknown,
+        }),
+    );
+    kinds.extend(
+        each![RepliesTo:
+            RepliesTo::Message { .. } => RepliesTo::Message { id: message_id() },
+            RepliesTo::Nothing => RepliesTo::Nothing,
+            RepliesTo::Unknown => RepliesTo::Unknown,
+        ]
+        .map(|replies_to| Kind::MessageSent {
+            to: "claude@kp/api".parse().expect("an address"),
+            of: MessageKind::Note,
+            replies_to,
         }),
     );
     kinds
+}
+
+fn message_id() -> MessageId {
+    "msg-7f3a9c-812".parse().expect("an ID")
 }
 
 fn asked(question: ForgeQuestion, because: AskedBecause, outcome: AskOutcome) -> Kind {
@@ -282,7 +299,11 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
             to: AgentStatus::Done,
             became_at: at(LATER),
         },
-        Kind::MessageSent { .. } => Kind::MessageSent { to: to(), of: MessageKind::Note },
+        Kind::MessageSent { .. } => Kind::MessageSent {
+            to: to(),
+            of: MessageKind::Note,
+            replies_to: RepliesTo::Nothing,
+        },
         Kind::MessageHandedOver { .. } => Kind::MessageHandedOver { to: to() },
         Kind::DaemonStarted { .. } => Kind::DaemonStarted { last_entry_at: Some(at(LATER)) },
         Kind::EventsMissed { .. } => Kind::EventsMissed { events: 3 },
@@ -314,6 +335,7 @@ fn an_entry_is_one_map_with_its_kind_on_it() {
         kind: Kind::MessageSent {
             to: "tom".parse().expect("an address"),
             of: MessageKind::Note,
+            replies_to: RepliesTo::Message { id: message_id() },
         },
     };
 
@@ -327,6 +349,7 @@ fn an_entry_is_one_map_with_its_kind_on_it() {
             "kind": "message-sent",
             "to": "tom",
             "type": "note",
+            "replies_to": { "is": "message", "id": "msg-7f3a9c-812" },
         }),
     );
 }
@@ -650,10 +673,25 @@ fn each_kind_about_a_message_and_what_was_missed() {
         (MessageKind::Escalation, "escalation"),
     ] {
         kind_is_written_as(
-            Kind::MessageSent { to: to(), of },
-            json!({ "kind": "message-sent", "to": "tom", "type": called }),
+            Kind::MessageSent {
+                to: to(),
+                of,
+                replies_to: RepliesTo::Nothing,
+            },
+            json!({
+                "kind": "message-sent", "to": "tom", "type": called,
+                "replies_to": { "is": "nothing" },
+            }),
         );
     }
+    kind_is_written_as(
+        Kind::MessageSent {
+            to: to(),
+            of: MessageKind::Note,
+            replies_to: RepliesTo::Unknown,
+        },
+        json!({ "kind": "message-sent", "to": "tom", "type": "note" }),
+    );
     kind_is_written_as(
         Kind::MessageHandedOver { to: to() },
         json!({ "kind": "message-handed-over", "to": "tom" }),
@@ -728,7 +766,10 @@ fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
                 "number": 4, "at": AT, "kind": "pull-request-changed", "pull_request": 13,
                 "became": { "is": "queued", "place": 2 },
             },
-            { "number": 5, "at": AT, "kind": "message-sent", "to": "tom", "type": "poem" },
+            {
+                "number": 5, "at": AT, "kind": "message-sent", "to": "tom", "type": "poem",
+                "replies_to": { "is": "chapter", "of": 3 },
+            },
             {
                 "number": 6, "at": AT, "kind": "change-moved", "head": "mirrored",
                 "from": "a".repeat(40), "to": "b".repeat(40),
@@ -777,6 +818,7 @@ fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
             Kind::MessageSent {
                 to: "tom".parse().expect("an address"),
                 of: MessageKind::Unknown,
+                replies_to: RepliesTo::Unknown,
             },
             Kind::ChangeMoved {
                 head: Head::Unknown,
