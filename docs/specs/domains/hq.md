@@ -915,6 +915,10 @@ The Briefing is a [place](#places) without any list, so one question has the win
 - **What an agent wrote is drawn as Markdown**: the question, its background, each answer with what it leads to, and why it recommends one.
   It is read as in [the overview](#the-overview): a link opens only when it goes to `http` or `https`, no image is loaded, and code is never wrapped.
   A tag of HTML is no tag there but words, because an agent asks about a `Vec<Order>` without marking it as code.
+  A line such as `[port]: 9100`, which Markdown takes for the address of a link and draws nowhere, is shown as it was written.
+- *Assumed*: **of one text 200 blocks and 600 cells of tables are drawn**, because all of it is drawn in every frame, and what is past that is plain text.
+- **A character that nobody sees, or that turns the writing round, is in no text and in no address**, also where Markdown spells it, as in `&#x202e;`.
+  A link with one goes nowhere.
 - **Over a block of code in such a text stands "Sketch"**, in quiet letters: its agent wrote it, and it is in no file.
   The question next to the list is drawn in the same way.
 - **The code that a question is about comes later**, and how is [open](../open-questions.md#code-in-the-briefing).
