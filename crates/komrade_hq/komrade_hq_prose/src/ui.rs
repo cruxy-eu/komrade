@@ -1,15 +1,14 @@
 //! What somebody wrote in Markdown, drawn block by block with gpui.
 
-use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Div, Font, FontStyle, FontWeight, Hsla, InteractiveText, Pixels, SharedString,
-    StrikethroughStyle, StyledText, TextRun, UnderlineStyle, Window, canvas, div, fill, font,
-    linear_color_stop, linear_gradient, point, prelude::*, px, size,
+    App, Div, Font, FontStyle, FontWeight, Hsla, InteractiveText, SharedString, StrikethroughStyle,
+    StyledText, TextRun, UnderlineStyle, Window, div, font, prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_theme::Theme;
+use komrade_hq_theme::fade::fades_where_it_goes_on;
 
 use crate::{Block, From, Marker, Span, WebPage, What};
 
@@ -18,9 +17,6 @@ pub type Opens = Rc<dyn Fn(WebPage, &mut Window, &mut App)>;
 
 /// How far one step sets a block in.
 const INDENT: f32 = 18.;
-
-/// How wide the shade is at the side that code goes on to.
-const SHADE: Pixels = px(28.);
 
 /// What the blocks are drawn with.
 #[derive(Clone, Copy)]
@@ -107,49 +103,6 @@ pub fn block(id: &str, block: &Block, look: &Drawn<'_>) -> Div {
             it.pl(px(10.)).border_l_2().border_color(theme.line_2)
         })
         .child(drawn)
-}
-
-/// A shade at the side of a box that what is in it goes on to. It is as large as what is in the box, and `ground` is the
-/// colour of the box.
-fn fades_where_it_goes_on(ground: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |lines, (), window, _| {
-            let room = window.content_mask().bounds;
-            let sides = Sides::of(lines.left()..lines.right(), room.left()..room.right());
-            let shaded = |left, angle| {
-                let at = point(left, lines.top());
-                let from = linear_color_stop(ground, 0.);
-                let to = linear_color_stop(ground.opacity(0.), 1.);
-                let wide = size(SHADE, lines.size.height);
-                fill(Bounds::new(at, wide), linear_gradient(angle, from, to))
-            };
-            if sides.left {
-                window.paint_quad(shaded(room.left(), 90.));
-            }
-            if sides.right {
-                window.paint_quad(shaded(room.right() - SHADE, 270.));
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-/// The sides at which lines go on out of their box.
-#[derive(Debug, PartialEq, Eq)]
-struct Sides {
-    left: bool,
-    right: bool,
-}
-
-impl Sides {
-    fn of(lines: Range<Pixels>, room: Range<Pixels>) -> Self {
-        Self {
-            left: lines.start < room.start,
-            right: lines.end > room.end,
-        }
-    }
 }
 
 fn sign(marker: Marker) -> String {
@@ -255,23 +208,5 @@ fn run_of(span: &Span, colour: Hsla, weight: FontWeight, theme: &Theme) -> TextR
             thickness: px(1.),
             color: Some(colour),
         }),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn code_goes_on_at_the_sides_that_it_is_scrolled_from_or_too_wide_for() {
-        let room = px(10.)..px(110.);
-        let of = |start, end| {
-            let sides = Sides::of(px(start)..px(end), room.clone());
-            (sides.left, sides.right)
-        };
-        assert_eq!(of(20., 100.), (false, false));
-        assert_eq!(of(20., 300.), (false, true));
-        assert_eq!(of(-50., 200.), (true, true));
-        assert_eq!(of(-180., 100.), (true, false));
     }
 }

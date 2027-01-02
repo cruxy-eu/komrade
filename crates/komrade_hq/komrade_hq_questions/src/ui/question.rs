@@ -9,8 +9,10 @@ use komrade_hq_theme::bits::{kbd, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{PartGiven, QuestionText};
 
+use super::code::{self, CodePane};
 use super::written::Writes;
 use super::{Around, DIMMED, Run};
+use crate::code::CodeIs;
 use crate::question::{
     Advice, AnsweredWhere, Asked, Choice, Ended, Kind, Part, Pick, Reference, Undoing,
 };
@@ -48,6 +50,7 @@ struct Here<'a> {
 pub(super) fn question(
     row: &RowView,
     answering: Option<&Answering>,
+    (code_is, code): (&CodeIs, &CodePane),
     around: &Around,
     width: f32,
     theme: &Theme,
@@ -60,6 +63,7 @@ pub(super) fn question(
     let given = given_of(row);
     let several = row.question.parts().len() > 1;
     let writes = Writes::new(theme, run);
+    let mut code = code::code(row, code_is, code, theme, run);
     let asked = div()
         .flex()
         .flex_col()
@@ -73,13 +77,13 @@ pub(super) fn question(
             Asked::Choice { parts }
                 if row.takes_an_answer() || not_sent.is_some() && !is_decided =>
             {
-                it.child(to_answer(row, parts, answering, theme, run))
+                it.child(to_answer(row, parts, answering, code.take(), theme, run))
             }
             Asked::Choice { parts } => it
                 .children(parts.iter().enumerate().map(|(at, part)| {
                     let given = given.map(|it| it.get(at));
                     let nth = Nth { part, at };
-                    part_of(nth, several, given, None, theme, run)
+                    part_of(nth, several, code.take(), given, None, theme, run)
                 }))
                 .children(not_sent.map(|it| {
                     let at = it.writing.part;
@@ -268,6 +272,7 @@ fn to_answer(
     row: &RowView,
     parts: &[Part],
     answering: Option<&Answering>,
+    code: Option<Div>,
     theme: &Theme,
     run: &Run,
 ) -> Div {
@@ -334,7 +339,15 @@ fn to_answer(
         .flex()
         .flex_col()
         .children(steps.map(|it| it.mb(px(12.))))
-        .child(part_of(Nth { part, at }, false, None, here, theme, run))
+        .child(part_of(
+            Nth { part, at },
+            false,
+            code,
+            None,
+            here,
+            theme,
+            run,
+        ))
         .children(by_its_number)
         .children(row.takes_an_answer().then(|| {
             div()
@@ -449,10 +462,11 @@ struct Nth<'a> {
     at: usize,
 }
 
-/// One part of a question. `here` is there while I can answer it, and `given` is there once it is answered or over, and has what I said to it, if I did.
+/// One part of a question, with the `code` of the question before its answers. `here` is there while I can answer it, and `given` is there once it is answered or over, and has what I said to it, if I did.
 fn part_of(
     nth: Nth,
     is_one_of_several: bool,
+    code: Option<Div>,
     given: Option<Option<&PartGiven>>,
     here: Option<Here>,
     theme: &Theme,
@@ -491,6 +505,7 @@ fn part_of(
             let more = writes.text(&format!("more:{at}"), &more, theme.text_2);
             more.text_size(px(14.)).mb(px(4.))
         }))
+        .children(code)
         .children((part.pick == Pick::Several).then(|| quiet(words::SEVERAL.to_owned())))
         .children(choices)
         .children(nothing_recommended.filter(|_| given.is_none()))
